@@ -194,6 +194,9 @@ export class TestServer {
       case 'ping':
         this.send(connection, { type: 'pong' });
         return;
+      case 'last-seen-wanted':
+        // Ignored, as by a server that does not know the question. `last-seen.test.ts` has the hub's answer.
+        return;
     }
   }
 

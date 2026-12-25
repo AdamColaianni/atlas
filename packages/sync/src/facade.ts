@@ -132,7 +132,11 @@ export function serveFacade(options: FacadeHostOptions): FacadeHost {
         };
 
   const stopState = engine.subscribe((state) => post({ kind: 'state', state: stateFor(state) }));
-  const stopChange = engine.onChange((notice) => post({ kind: 'change', notice: noticeFor(notice) }));
+  const stopChange = engine.onChange((notice) => {
+    // When the other devices were last heard from is the user's, and nothing an agent reads changed.
+    if (agentActor !== null && notice.lastSeen === true) return;
+    post({ kind: 'change', notice: noticeFor(notice) });
+  });
 
   /** What became of recent runs by the caller's operation id, so a repeat gets the same answer. Not `internal`: the change may only have met a full disk, so a repeat runs. */
   const outcomes = new Map<string, { ok: true; value: unknown } | { ok: false; error: FacadeErrorBody }>();

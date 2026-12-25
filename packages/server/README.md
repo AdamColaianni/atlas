@@ -50,6 +50,7 @@ npm run atlas -- kept forget <operation-id>                           # delete o
 - The token is printed once. Only its SHA-256 hash is stored.
 - A device is a `desktop` or a `phone`. Its requests act as `user` and see everything. Every change records the device it came from beside the actor, so two desktops are told apart in history. The device always comes from the token: nothing in a body, a query string, or a header can name one.
 - There is no agent device and no agent token. An agent acts through the desktop, which marks its requests; see Agents below.
+- `device list` shows when the server last heard from each device: an authenticated HTTP request, or any message on its sync socket. It is written at most once a minute for each device, and is not in the event log.
 - A revoked token stops working at the next request. Revoking cannot be undone; add the device again to get a new token.
 
 ## Before a new version changes the database
@@ -454,6 +455,9 @@ Upgrades to a WebSocket. Messages are JSON text, one per frame. permessage-defla
    - **What the server kept.** The records that hold a `name` and `input` are what devices typed and the server could not run. The user reads them with `GET /sync/kept` or `atlas kept list`, and deletes one, once it is dealt with, with `DELETE /sync/kept/:opId` or `atlas kept forget <operation-id>`; the record of the id stays, so a resend is still answered. Agents are refused (`forbidden`). A scrub and emptying the trash erase the kept inputs that name or hold what they erase.
 7. **Live.** After catch-up, every new event reaches every connection as soon as it is written, by sync, by an HTTP request, or by another process such as the command line (noticed within a second). Each connection receives the log in order, once, with no gaps.
 8. **`ping`** is answered with `pong`. A connection that sends nothing for 2 minutes is closed (1001), so the client should ping about every 30 seconds.
+9. **Last-heard times.** A device that wants them sends `{"type":"last-seen-wanted"}` once it is caught up. The server answers `{"type":"last-seen","devices":[{"id","at"}]}` with the time it last heard from each device that it ever heard from, by its own clock. While the connection lasts it looks again at each `ping` and sends the ones that have moved, at most once a minute, after any events the connection has not had. When none has moved it sends nothing. A device that does not ask is never sent one, so the protocol version is the same with and without it. The times are not in the log, and no `seq` changes with them.
+
+A message after `hello` that is not a valid one and has no `opId` is logged at warn and ignored. So a client may ask this server something it does not know, and gets no answer.
 
 **Limits.** A message larger than the body limit (`ATLAS_BODY_LIMIT`, 1 MiB by default), measured after decompression, closes the connection (1009). The one exception is a `record` from a device named for a restore, which may be 8 MiB, since one event is never split. A connection may send 200 messages a second on average after a burst of 2000, pings included; more wait their turn, and a connection with 10,000 messages or 16 MiB waiting is closed (1008). A device may hold 4 connections, those that have not said `hello` yet included; a fifth closes its oldest (1008). Every socket belongs to an authenticated device from the moment it opens, so there is no count of sockets waiting to say `hello` that a stranger could fill.
 
@@ -473,6 +477,8 @@ device                                   server
   ── op {opId: A, name: moveNode, …} ──▶   runs it, records A
   ◀── commit {after: 412, events: [413]}   (every other device gets it too)
   ◀── result {opId: A, outcome: applied}
+  ── last-seen-wanted ─────────────────▶
+  ◀── last-seen {devices: [{id, at}, …]}
   ── ping ─────────────────────────────▶
   ◀── pong
 ```

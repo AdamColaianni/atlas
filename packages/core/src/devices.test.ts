@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { listDeviceSummaries } from './device-list.js';
+import { listDeviceSummaries, noteDeviceHeard } from './device-list.js';
 import { authenticateDevice, createDevice, listDevices, revokeDevice } from './devices.js';
 import { setDeviceId } from './sync/state.js';
 import { listEvents, selectRow } from './events.js';
@@ -42,6 +42,21 @@ describe('devices', () => {
     expect(authenticateDevice(db, '')).toBeNull();
     expect(authenticateDevice(db, 'atlas_')).toBeNull();
     expect(authenticateDevice(db, 'not a token at all')).toBeNull();
+  });
+
+  test('hearing from a device by its id is noted as its token is, and never for a revoked or unknown one', () => {
+    const db = createTestDatabase();
+    const { device, token } = createDevice(db, ctx, { name: 'phone', kind: 'phone' });
+    const events = listEvents(db, { limit: 5000 }).length;
+    authenticateDevice(db, token, new Date('2025-07-19T15:00:10.000Z'));
+    expect(noteDeviceHeard(db, device.id, new Date('2025-07-19T15:01:09.000Z'))).toBe('2025-07-19T15:00:10.000Z');
+    expect(noteDeviceHeard(db, device.id, new Date('2025-07-19T15:01:10.000Z'))).toBe('2025-07-19T15:01:10.000Z');
+    expect(listDevices(db)[0]?.lastSeenAt).toBe('2025-07-19T15:01:10.000Z');
+    expect(listEvents(db, { limit: 5000 })).toHaveLength(events);
+    revokeDevice(db, ctx, { device: device.id });
+    expect(noteDeviceHeard(db, device.id, new Date('2025-07-19T16:00:00.000Z'))).toBeNull();
+    expect(noteDeviceHeard(db, '01HZZZZZZZZZZZZZZZZZZZZZZZ')).toBeNull();
+    expect(listDevices(db)[0]?.lastSeenAt).toBe('2025-07-19T15:01:10.000Z');
   });
 
   test('last seen is refreshed at most once a minute', () => {

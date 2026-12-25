@@ -154,7 +154,7 @@ Every mutating operation in `packages/core`, the `op` string it passes to `mutat
 
 - **`createDevice` and `revokeDevice`.** The server exposes no route for them; only the command line on the machine that holds the database calls them (`packages/server/src/cli-main.ts`). They write the `devices` table through `recordEvent`, outside the row helpers, and the token hash must never leave the server. A device receives their events (to show device names in history) but never sends them.
 - **`seed`.** `openDatabase` runs it as `system` to create Do next with its fixed id, so every copy seeds itself and the ids already agree. It is never sent.
-- **`authenticateDevice`** writes `last_seen_at` without an event. It is not an operation.
+- **`noteDeviceHeard`** (called by `authenticateDevice` and for each sync message) writes `last_seen_at` on the server without an event, and **`takeLastSeen`** writes the server's times on a copy the same way. Neither is an operation.
 
 Every other operation above has a server route and is sent by a device, including `emptyTrash`, both undos, and `setSetting`. An agent's operations come through the desktop's local copy (sync.md, point 7), so they are sent too.
 

@@ -3,6 +3,7 @@ import {
   createDeviceInputSchema,
   deviceRow,
   loggableDevice,
+  noteDeviceHeard,
   toDevice,
   type CreateDeviceInput,
   type CreatedDevice,
@@ -42,8 +43,6 @@ export {
 
 const TOKEN_PREFIX = DEVICE_TOKEN_PREFIX;
 const ID_LENGTH = 26;
-/** How stale `last_seen_at` may get before a request refreshes it. */
-const LAST_SEEN_GRANULARITY_MS = 60_000;
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -101,21 +100,11 @@ export function classifyDeviceToken(db: AtlasDb, token: string): DeviceTokenStat
 
 /**
  * The device a bearer token belongs to, or null when the token is unknown,
- * malformed, or revoked (`classifyDeviceToken` tells those apart). Refreshes
- * `last_seen_at` at most once a minute.
+ * malformed, or revoked (`classifyDeviceToken` tells those apart). Notes that
+ * the device was heard from (`noteDeviceHeard`).
  */
 export function authenticateDevice(db: AtlasDb, token: string, now: Date = new Date()): Device | null {
   const checked = classifyDeviceToken(db, token);
   if (checked.status !== 'valid') return null;
-  const row = deviceRow(db, checked.device.id);
-  if (!row) return null;
-  const id = checked.device.id;
-
-  const lastSeen = typeof row['last_seen_at'] === 'string' ? Date.parse(row['last_seen_at']) : 0;
-  if (now.getTime() - lastSeen >= LAST_SEEN_GRANULARITY_MS) {
-    const at = now.toISOString();
-    statement(db, `UPDATE devices SET last_seen_at = :at WHERE id = :id`).run({ at, id });
-    return toDevice({ ...row, last_seen_at: at });
-  }
-  return toDevice(row);
+  return { ...checked.device, lastSeenAt: noteDeviceHeard(db, checked.device.id, now) };
 }

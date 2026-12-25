@@ -187,7 +187,7 @@ export class ReadStore {
   }
 
   /** Runs again every read a change can affect. */
-  applyNotice(notice: Pick<ChangeNotice, 'changed' | 'everything' | 'source' | 'answered'>): void {
+  applyNotice(notice: Pick<ChangeNotice, 'changed' | 'everything' | 'source' | 'answered' | 'lastSeen'>): void {
     const affected = readsAffectedBy(notice);
     if (affected === 'all') this.refreshAll();
     else this.refresh(affected);

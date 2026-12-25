@@ -244,7 +244,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
       reply.header('retry-after', '60');
       throw new HttpError(429, 'rate_limited', 'Too many requests without a valid device token. Try again in a minute.');
     }
-    const device = token === null ? null : authenticateDevice(db, token);
+    const device = token === null ? null : authenticateDevice(db, token, options.now?.());
     if (device === null || token === null) {
       if (token !== null) tokens.forget(token);
       failures.failed(client);

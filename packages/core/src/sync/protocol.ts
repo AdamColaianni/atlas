@@ -18,7 +18,13 @@ export { scrubUncompared } from './scrub-uncompared.js';
  * anything else.
  */
 
-/** Bumped whenever a message or the wire event changes shape. 4: records are compared before a restored server takes one, and a device that is ahead shows it. */
+/**
+ * Bumped whenever a message or the wire event changes shape. 4: records are compared before a restored server takes one, and a device that is ahead shows it.
+ *
+ * A message that is only an answer to another one needs no new version. `last-seen` is sent to a device that asked
+ * for it with `last-seen-wanted` and to no other, and a server that does not know that question ignores it, as it
+ * ignores any message after `hello` that is not a valid one and names no operation.
+ */
 export const PROTOCOL_VERSION = 4;
 
 /**
@@ -41,6 +47,8 @@ export const WIRE_LIMITS = {
   message: 2_000,
   /** Event digests in one `digests`. */
   digests: 1_000,
+  /** Devices in one `last-seen`. */
+  devices: 1_000,
 } as const;
 
 const valueSchema = z.union([z.string().max(WIRE_LIMITS.text), z.number(), z.null()]);
@@ -67,8 +75,8 @@ const wireEventBase = {
   /**
    * The stored `before` and `after`, sent whole only for a table the row
    * helpers do not manage (`devices`), whose rows on a device are not the
-   * server's (no token hash, no `last_seen_at` bookkeeping), so they cannot be
-   * rebuilt there. Absent for every other table.
+   * server's (no token hash, and `last_seen_at` is written outside the log on
+   * both sides), so they cannot be rebuilt there. Absent for every other table.
    */
   before: wireRowSchema.nullable().optional(),
   after: wireRowSchema.nullable().optional(),
@@ -182,7 +190,22 @@ export const digestsMessageSchema = z
   })
   .strict();
 
-export const clientMessageSchema = z.discriminatedUnion('type', [helloMessageSchema, opMessageSchema, pingMessageSchema, recordMessageSchema, digestsMessageSchema]);
+/**
+ * Asks to be told when the server last heard from each device: now, and as
+ * those times move while the connection lasts. Sent once a connection is
+ * caught up. A server that does not know it ignores it, and the copy then
+ * keeps the times it has.
+ */
+export const lastSeenWantedMessageSchema = z.object({ type: z.literal('last-seen-wanted') }).strict();
+
+export const clientMessageSchema = z.discriminatedUnion('type', [
+  helloMessageSchema,
+  opMessageSchema,
+  pingMessageSchema,
+  recordMessageSchema,
+  digestsMessageSchema,
+  lastSeenWantedMessageSchema,
+]);
 export type HelloMessage = z.infer<typeof helloMessageSchema>;
 export type OpMessage = z.infer<typeof opMessageSchema>;
 export type PingMessage = z.infer<typeof pingMessageSchema>;
@@ -286,6 +309,24 @@ export const recordWantedMessageSchema = z.object({ type: z.literal('record-want
 export const recordRefusedMessageSchema = z.object({ type: z.literal('record-refused') }).strict();
 export const pongMessageSchema = z.object({ type: z.literal('pong') }).strict();
 
+/** The `devices` of a `last-seen`: each device's id and when the server last heard from it, by the server's clock. */
+export const lastSeenListSchema = z
+  .array(z.object({ id: idSchema, at: z.iso.datetime() }).strict())
+  .max(WIRE_LIMITS.devices);
+export type LastSeenList = z.infer<typeof lastSeenListSchema>;
+
+/**
+ * When the server last heard from its devices: only to a device that sent
+ * `last-seen-wanted`. The first one names every device that was ever heard
+ * from, and each later one those whose time has moved. It is bookkeeping and
+ * no part of the log.
+ *
+ * `devices` is a `LastSeenList`, and is checked where it is used
+ * (`takeLastSeen`) and not here: a message that fails its schema ends the
+ * connection, and a list of times is not worth that.
+ */
+export const lastSeenMessageSchema = z.object({ type: z.literal('last-seen'), devices: z.unknown().optional() });
+
 export const serverMessageSchema = z.discriminatedUnion('type', [
   welcomeMessageSchema,
   refusedMessageSchema,
@@ -297,6 +338,7 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   recordWantedMessageSchema,
   recordRefusedMessageSchema,
   pongMessageSchema,
+  lastSeenMessageSchema,
 ]);
 export type WelcomeMessage = z.infer<typeof welcomeMessageSchema>;
 export type RefusedMessage = z.infer<typeof refusedMessageSchema>;

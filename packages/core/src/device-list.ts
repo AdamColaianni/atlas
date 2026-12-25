@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { NotFoundError, RuleError } from './errors.js';
-import { mutate, parseInput, recordEvent, selectRow, selectRows, type AtlasDb } from './events.js';
+import { hostTransaction, mutate, parseInput, recordEvent, selectRow, selectRows, type AtlasDb } from './events.js';
 import { isAgentViewer } from './rows.js';
 import { statement } from './statements.js';
+import { lastSeenListSchema } from './sync/protocol.js';
 import { getDeviceId } from './sync/state.js';
 import { deviceKindSchema, viewerSchema, type Device, type DeviceKind, type OperationContext, type Row, type Viewer } from './types.js';
 
@@ -14,8 +15,13 @@ import { deviceKindSchema, viewerSchema, type Device, type DeviceKind, type Oper
  *
  * Adding and revoking a device are written to the event log without the
  * hash, and cannot be undone: undoing a revocation would let a lost device
- * back in. `last_seen_at` is bookkeeping and is not logged.
+ * back in. `last_seen_at` is bookkeeping and is not logged: the server writes
+ * it when it hears from a device (`noteDeviceHeard`), and a device's copy
+ * takes the server's times as they are (`takeLastSeen`).
  */
+
+/** How stale `last_seen_at` may get before hearing from the device refreshes it. */
+export const LAST_SEEN_GRANULARITY_MS = 60_000;
 
 export const deviceNameSchema = z
   .string()
@@ -69,6 +75,42 @@ export function listDevices(db: AtlasDb, options: { includeRevoked?: boolean } =
   ).map(toDevice);
 }
 
+/**
+ * On the server: the device was heard from, by a request or a message.
+ * Refreshes `last_seen_at` at most once a minute, with no event. Returns the
+ * time that then stands, or null for a device that is revoked or not known,
+ * for which nothing is written.
+ */
+export function noteDeviceHeard(db: AtlasDb, id: string, now: Date = new Date()): string | null {
+  const row = deviceRow(db, id);
+  if (!row || row['revoked_at'] !== null) return null;
+  const last = typeof row['last_seen_at'] === 'string' ? row['last_seen_at'] : null;
+  if (last !== null && now.getTime() - Date.parse(last) < LAST_SEEN_GRANULARITY_MS) return last;
+  const at = now.toISOString();
+  statement(db, `UPDATE devices SET last_seen_at = :at WHERE id = :id`).run({ at, id });
+  return at;
+}
+
+/**
+ * On a device's copy: the `devices` of a `last-seen` message, written into
+ * the device rows as the server has them, with no event and nothing queued.
+ * A list that is malformed or too long is ignored whole, and so is a time for
+ * a device this copy does not hold. Returns whether any row changed.
+ */
+export function takeLastSeen(db: AtlasDb, devices: unknown): boolean {
+  const parsed = lastSeenListSchema.safeParse(devices);
+  if (!parsed.success) return false;
+  const moved = parsed.data.filter(({ id, at }) => {
+    const row = deviceRow(db, id);
+    return row !== undefined && row['last_seen_at'] !== at;
+  });
+  if (moved.length === 0) return false;
+  hostTransaction(db, () => {
+    for (const { id, at } of moved) statement(db, `UPDATE devices SET last_seen_at = :at WHERE id = :id`).run({ at, id });
+  });
+  return true;
+}
+
 export const listDeviceSummariesInputSchema = z
   .object({
     /** Include revoked devices. Default true: a revoked device keeps its row as a record. */
@@ -85,9 +127,10 @@ export interface DeviceSummary {
   readonly kind: DeviceKind;
   readonly createdAt: string;
   /**
-   * When the server last heard from it. `last_seen_at` is bookkeeping the
-   * server keeps and does not log, so on a device's copy this is as old as
-   * the copy's last snapshot.
+   * When the server last heard from it, to within a minute. `last_seen_at`
+   * is bookkeeping the server keeps and does not log. A device's copy has it
+   * from its last snapshot and from the `last-seen` messages since, so
+   * offline it is as old as the last connection.
    */
   readonly lastSeenAt: string | null;
   readonly revokedAt: string | null;

@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -29,7 +30,10 @@ class LastScreenTest {
         override fun write(text: String) {
             kept = text
         }
+        @Volatile
+        var removed = 0
         override fun remove() {
+            removed++
             kept = null
         }
     }
@@ -81,6 +85,31 @@ class LastScreenTest {
                 until("it is kept again") { file.kept != null }
                 assertFalse(Atlas({ }, MemoryDrafts(), scope2, last = LastScreen(file)).doNext.value.data.overdue.any { it.id == row.id })
                 scope2.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `news of when the devices were last heard from reads the devices again, and is no change`() = runBlocking {
+        withContext(main) {
+            val file = Memory()
+            SampleEngine().use { engine ->
+                val (atlas, scope) = start(engine, file)
+                engine.connect(atlas.engine)
+                scope.launch { atlas.reads.watch(ReviewReads.devices).collect {} }
+                until("it is kept") { file.kept != null }
+                until("the devices are there") { atlas.reads.fresh(ReviewReads.devices) != null }
+                delay(500)
+                val removed = file.removed
+                val asked = engine.reads.toList()
+                engine.say("""{"kind":"again","reads":["listDevices"]}""")
+                until("they are read again") { engine.reads.size > asked.size }
+                delay(500)
+                assertEquals(1, engine.reads.size - asked.size)
+                assertTrue("listDevices" in engine.reads.last())
+                assertEquals(removed, file.removed)
+                assertTrue(file.kept != null)
+                scope.cancel()
             }
         }
     }

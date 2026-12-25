@@ -185,6 +185,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
             reads.made(change.reads, answers)
             change.opId?.let { timing?.made(it) }
         }
+        engine.onAgain = { reads.changed(it) }
         engine.onStarted = { timing?.engine(it) }
         reads.onAnswer = {
             last?.settle()

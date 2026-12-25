@@ -277,8 +277,8 @@ function applyWireEvent(db: AtlasDb, event: WireEvent, ownDevices: ReadonlySet<s
   }
   const table = event.entity;
   if (table === 'devices') {
-    // Devices are logged without their token hash and are touched by the
-    // server's bookkeeping (`last_seen_at`) outside the log, so the event
+    // Devices are logged without their token hash, and `last_seen_at` is
+    // written outside the log, on the server and on each copy, so the event
     // carries its rows whole, and they are stored as sent, less any hash
     // (the server never logs one; a copy refuses to keep one all the same).
     const before = withoutHash(event.before ?? null);

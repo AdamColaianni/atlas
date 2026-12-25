@@ -186,6 +186,11 @@ describe('the reads added for history, the trash, projects, and devices', () => 
     expect(set([{ entity: 'nodes', entityId: 'x' }]).has('listDevices')).toBe(false);
   });
 
+  test('when the devices were last heard from is no change: the list of devices runs again, and nothing else', () => {
+    const heard = readsAffectedBy({ ...notice([]), source: 'server', lastSeen: true });
+    expect([...(heard as ReadonlySet<ReadName>)]).toEqual(['listDevices']);
+  });
+
   test('the dropped changes are read again whenever the server answered something, whatever rows the notice names', () => {
     const answered = readsAffectedBy({ ...notice([{ entity: 'aliases', entityId: 'x' }]), answered: ['01HZZZZZZZZZZZZZZZZZZZZZZZ'] }) as ReadonlySet<ReadName>;
     expect(answered.has('listDropped')).toBe(true);

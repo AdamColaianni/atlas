@@ -162,7 +162,7 @@ Nothing else deletes a thought. Emptying the trash and erasing also remove the b
 | Agent tools | Linux only. Whether they run, and **Copy local secret**. |
 | Theme | For this device. |
 | Do next limit, Open timeline, Time zone | The same on every device. **Open timeline** is around today or where you left it. **Time zone** decides what "today" is. |
-| Devices | Every device and when it was last seen, as this copy knows it. `device list` on the server is newer: see [List devices](#list-devices). |
+| Devices | Every device and when the server last heard from it: a few minutes old at most while the app is connected, and from the last connection while it is offline. See [List devices](#list-devices). |
 
 Three settings have no screen and are changed through the server's [HTTP API](#the-http-api): your shorthand, how often a thing must come back to be a candidate, and when an area is said to have too many topics.
 
@@ -346,9 +346,9 @@ docker compose exec atlas atlas device list
 
 The columns are the device's id, its name, its kind, and its state. Times are in UTC. Devices are listed oldest first, and revoked ones stay as a record.
 
-**Last seen** is the last time the device opened a connection or made a request with its token, to within a minute. A device that has been connected for two days shows the time it connected. `last seen never` means its token has not been used.
+**Last seen** is the last time the server heard from the device, to within a minute: a request made with its token, or any message on its sync connection. An open app says something about every 25 seconds, so a device that stays connected stays current. `last seen never` means its token has not been used.
 
-This is the server's own record and is not part of sync. The **Last seen** column in an app's Settings is only as new as the last full copy that app took from the server, so use this command to find out whether a device is still in use.
+This is the server's own record. The server tells each connected app these times when it connects and about once a minute while they move, so the **Last seen** column in an app's Settings can be a few minutes older than this list. An app that is offline shows the times from its last connection, and one connected to a server version that does not send them shows the times from the last full copy it took.
 
 ### Revoke a device
 

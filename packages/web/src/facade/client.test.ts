@@ -128,6 +128,9 @@ describe('what the page takes from the channel is checked first', () => {
     expect(parseFacadeState('offline')).toBeNull();
     expect(parseChangeNotice(READ_EVERYTHING)).toEqual(READ_EVERYTHING);
     expect(parseChangeNotice(undefined)).toBeNull();
+    const seen = { source: 'server', everything: false, changed: [], failing: [], answered: [], fastPath: false, lastSeen: true };
+    expect(parseChangeNotice(seen)).toEqual(seen);
+    expect(parseChangeNotice({ ...seen, lastSeen: 'yes' })).toBeNull();
     expect(parseChangeNotice({ source: 'local', everything: false, changed: [{ entity: 'nodes', entityId: 'a' }], failing: [], answered: [], fastPath: true })).toMatchObject({ source: 'local' });
     expect(parseChangeNotice({ source: 'local', everything: false, changed: [{ entity: 'nodes', ids: ['a'] }], failing: [], answered: [], fastPath: true })).toBeNull();
   });

@@ -65,6 +65,7 @@ describe('the route list', () => {
       listDevices: 'cli',
       revokeDevice: 'cli',
       authenticateDevice: 'used on every request',
+      noteDeviceHeard: 'used on every request and on every message of GET /sync',
       // The server calls these around the routes.
       assertCanSee: 'privacy check',
       assertCanSeeAll: 'privacy check',
@@ -173,6 +174,7 @@ describe('the route list', () => {
       SnapshotBehindError: 'error type (device copy)',
       isReplicaDivergedError: 'helper (device copy)',
       recordDroppedOperation: 'device copy only',
+      takeLastSeen: 'device copy only: what GET /sync tells it of when each device was last heard from',
       listDropped: 'device copy only: what this device showed and then took back',
       // Reads the screens make through the facade on a device's own copy; no HTTP route yet.
       listChangesBetween: 'facade read; no route yet',

@@ -8,6 +8,8 @@
  * - a change notice carries the names of the reads it can affect
  *   (`packages/web/src/data/affects.ts`), and none of the changed rows. One
  *   that the user's own tap made comes with the answers as well (`made.ts`);
+ * - what is new without being a change (when the devices were last heard
+ *   from) comes as `again`, with the reads to run again and nothing else;
  * - a refusal carries the sentence to show (`packages/web/src/views/refusals.ts`);
  * - the sync state is the one mark a screen may show (`syncMarkOf`), and the
  *   trouble the app must tell of in words.
@@ -55,6 +57,7 @@ export function nativeScreens(): NativeScreens {
       if (message.kind === 'change') {
         const { notice } = message;
         const reads = readsAffectedBy(notice);
+        if (notice.lastSeen === true && reads !== 'all') return JSON.stringify({ kind: 'again', reads: [...reads] });
         return JSON.stringify({ kind: 'change', opId: notice.source === 'local' ? (notice.opId ?? null) : null, wrote: notice.everything || notice.changed.length > 0, reads: reads === 'all' ? null : [...reads] });
       }
       if (message.ok) return JSON.stringify(states.delete(message.id) ? stateFor(message.value as FacadeState) : message);

@@ -88,6 +88,7 @@ Device to server:
 | `hello` | `protocol`, `schemaVersion`, `lastSeq`, `last?` | First message. It has no `token` field: a hello that carries one is not a valid message. `last` is the `seq` and id of the newest event of the server's log the copy holds; the server compares it with its own event of that number. |
 | `op` | `opId`, `name`, `input`, `at`, `base`, `agent?`, `batchId?`, `sentAs?` | Run this operation. `base` is the last server `seq` the device had applied when the operation was made (0 before its first sync): what it had seen. `agent` marks it as made for an agent; only a desktop may send it. |
 | `ping` | | Keeps the connection open. |
+| `last-seen-wanted` | | Sent once, after `caught-up` and the queue. Asks to be told when the server last heard from each device. A server that does not know the message ignores it. |
 | `record` | `after`, `afterId`, `events` | One batch of the server's own record, given back to a restored server in answer to `record-wanted`: the copy's confirmed events after `after`, in the form a `commit` has, and the id of the copy's own event at `after`. Its schema has no place for an agent mark. |
 | `digests` | `after`, `afterId`, `digests` | In answer to `digests-wanted`: for each confirmed event after `after`, its id, a SHA-256 of all of it but typed text, and one of each typed-text column, or `*` where that text was erased on this copy. |
 
@@ -105,6 +106,7 @@ Server to device:
 | `record-wanted` | `after` | Only after `giving` or `checking`: send the next batch of the record after this `seq`. |
 | `record-refused` | | The device's record is not a continuation of the server's. Nothing of the batch was kept, and the server closes. |
 | `pong` | | |
+| `last-seen` | `devices` | Only to a device that sent `last-seen-wanted`: the id of each device and when the server last heard from it (`id`, `at`). First every device that was ever heard from, then those whose time has moved. See "When a device was last heard from" below. |
 
 **Events on the wire carry changed fields only.** An insert carries the row. An update carries the key and the columns that changed. A delete carries the key. The device rebuilds the full before and after from its own copy, and stores them, so history and undo work offline. The server's stored events keep full rows; undo depends on them.
 
@@ -114,7 +116,15 @@ Server to device:
 
 **Changes made another way.** The HTTP API and the command line still write to the server. After every commit, by whatever route, the server sends the new events to every socket, so devices see those changes too.
 
-**Versions.** A device whose schema version differs from the server's is refused with `upgrade-needed`. It keeps working offline and keeps its queue until the app or the server is updated.
+**When a device was last heard from.** `devices.last_seen_at` is bookkeeping outside the log, on the server and on every copy.
+
+- The server writes it for any authenticated HTTP request and any message on a sync socket, at most once a minute for each device (`noteDeviceHeard`).
+- To a connection that asked, it sends the times when it is asked, and at each `ping` those that have moved since, at most once a minute. The log goes first, so a copy has a new device's row before its time.
+- A copy writes the times into its device rows as they are (`takeLastSeen`): the server's clock, no event, nothing queued, no change of `seq`. A time for a device the copy does not hold is passed over. A list that is malformed or names more than 1000 devices is ignored whole, and neither that nor a failed write ends the connection.
+- The screens hear of it through a change notice that names no change (`lastSeen`), which makes them read the list of devices again.
+- Nothing that compares a copy with the server looks at the column. A `devices` event carries its rows whole for the same reason, and its digest is of the event and not of the row.
+
+**Versions.** The protocol version changes when a message that is sent unasked, or the wire form of an event, changes shape. A message that only answers another one (`last-seen`) leaves it as it is: a device that does not ask is not sent it, and a server that does not know the question ignores it. A device whose schema version differs from the server's is refused with `upgrade-needed`. It keeps working offline and keeps its queue until the app or the server is updated.
 
 ## The server side of an operation
 

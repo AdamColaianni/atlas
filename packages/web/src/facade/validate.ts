@@ -42,7 +42,7 @@ export function parseFacadeState(raw: unknown): FacadeState | null {
 /** A change notice, or null when the value is not one. */
 export function parseChangeNotice(raw: unknown): ChangeNotice | null {
   if (!isRecord(raw)) return null;
-  const { source, changed, everything, failing, answered, fastPath, opId } = raw;
+  const { source, changed, everything, failing, answered, fastPath, opId, lastSeen } = raw;
   if (source !== 'local' && source !== 'server' && source !== 'snapshot') return null;
   if (typeof everything !== 'boolean' || typeof fastPath !== 'boolean') return null;
   if (!Array.isArray(changed) || !Array.isArray(failing) || !Array.isArray(answered)) return null;
@@ -60,6 +60,7 @@ export function parseChangeNotice(raw: unknown): ChangeNotice | null {
   }
   if (!(answered as unknown[]).every((id) => typeof id === 'string')) return null;
   if (opId !== undefined && typeof opId !== 'string') return null;
+  if (lastSeen !== undefined && lastSeen !== true) return null;
   return {
     source,
     changed: rows,
@@ -68,6 +69,7 @@ export function parseChangeNotice(raw: unknown): ChangeNotice | null {
     answered: answered as string[],
     fastPath,
     ...(opId !== undefined ? { opId } : {}),
+    ...(lastSeen === true ? { lastSeen } : {}),
   };
 }
 

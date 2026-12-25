@@ -18,6 +18,7 @@ How the desktop app, the Android app, and the server stay the same. How the code
 5. **The server is the only judge.** A device sends "do this operation", not "set this row". The server runs it through the same `packages/core` rules as any other change, so a synced change cannot break the three-level tree or the privacy rules. The server's order is the order.
 6. **Each change names its device.** The server records the device a change came from, taken from the connection's token as it is for an HTTP request, beside the actor (`user` or `agent:<name>`). Every event carries it as `device: { id, name }` (null only for the system's own changes and those made at the command line). A device cannot name another device.
 7. **The desktop's agent tools use the desktop's local copy**, so an agent's changes sync like the user's and work offline too. See [agent-tools.md](agent-tools.md).
+8. **Each device knows when the others were last heard from.** The server notes when it last heard from each device and tells every connected device, for the list in Settings. This is no change: it has no number, is not in history, and cannot be undone.
 
 A device holds everything. Privacy hides things from agents, not from the user's own devices.
 

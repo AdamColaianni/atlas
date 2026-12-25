@@ -18,6 +18,7 @@ import {
   listEvents,
   meetDevice,
   noLongerLeftOut,
+  noteDeviceHeard,
   noteHandedOut,
   noticeServerBehind,
   recordSyncOp,
@@ -27,6 +28,7 @@ import {
   toCommitMessages,
   wireEventsAfter,
   DEFAULT_COMMIT_BYTES,
+  LAST_SEEN_GRANULARITY_MS,
   WIRE_LIMITS,
   eventServerTime,
   eventIdAt,
@@ -251,6 +253,12 @@ class Connection implements SyncConnection {
   drainTimer: NodeJS.Timeout | null = null;
   readonly openedAt: number;
   lastHeard: number;
+  /** The device's `last_seen_at` is recent enough until this time: its row is not looked at before. */
+  notedUntil = 0;
+  /** Once it has asked for the last-heard times: the one it was last sent for each device. */
+  told: Map<string, string> | null = null;
+  /** When it was last sent any. */
+  toldAt: number | null = null;
   tokens: number;
   lastRefill: number;
 
@@ -431,7 +439,28 @@ export class SyncHub {
     }
     connection.inbox.push(parseIncoming(text, bytes));
     connection.inboxBytes += bytes;
-    this.#enter(() => this.#drain(connection));
+    this.#enter(() => {
+      this.#noteHeard(connection);
+      this.#drain(connection);
+    });
+  }
+
+  /**
+   * Any message shows that its device is there, so `last_seen_at` follows a
+   * connection that stays open for days. Written at most once a minute for
+   * a device, and looked at no more often for a connection. It is not worth a
+   * connection: one that cannot be written is left until the next minute.
+   */
+  #noteHeard(connection: Connection): void {
+    const now = this.#now();
+    if (connection.device === null || now.getTime() < connection.notedUntil) return;
+    connection.notedUntil = now.getTime() + LAST_SEEN_GRANULARITY_MS;
+    try {
+      const seen = noteDeviceHeard(this.#db, connection.device.id, now);
+      if (seen !== null) connection.notedUntil = Date.parse(seen) + LAST_SEEN_GRANULARITY_MS;
+    } catch (error) {
+      this.#log('warn', 'sync: when a device was last heard from could not be noted', { error: describe(error), deviceId: connection.device.id });
+    }
   }
 
   /** @internal Called by `Connection.closed`. */
@@ -545,6 +574,11 @@ export class SyncHub {
         return;
       case 'ping':
         this.#send(connection, { type: 'pong' });
+        this.#tellLastSeen(connection);
+        return;
+      case 'last-seen-wanted':
+        connection.told ??= new Map();
+        this.#tellLastSeen(connection);
         return;
       case 'op':
         this.#operation(connection, message);
@@ -561,7 +595,7 @@ export class SyncHub {
     const status = classifyDeviceToken(this.#db, token).status;
     if (status === 'revoked') return 'revoked';
     // `authenticateDevice` also keeps `last_seen_at` current.
-    return status === 'valid' ? authenticateDevice(this.#db, token) : null;
+    return status === 'valid' ? authenticateDevice(this.#db, token, this.#now()) : null;
   }
 
   #hello(connection: Connection, hello: HelloMessage): void {
@@ -1113,6 +1147,33 @@ export class SyncHub {
         deviceId: connection.device?.id ?? null,
       });
       this.#close(connection, CLOSE.internal, 'internal error');
+    }
+  }
+
+  /**
+   * Sends a connection that asked for them the last-heard times it has not
+   * had: each device's id and time, and nothing else of it. Called when it
+   * asks and at each of its pings, so nothing is sent to one that is asleep,
+   * and at most once a minute. A device ignores a time for a device it has
+   * not heard of, so the log goes first, and while that is held up the times
+   * wait for the next ping. A failure here is not worth the connection.
+   */
+  #tellLastSeen(connection: Connection): void {
+    const { told, toldAt } = connection;
+    const now = this.#clock();
+    if (told === null || (toldAt !== null && now - toldAt < LAST_SEEN_GRANULARITY_MS)) return;
+    try {
+      this.#flush();
+      if (connection.state !== 'live' || connection.sentSeq < latestEventSeq(this.#db)) return;
+      const devices = listDevices(this.#db)
+        .flatMap(({ id, lastSeenAt: at }) => (at === null || told.get(id) === at ? [] : [{ id, at }]))
+        .slice(0, WIRE_LIMITS.devices);
+      if (devices.length === 0) return;
+      this.#send(connection, { type: 'last-seen', devices });
+      for (const { id, at } of devices) told.set(id, at);
+      connection.toldAt = now;
+    } catch (error) {
+      this.#log('warn', 'sync: the last-heard times could not be sent', { error: describe(error), deviceId: connection.device?.id ?? null });
     }
   }
 

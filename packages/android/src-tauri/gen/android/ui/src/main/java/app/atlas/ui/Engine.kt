@@ -100,6 +100,9 @@ class EngineClient(private val scope: CoroutineScope, private val link: EngineLi
     /** Hears each change before the answer to the request that made it. */
     var onChange: (Change) -> Unit = {}
 
+    /** Hears of reads that have new answers though nothing was changed: when the devices were last heard from. */
+    internal var onAgain: (Set<String>) -> Unit = {}
+
     /** Hears that a change was made here, before it is kept, with the new answers to the reads in `shown`. */
     internal var onMade: (Change, Map<String, Any?>) -> Unit = { change, _ -> onChange(change) }
 
@@ -221,6 +224,7 @@ class EngineClient(private val scope: CoroutineScope, private val link: EngineLi
             }
             "state" -> told.value = EngineState(message.mark, message.trouble)
             "change" -> onChange(Change(message.opId, message.wrote, message.reads))
+            "again" -> message.reads?.let(onAgain)
             "made" -> onMade(Change(message.opId, message.wrote, message.reads), taken.answers)
             "started" -> onStarted(message.ms.orEmpty())
             "ready" -> {

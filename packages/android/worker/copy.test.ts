@@ -7,6 +7,7 @@ import { getDeviceId } from '@atlas/core/browser';
 import { buildApp, defaultConfig } from '@atlas/server';
 import { MADE } from './copy.ts';
 import { FakeStorage } from './fake-opfs.ts';
+import { nativeScreens } from './native.ts';
 import { capture, closeAll, closers, inbox, launch, until, type Settings } from './harness.ts';
 
 /**
@@ -139,6 +140,34 @@ describe('with a server', () => {
     const secret = token.split('_').slice(2).join('_');
     expect([...heard, ...app.heard].join('\n')).not.toContain(secret);
     for (const file of storage.files.values()) expect(Buffer.from(file.written).includes(secret)).toBe(false);
+  });
+
+  test('the phone has when the server last heard from another device after it connects, and the screens hear of it as news and not as a change', async () => {
+    const db = openDatabase(':memory:');
+    const web = buildApp({ db, config: { ...defaultConfig, logLevel: 'silent' } });
+    const url = await web.listen({ host: '127.0.0.1', port: 0 });
+    closers.push(async () => {
+      await web.close();
+      closeDatabase(db);
+    });
+    const phone = createDevice(db, { actor: 'system' }, { name: 'phone', kind: 'phone' });
+    const laptop = createDevice(db, { actor: 'system' }, { name: 'laptop', kind: 'desktop' });
+    const app = await launch(new FakeStorage(), { serverUrl: url, token: phone.token });
+    const live = async (): Promise<boolean> => (await app.facade.state()).status === 'live';
+    const seen = async (): Promise<string | null | undefined> => (await app.facade.read('listDevices')).find((one) => one.id === laptop.device.id)?.lastSeenAt;
+    await until('the phone is in step', live);
+    expect(await seen()).toBeNull();
+
+    const me = (await (await fetch(`${url}/me`, { headers: { authorization: `Bearer ${laptop.token}` } })).json()) as { lastSeenAt: string };
+    const told: string[] = [];
+    const screens = nativeScreens();
+    app.facade.onChange((notice) => told.push(screens.told({ kind: 'change', notice })));
+    // Connects again, with the copy it has.
+    await app.facade.host('replaceDeviceToken', { token: phone.token });
+    await until('the phone has the time', async () => (await seen()) === me.lastSeenAt);
+    expect(told.map((text) => JSON.parse(text) as unknown)).toContainEqual({ kind: 'again', reads: ['listDevices'] });
+    expect(told.filter((text) => text.includes('"wrote":true'))).toEqual([]);
+    expect(await app.facade.state()).toMatchObject({ status: 'live', pending: 0, lastError: null });
   });
 
   test('a server put back from a backup stops the phone, which keeps everything and gives back what the server lacks', async () => {

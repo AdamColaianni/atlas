@@ -29,6 +29,7 @@ import {
   setServerId,
   setServerTimeZone,
   snapshotHeaderSchema,
+  takeLastSeen,
   ulid,
   type AtlasDb,
   type ChangedEntity,
@@ -114,6 +115,12 @@ export interface ChangeNotice {
   readonly fastPath: boolean;
   /** For a local operation, its id. */
   readonly opId?: string;
+  /**
+   * Set when this is no change: the server said when it last heard from the
+   * devices, and those times are now in this copy. `changed` is empty, and
+   * the list of devices is all that reads differently.
+   */
+  readonly lastSeen?: true;
 }
 
 /** The lines of `GET /sync/snapshot`. See `SnapshotFetcher`. */
@@ -598,7 +605,7 @@ export class SyncClient {
     return () => this.stateListeners.delete(listener);
   }
 
-  /** Called after every local operation, rebase, and snapshot. Returns a function that stops it. */
+  /** Called after every local operation, rebase, and snapshot, and when the devices' last-heard times moved. Returns a function that stops it. */
   onChange(listener: Listener<ChangeNotice>): () => void {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
@@ -1118,6 +1125,8 @@ export class SyncClient {
         // Heard back after catch-up: the connection works, so the backoff starts again from its first wait.
         if (link.phase === 'live') this.attempt = 0;
         return;
+      case 'last-seen':
+        return this.onLastSeen(message.devices);
     }
   }
 
@@ -1315,12 +1324,30 @@ export class SyncClient {
       if (!link.sent.has(op.opId) && !this.held.has(op.opId)) this.send(link, op);
     }
     if (this.link !== link) return;
+    // A server that does not know this question ignores it.
+    this.transmit(link, { type: 'last-seen-wanted' });
+    if (this.link !== link) return;
     this.clearTimer('stableTimer');
     this.stableTimer = this.timers.set(() => {
       this.stableTimer = null;
       if (this.link === link) this.markStable();
     }, this.stableMs);
     this.setStatus('live');
+  }
+
+  /**
+   * When the server last heard from each device. It is bookkeeping: no event,
+   * nothing queued, and never a reason to drop the connection. Core ignores a
+   * list that is not one, and times that cannot be written are let go, since
+   * the server sends all of them again on the next connection.
+   */
+  private onLastSeen(devices: unknown): void {
+    try {
+      if (!takeLastSeen(this.db, devices)) return;
+    } catch {
+      return;
+    }
+    this.emitChange({ source: 'server', changed: [], everything: false, failing: this.failingList(), answered: [], fastPath: false, lastSeen: true });
   }
 
   /**

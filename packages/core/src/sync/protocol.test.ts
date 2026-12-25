@@ -54,6 +54,7 @@ describe('messages', () => {
     { type: 'op', opId: id, name: 'renameNode', input: { nodeId: id, title: 'Brakes' }, at: '2025-07-19T15:00:00.000Z', base: 0 },
     { type: 'op', opId: id, name: 'captureThought', input: { text: 'a' }, at: '2025-07-19T15:00:00.000Z', base: 41, agent: 'claude', batchId: id },
     { type: 'ping' },
+    { type: 'last-seen-wanted' },
   ];
   const server: ServerMessage[] = [
     { type: 'welcome', protocol: PROTOCOL_VERSION, schemaVersion: 7, deviceId: id, seq: 40, timeZone: 'America/Sao_Paulo' },
@@ -66,6 +67,7 @@ describe('messages', () => {
     { type: 'result', opId: id, outcome: 'duplicate', recorded: 'redirected' },
     { type: 'resnapshot' },
     { type: 'pong' },
+    { type: 'last-seen', devices: [{ id, at: '2025-07-19T15:00:00.000Z' }] },
   ];
 
   test('every message round-trips its schema', () => {

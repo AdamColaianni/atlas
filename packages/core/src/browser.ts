@@ -217,6 +217,9 @@ export {
 export {
   createDeviceInputSchema,
   deviceNameSchema,
+  LAST_SEEN_GRANULARITY_MS,
+  noteDeviceHeard,
+  takeLastSeen,
   listDeviceSummaries,
   listDeviceSummariesInputSchema,
   listDevices,

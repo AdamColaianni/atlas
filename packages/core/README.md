@@ -176,7 +176,7 @@ It throws only for a malformed operation: an unknown name, an input or context t
 | Database | `openDatabase`, `setUpDatabase`, `closeDatabase`, `migrate`, `currentSchemaVersion` |
 | Registry | `operations`, `operationNames`, `isOperationName`, `runOperation` |
 | Sync | `applyForSync`, `typedTextOf`, `editedPlacesOf` |
-| Devices | `createDevice`, `listDevices`, `listDeviceSummaries` (as the screens show them, with no token hash), `revokeDevice`, `authenticateDevice` |
+| Devices | `createDevice`, `listDevices`, `listDeviceSummaries` (as the screens show them, with no token hash), `revokeDevice`, `authenticateDevice`, `noteDeviceHeard` (the server heard from a device), `takeLastSeen` (a copy takes the server's last-heard times) |
 | Capture | `captureThought`, `findMatches`, `findInboxMatches`, `resolveAsSame`, `resolveAsPart`, `resolveAsRelated`, `resolveAsNew`, `archiveThought`, `editThought`, `setThoughtPrivacy`, `returnThoughtToInbox`, `doAgain` |
 | Tree | `createArea`, `createTopic`, `createItem`, `renameNode`, `editNode`, `setAreaState`, `setProject`, `moveNode`, `reorderNode`, `changeItemType`, `promoteItem`, `demoteTopic`, `promoteTopic`, `demoteArea`, `mergeNodes`, `archiveNode`, `restoreNode`, `trashNode`, `emptyTrash` |
 | Scrub | `findScrubTargets`, `scrubThought`, `scrubTargetRef`, `KEPT_NOTICE` |

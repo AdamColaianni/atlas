@@ -1,13 +1,16 @@
 import {
   RuleError,
   PROTOCOL_VERSION,
+  createDevice,
   currentSchemaVersion,
   eventIdAt,
   fallbackTimeZone,
   findSyncOp,
   listKeptOperations,
   latestEventSeq,
+  listDevices,
   listEvents,
+  noteDeviceHeard,
   recordAfter,
   revokeDevice,
   runOperation,
@@ -987,6 +990,16 @@ describe('limits', () => {
     expect(await device.waitFor((m: ServerMessage) => m.type === 'pong')).toEqual({ type: 'pong' });
   });
 
+  test('a message that is no message of the protocol and names no operation is ignored, whatever its type', async () => {
+    // An app may ask a newer server something this one does not know. It goes on as with any other server.
+    const device = await connect(h.app.syncHub, h.user, latestEventSeq(h.db));
+    device.send('{"type":"something-newer","with":["fields"]}');
+    device.send({ type: 'ping' });
+    await device.waitFor((message) => message.type === 'pong');
+    expect(device.received.map((message) => message.type)).toEqual(['welcome', 'caught-up', 'pong']);
+    expect(device.isClosed).toBe(false);
+  });
+
   test('closing the hub closes every connection and turns new ones away', async () => {
     const hub = makeHub();
     const device = await connect(hub, h.user);
@@ -995,5 +1008,128 @@ describe('limits', () => {
     const late = connectMemory(hub, { authorization: `Bearer ${h.user.token}` });
     expect(await late.closed()).toEqual({ code: CLOSE.goingAway, reason: 'server closing' });
     expect(hub.connectionCount).toBe(0);
+  });
+});
+
+describe('when the devices were last heard from', () => {
+  const START = Date.parse('2030-01-02T10:00:00.000Z');
+  let time = START;
+  const iso = (ms: number): string => new Date(ms).toISOString();
+  const seen = (client: Client): string | null | undefined => listDevices(h.db).find((device) => device.id === client.device.id)?.lastSeenAt;
+  const hubAt = (): SyncHub => {
+    time = START;
+    return makeHub({ now: () => new Date(time) });
+  };
+  /** Sends a ping and waits for its answer, and for what follows it. */
+  const ping = async (device: MemoryClient): Promise<void> => {
+    const from = device.received.length;
+    device.send({ type: 'ping' });
+    await device.waitFor((message) => message.type === 'pong', { from });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const lists = (device: MemoryClient): unknown[] => device.received.filter((message) => message.type === 'last-seen').map((message) => (message as { devices: unknown }).devices);
+
+  test('any message on an open socket counts, written at most once a minute', async () => {
+    const hub = hubAt();
+    const events = latestEventSeq(h.db);
+    const device = await connect(hub, h.phone, events);
+    expect(seen(h.phone)).toBe(iso(START));
+    time = START + 59_000;
+    await ping(device);
+    expect(seen(h.phone)).toBe(iso(START));
+    time = START + 60_000;
+    await ping(device);
+    expect(seen(h.phone)).toBe(iso(START + 60_000));
+    time = START + 3 * 60_000;
+    device.send('not a message at all');
+    await ping(device);
+    expect(seen(h.phone)).toBe(iso(START + 3 * 60_000));
+    time = START + 5 * 60_000;
+    const message = op('captureThought', { text: 'look at the rudder' });
+    device.send(message);
+    await resultFor(device, message.opId);
+    expect(seen(h.phone)).toBe(iso(START + 5 * 60_000));
+    // The operation's own event, and none for the times.
+    expect(listEvents(h.db, { afterSeq: events, limit: 100 }).map((event) => event.op)).toEqual(['thought.capture']);
+    // A device that said nothing was not heard from.
+    expect(seen(h.desk2)).toBeNull();
+  });
+
+  test('a time that cannot be written costs the connection nothing', async () => {
+    const hub = hubAt();
+    const device = await connect(hub, h.phone, latestEventSeq(h.db));
+    h.db.exec(`CREATE TRIGGER full BEFORE UPDATE OF last_seen_at ON devices BEGIN SELECT RAISE(ABORT, 'full'); END`);
+    time = START + 2 * 60_000;
+    await ping(device);
+    h.db.exec('DROP TRIGGER full');
+    expect(seen(h.phone)).toBe(iso(START));
+    time += 60_000;
+    await ping(device);
+    expect(seen(h.phone)).toBe(iso(time));
+    expect(device.isClosed).toBe(false);
+  });
+
+  test('a device that does not ask is sent nothing of it, however long it stays', async () => {
+    const hub = hubAt();
+    const old = await connect(hub, h.phone, latestEventSeq(h.db));
+    const other = await connect(hub, h.user, latestEventSeq(h.db));
+    for (let i = 0; i < 6; i++) {
+      time += 60_000;
+      await ping(old);
+      await ping(other);
+    }
+    expect(new Set(old.received.map((message) => message.type))).toEqual(new Set(['welcome', 'caught-up', 'pong']));
+  });
+
+  test('one that asks is sent id and time of every device heard from, then only what moved, at most once a minute', async () => {
+    const hub = hubAt();
+    const laptop = await connect(hub, h.user, latestEventSeq(h.db));
+    const phone = await connect(hub, h.phone, latestEventSeq(h.db));
+    laptop.send({ type: 'last-seen-wanted' });
+    const first = await laptop.waitFor((message) => message.type === 'last-seen');
+    const known = (first as { devices: { id: string }[] }).devices;
+    // `loft` was never heard from, so there is no time to tell.
+    expect([...known].sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual([h.user, h.phone].map((client) => ({ id: client.device.id, at: iso(START) })).sort((a, b) => (a.id < b.id ? -1 : 1)));
+    expect(JSON.stringify(first)).not.toMatch(/hash|token|laptop|pocket/);
+    // Nothing moved: nothing is sent, asked again or not.
+    time = START + 30_000;
+    laptop.send({ type: 'last-seen-wanted' });
+    await ping(laptop);
+    expect(lists(laptop)).toHaveLength(1);
+    // The laptop's own time moves as it speaks, and the phone's a little later.
+    time = START + 60_000;
+    await ping(laptop);
+    expect(lists(laptop).slice(1)).toEqual([[{ id: h.user.device.id, at: iso(START + 60_000) }]]);
+    time = START + 70_000;
+    await ping(phone);
+    time = START + 90_000;
+    await ping(laptop);
+    expect(lists(laptop)).toHaveLength(2);
+    time = START + 120_000;
+    await ping(laptop);
+    expect(lists(laptop)).toHaveLength(3);
+    expect(lists(laptop)[2]).toHaveLength(2);
+    expect(lists(laptop)[2]).toEqual(expect.arrayContaining([
+      { id: h.phone.device.id, at: iso(START + 70_000) },
+      { id: h.user.device.id, at: iso(START + 120_000) },
+    ]));
+    // The phone never asked.
+    expect(lists(phone)).toEqual([]);
+  });
+
+  test('a device that has just been added is in the log a connection is sent before its time is', async () => {
+    const hub = hubAt();
+    const laptop = await connect(hub, h.user, latestEventSeq(h.db));
+    laptop.send({ type: 'last-seen-wanted' });
+    await laptop.waitFor((message) => message.type === 'last-seen');
+    // Added by the command line, in another process: the hub was not told.
+    const added = createDevice(h.db, { actor: 'system' }, { name: 'tablet', kind: 'phone' });
+    time += 60_000;
+    noteDeviceHeard(h.db, added.device.id, new Date(time));
+    await ping(laptop);
+    const commit = laptop.received.findIndex((message) => message.type === 'commit' && message.events.some((event) => event.entityId === added.device.id));
+    const told = laptop.received.findIndex((message) => message.type === 'last-seen' && JSON.stringify(message).includes(added.device.id));
+    expect(commit).toBeGreaterThan(-1);
+    expect(told).toBeGreaterThan(commit);
   });
 });

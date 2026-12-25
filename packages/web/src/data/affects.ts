@@ -135,8 +135,10 @@ export const ENTITY_READS: Readonly<Record<TableName | 'devices', readonly ReadN
 export type AffectedReads = 'all' | ReadonlySet<ReadName>;
 
 /** The reads to run again after a change. */
-export function readsAffectedBy(notice: Pick<ChangeNotice, 'changed' | 'everything' | 'source'> & Partial<Pick<ChangeNotice, 'answered'>>): AffectedReads {
+export function readsAffectedBy(notice: Pick<ChangeNotice, 'changed' | 'everything' | 'source'> & Partial<Pick<ChangeNotice, 'answered' | 'lastSeen'>>): AffectedReads {
   if (notice.everything || notice.source === 'snapshot') return 'all';
+  // Not a change: only when the devices were last heard from is new, and no event was written.
+  if (notice.lastSeen === true) return new Set<ReadName>(['listDevices']);
   const names = new Set<ReadName>(HISTORY_READS);
   // A dropped change writes no row a notice names: the server's answer is the only sign of it.
   if ((notice.answered ?? []).length > 0) names.add('listDropped');
