@@ -1,0 +1,6 @@
+<resources>
+    <!-- The window before the first native picture, and Android's own dialogs. The screens' colours are in ui/.../Theme.kt. -->
+    <style name="Theme.atlas_android" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

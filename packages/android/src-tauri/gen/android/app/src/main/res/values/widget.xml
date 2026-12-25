@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_name">Capture a thought</string>
+    <string name="widget_description">Open Atlas with the keyboard ready to type.</string>
+    <string name="widget_hint">Capture a thought…</string>
+    <string name="widget_short">Capture</string>
+
+    <!-- Day.panel, edge, mute and acc from Theme.kt. -->
+    <color name="widget_panel">#FFFEFA</color>
+    <color name="widget_edge">#77857F</color>
+    <color name="widget_hint">#3E514C</color>
+    <color name="widget_accent">#005644</color>
+    <color name="widget_ripple">#16005644</color>
+    <dimen name="widget_radius">16dp</dimen>
+
+    <style name="CaptureHint">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/widget_hint</item>
+        <item name="android:drawablePadding">8dp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+</resources>

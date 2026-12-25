@@ -1,0 +1,154 @@
+package app.atlas.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+
+data class PeriodLine(val id: String, val title: String, val dates: String, val counts: String, val archived: Boolean = false)
+data class FlagLine(val id: String, val date: String, val title: String, val deadline: Boolean, val private: Boolean = false)
+data class Month(
+    val name: String, val work: List<Row>, val flags: List<FlagLine> = emptyList(),
+    val periods: List<PeriodLine> = emptyList(),
+) {
+    // Keep the same row count for rendering and for "Where I left it".
+    val deadlines = flags.filter { it.deadline }.associateBy { it.id }
+    val marks = if (deadlines.isEmpty()) flags else {
+        val scheduled = work.mapTo(hashSetOf()) { it.id }
+        flags.filterNot { it.deadline && it.id in scheduled }
+    }
+    val size get() = periods.size + marks.size + work.size
+}
+data class TimelineState(
+    val today: String, val overdue: List<Row>, val slipped: List<Row>, val months: List<Month>,
+    val finished: List<Row>, val historyLabel: String, val full: Boolean = false, val historyOpen: Boolean = false,
+)
+data class PeriodsState(val groups: Map<String, List<PeriodLine>>)
+
+@Composable
+internal fun TimelineScreen(
+    state: TimelineState, full: (Boolean) -> Unit, manage: () -> Unit, period: (String) -> Unit,
+    open: (String) -> Unit, finish: (Row) -> Unit,
+    scroll: LazyListState = rememberLazyListState(),
+    showing: MutableState<Boolean> = remember { mutableStateOf(state.historyOpen) },
+) {
+    BackHandler(state.full) { full(false) }
+    var history by showing
+    Column(Modifier.fillMaxSize().padding(horizontal = gutter)) {
+        @Composable fun heading() {
+            Line(Modifier.fillMaxWidth().padding(top = if (state.full) 2.dp else 14.dp)) {
+                Title("Timeline", modifier = Modifier.weight(1f))
+                Link(if (state.full) "Exit full screen" else "Full screen", if (state.full) Mark.Shrink else Mark.Expand) { full(!state.full) }
+            }
+        }
+        if (state.full) heading()
+        LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(bottom = pageTail)) {
+            item("tools") {
+                if (!state.full) heading()
+                Line(Modifier.padding(vertical = 8.dp)) {
+                    Words(state.today, 13, colors.mute, modifier = Modifier.weight(1f))
+                    Link("Manage periods", Mark.Settings, click = manage)
+                }
+            }
+            fun section(month: Month, warning: Boolean = false) {
+                val parts = month.size
+                if (parts == 0) return
+                stickyHeader(key = "heading-${month.name}") {
+                    val dot = if (warning) colors.warn else colors.acc
+                    val edge = colors.edge
+                    Words(month.name, 19, if (warning) colors.warn else colors.ink, 660,
+                        Modifier.fillMaxWidth().background(colors.bg).drawBehind {
+                            val x = 3.dp.toPx()
+                            drawLine(edge, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                            drawCircle(dot, 5.5.dp.toPx(), Offset(x, size.height / 2))
+                        }.padding(start = 17.dp, top = 14.dp, bottom = 14.dp))
+                }
+                items(parts, key = { "${month.name}-$it" }) { i ->
+                    val edge = colors.edge
+                    Column(Modifier.drawBehind {
+                        val x = 3.dp.toPx()
+                        drawLine(edge, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    }.padding(start = 17.dp, bottom = if (i == parts - 1) 12.dp else 0.dp)) {
+                        Slice(i == 0, i == parts - 1) {
+                            val flagIndex = i - month.periods.size
+                            when {
+                                i < month.periods.size -> {
+                                    val p = month.periods[i]
+                                    Column(Modifier.fillMaxWidth().background(colors.tint).clickable { period(p.id) }.padding(12.dp)) {
+                                        Words(p.title, 15, colors.acc, 650)
+                                        Space(4); Words(p.dates, 13); Words(p.counts, 13)
+                                    }
+                                }
+                                flagIndex < month.marks.size -> {
+                                    val flag = month.marks[flagIndex]
+                                    Line(Modifier.fillMaxWidth().heightIn(min = target).background(colors.soft)
+                                        .clickable { open(flag.id) }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                        Glyph(if (flag.deadline) Mark.Deadline else Mark.Flag, if (flag.deadline) colors.acc else colors.mark, 16)
+                                        Words(flag.date, 13, colors.mark)
+                                        PrivacyMark(flag.private)
+                                        Words(flag.title, 13, weight = 500)
+                                    }
+                                }
+                                else -> {
+                                    val row = month.work[flagIndex - month.marks.size]
+                                    val due = month.deadlines[row.id]?.date?.substringAfter(", ")?.substringBefore(",")
+                                    TaskRow(row, dueDate = due, open = { open(row.id) }, finish = { finish(row) })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            section(Month("Overdue", state.overdue), true)
+            section(Month("Slipped", state.slipped), true)
+            state.months.forEach { section(it) }
+            if (state.months.isEmpty()) item { Panel { Empty("Nothing scheduled.") } }
+            if (state.finished.isNotEmpty()) stickyHeader {
+                Box(Modifier.fillMaxWidth().background(colors.bg)) {
+                    Link("${state.historyLabel} · ${state.finished.size}", if (history) Mark.Down else Mark.Right) { history = !history }
+                }
+            }
+            if (history) itemsIndexed(state.finished) { i, row ->
+                Slice(i == 0, i == state.finished.lastIndex) {
+                    TaskRow(row, open = { open(row.id) }, finish = { finish(row) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PeriodsScreen(state: PeriodsState, back: () -> Unit, create: () -> Unit, edit: (String) -> Unit, view: (String) -> Unit) {
+    LazyColumn(contentPadding = pagePadding) {
+        item {
+            Line { Link("Timeline", size = 13, click = back); Words("›  Periods", 13, colors.mute) }
+            Line {
+                Title("Periods", modifier = Modifier.weight(1f))
+                Button("New period", filled = true, icon = Mark.Plus, click = create)
+            }
+            if (state.groups.isEmpty()) { Space(16); Panel { Empty("No named periods yet.") } }
+        }
+        state.groups.forEach { (label, rows) ->
+            item { Section(label) }
+            itemsIndexed(rows, key = { _, p -> p.id }) { i, p ->
+                Slice(i == 0, i == rows.lastIndex) {
+                    Wrap(Modifier.fillMaxWidth().padding(12.dp), 10) {
+                        Column(Modifier.widthIn(min = 140.dp, max = 190.dp)) {
+                            Words(p.title, weight = 650); Words(p.dates, 13, colors.mute); Words(p.counts, 13, colors.mute)
+                        }
+                        Line {
+                            Link("View list", size = 13) { view(p.id) }
+                            Button("Edit", icon = Mark.Pen, compact = true) { edit(p.id) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

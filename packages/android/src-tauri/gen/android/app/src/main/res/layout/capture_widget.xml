@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The whole cell opens capture. The field stays one line even on a tall launcher grid. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/capture_action"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:contentDescription="@string/widget_name"
+    android:focusable="true">
+
+    <FrameLayout
+        android:id="@android:id/background"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
+        android:layout_gravity="center_vertical"
+        android:background="@drawable/widget_field"
+        android:duplicateParentState="true"
+        android:importantForAccessibility="noHideDescendants">
+
+        <TextView
+            android:id="@+id/capture_hint"
+            style="@style/CaptureHint"
+            android:layout_width="match_parent"
+            android:paddingHorizontal="16dp"
+            android:drawableStart="@drawable/widget_pen"
+            android:drawableEnd="@drawable/widget_mark"
+            android:text="@string/widget_hint" />
+
+        <TextView
+            android:id="@+id/capture_short"
+            style="@style/CaptureHint"
+            android:layout_width="wrap_content"
+            android:paddingHorizontal="10dp"
+            android:drawableStart="@drawable/widget_mark"
+            android:text="@string/widget_short"
+            android:visibility="gone" />
+    </FrameLayout>
+</FrameLayout>

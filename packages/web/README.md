@@ -1,0 +1,119 @@
+# @atlas/web: what the screens are built on
+
+Everything a screen needs that is not its look: the data hooks, the routes, the keyboard and focus state, and one view-model hook per screen. A screen imports from `src/index.ts` and from nowhere deeper. Nothing here draws anything, and no domain rule lives here: every change goes through `run` to a core operation.
+
+This page is the reference for where each piece of a screen comes from.
+
+## Shapes every hook shares
+
+- `ViewModel<Data, Actions>`: `{ status: 'loading' | 'error' | 'ready', data, error, refreshing, actions, retry }`. `data` is null until ready. A ready view whose reads fail later stays ready with the last data and sets `error`.
+- `NodeRow` (`rowOf`): one node as a row: `title`, `kind`, `itemType`, `address` and `home` (parts with where they lead), `addressLabel`, `homeLabel`, `to`, `state`, `doable`, `done`, `doneAt`, `waitingOn`, `window`, `deadline`, `repeatCount`, `slipCount`, `flags` (`archived`, `archivedItself`, `trashed`, `private`, `slipped`, `overdue`, `windowOutsideTopic`, `onDoNext`, `pulledForward`), `rhythm` (a routine's), `privateLabel` (what the lock says: "Private", "Private through Health", or null), and `node` (core's own object).
+- `RunOutcome`: `{ ok: true, value, opId }` or `{ ok: false, error, opId, uncertain }`. `ActionResult` is the same for an action made of one operation or of several: `{ ok: true, batchId }` or `{ ok: false, error, uncertain }`. `outcomeKind(outcome)` gives `'applied' | 'refused' | 'uncertain'`.
+- **What a refusal says.** `refusalText(error)` is the plain sentence for a failure, from the one table in `views/refusals.ts`. Core's own message is shown only for a code the table does not know, and never with an id in it. An action with a sentence of its own passes its outcome through `explained`.
+- **Uncertain is not refused.** `uncertain: true` means no answer came, so the change may have applied. Show "this may have applied", never "refused", and offer no blind repeat. `useRun()` keeps the two apart: `refusal` (a rule said no, nothing changed) and `uncertain` (`{ error, opId, operation }`). A drop reports `status: 'uncertain'`. Capture has `data.uncertain`.
+- `Missing` (`{ missing: true, need }`): a typed stub for something a screen would show and core or the facade does not offer. It holds no data.
+- `PrivacyValue`: the "AI agents can read" switch of one node: `agentsCanRead`, `ownPrivate`, `through` (the private parent that holds it off), `canChange`, `label`.
+- `SchedulingData`: the "When will you get to it?" form: `choices` (this week, next week, the coming four months, the user's periods, Someday), `singleDate`, `canClear`, `deadline`.
+
+## Data and runtime (`src/data`)
+
+| Hook or value | What it returns |
+|---|---|
+| `AtlasProvider`, `useAtlas()` | The runtime: the read cache, `run`, the undo slot, the two marks. |
+| `useRead(name, input)` | One facade read, cached and shared, re-read when a change can affect it. `SKIP` as input does not run it. Answers that arrive in one burst render once: the store tells its watchers when no read is still out, or at the end of the turn while one is. |
+| `useReadMany(name, inputs)` | The same read for several inputs. |
+| `useRun()` | `run`, `runCall`, `runBatch` (several calls, one undo), `runBatchWith` (later steps use earlier results, one undo), `busy`, `refusal`, `uncertain`, `clearRefusal`. |
+| `useUndo()` | The user's own last change, offered until their next change: `last`, `batch`, `undo()`, `dismiss()`. An agent's batch is never in this slot; it is undone from history (`useHistoryView`, `useWhatChangedView`). |
+| `useSyncMark()`, `useCopyLink()` | The sync mark, and whether the local copy can be reached. |
+| `useNavigationWidth()` | `{ collapsed, setCollapsed, toggle }`, stored on the device. |
+| `useThemePreference()` | `{ theme, chosen, set }`: light or dark, stored on the device; the system's until one is chosen. Putting it on the document is the app shell's. |
+| `useDevicePreference(key)`, `useDeviceIdSet(key)` | Any other device-stored preference; never synced. |
+
+## Routes (`src/routing`)
+
+`next`, `timeline`, `changes` (also read from `#changed`), `inbox`, `lists/:listId?`, `types/:type?`, `areas`, `tree/:areaId?/:topicId?`, `a/:areaId`, `search?q=`, `periods/:periodId?`, `people/:personId?`, `trash`, `settings`. `sel=<id>` in any address is the panel open beside the screen: a node's id, or a thought's. `useNavigation()` gives `route`, `selected`, `navigate`, `select`, `href`. `ROUTES` holds each screen's label and navigation group (`main`, `structure`, `system` for the foot, `none`).
+
+## View models (`src/views`)
+
+| Hook | What it returns |
+|---|---|
+| `useFrame()` | The navigation: `nav` and `groups` (`main`, `structure`, `foot`, `dock`) with counts (Do next "2 / 5", the Inbox count), `areas` in `current` / `reference` / `archived` with `open`, `slipped`, `private`, `initials`; `today`; `sync` and `connection` (nothing while connected, else offline / update / token, with the message and the Settings link for a rejected token); `navigationCollapsed`. Actions: `toggleNavigation`, `setNavigationCollapsed`. |
+| `useDoNextView()` | Today's `entries`, `limit`, `room`, `over`, `slots`; `candidates` (`slipped`, `openWindows`, `oftenRepeated`); `overdue`; `carry` (one group per ended period with two or more slipped things: `period`, `count`, `label`, `rows`, `choices`); `routineOffers`. Actions: every node action, `drop`, `step`, `addAt`, `carryAll(periodId, window)`, `keepAsTask`. |
+| `useTimelineRange()` | The dates shown: `range`, `pan`, `toToday`, `set`. Reopens where it was left on this device when the setting says so. |
+| `useTimelineView(range, options)` | `months`; `periods` (the period row, each with `label`, `range`, `status`, `current`, `to` its list) and `managePeriods`; `datedItems` (the dated lane) and `flags`; `groups` per area with `bars` (`single`, or `period-group` "4 items · Spring 2027"), `spans`, `byPeriod`, `finished`, `deadlines`, `label`, `counts`; `slipped`, `slippedJump`, `overdue`; `unscheduled` and its label; `agenda` (the phone's month list), `overdueRows`, and `finishedRecently`. Each dated mark has its `row` and `privateLabel`; each bar its dates as `range`. `{ periodCounts: true }` also counts what is scheduled to each period in the agenda, which reads every period's list. Actions: node actions, `planDrop`, `drop`, `shift`, `step`. |
+| `usePeriodsView()` | Manage periods: `current`, `upcoming`, `past`, `archived`, each a `PeriodCard` (`title`, `start`, `end`, `range`, `status`, `scheduled`, `left`, `countsLabel`, `moveNote`, `to`). Actions: `create`, `createAndSelect(nodeId, form)`, `edit`, `archive`. `periodFormProblem(form, today, forScheduling)` checks a form before it is sent. |
+| `usePeriodPage(periodId)` | One period's list: `period`, `left`, `finished`, `kept`. Actions: node actions, and `period` (the period actions). |
+| `useInboxView()` | `thoughts` (each with `closest` match, `to` its panel, `canPlace`), `count`. The matches are one read (`findInboxMatches`), or one for each 200 thoughts of a longer Inbox. An erased one has `scrubbed` and `scrubbedAt`, as thoughts have everywhere. Actions: `archive`, `edit`, `setPrivate`, `returnToInbox`, `scrub`. Placing goes through capture (`useCapture().actions.beginFor`) and never navigates. |
+| `useThoughtView(thoughtId)` | A thought's panel: `thought`, `heading`, `filedUnder`, `agentsCanRead`, `canEdit`, `canErase`, `history`. The same actions. |
+| `usePanelKind(selected)` | `'none' | 'loading' | 'node' | 'thought' | 'missing'`: which panel the selected id opens. |
+| `useScrubView(thoughtId)` | The erase confirm step: `thought`, `canErase`, `places` (each with `ref`, `label`, `maskedWhere`, `match`, `held`). Action: `scrub(thoughtId, also)`. |
+| `useListsView(listId?)` | `lists`, `own`, `periodLists`, `archivedLists`, `chosen` (current or archived), `ruleChoices` (people, types, states, periods, each with the rule it makes), `pinChoices`. Each list has `ruleLabel`, `placeLabel`, `entryCount`, `left`, `finished`, `archivedEntries`, `order`. Actions: node actions, `create` (by hand or from a selection, optionally pinned), `createRule`, `renameList`, `pin` (an area, or null for global), `changeList` (the settings form: a new name, a new pin, or both as one `pinList` with a `title`), `archiveList`, `restoreList`, `addEntry`, `addEntries`, `removeEntry`, `drop`, `step`. |
+| `useListForm()` | `ruleChoices` and `pinChoices` for New list and Make list, with the same actions. It reads no list's entries. |
+| `useRoutineState(node)` | When one routine was last done, for a row in a view that does not carry it, from the node itself (`row.node`, core's `lastDoneAt`): no read. |
+| `usePeopleView(personId)` | `people` to pick from; for the one picked, `person`, `name`, and `open`: everything not finished that is linked to them, waits on them, or names them, each with `by`. `filterPeople(people, text)` is the filter field. |
+| `useByTypeView(type, options)` | `tabs` with counts, `rows` (a routine carries when it was last done), `projects`. Node actions. |
+| `useAreasView()` | Area cards in `current` / `reference` / `archived`, each with counts, `privacy`, `crowded`; `newArea` (the kinds with their starting topics, and the states). Actions: `newArea`, `createArea`, `rename`, `setAreaState`, `setAreaKind`, `setPrivate`, `archive`, `restore`, `trash`, `reorder`, `demote`, `merge`. |
+| `useAreaPage(areaId)` | `area`; `topics` and `archivedTopics`, each a `TopicSection` (`items`, `listed` without routines, `archivedItems`, `counts`, `countLabel` (what is left, then what is done, as shown beside its name), `singleItem`, `privacy`, `scheduling` and `waiting` for a project); `routines`; `pinnedLists`; `order`, `topicOrder`. Actions: node actions, `drop` and `step` for reordering topics and items. |
+| `useTreeView({ areaId, topicId })` | The three columns: `areas`, `topics`, `items`, the chosen ones, `order`, `depth`. While another area's topics are read the columns stay as they were, `refreshing`. Actions: node actions, `planDrop`, `drop`, `step`, `reparent`. |
+| `useDetailView(nodeId)` | The item panel, and a topic's or an area's settings: `row`, `body`, `fields`, `editable` (for Edit details), `stateLabel`, `waiting`, `privacy`, `archivedThrough`, `scheduling`, `canDoNext`, `routine`, `routineOffer`, `children`, `links` (each with `text` and `open`), `lists`, `anchor`, `routineLog`, `thoughts`, `erase` (the originals to choose among), `cameBack`, `history`, `typeChoices`. Actions: node actions, `thought.*`, `addUrl`, `addFolder`, `linkRelated`, `addLink`, `removeLink`, `unlink`, `setRhythm`, `makeRoutine`, `keepAsTask`. `linkAddressProblem(kind, address)` checks a URL or a folder before it is linked. |
+| `useLevelChange(nodeId)` | `up` and `down`: for each way the level can change, `label`, `question`, `description`, `note`, `destination`, `submit`, and `blocked` when items must be moved out first. Actions: `promote()`, `demote(intoId)`. |
+| `useNodePicker(enabled)` | The rows a picker chooses among: `areas`, `topics`, `items`, `all`. Cut to each use with `moveDestinations`, `mergeCandidates`, `linkCandidates`, `levelDestinations`, `listCandidates`; filter with `filterPicks(rows, text)`. |
+| `useWindowChoices()` | The window choices with no node in mind, for scheduling a selection. |
+| `useCapture()` (inside `CaptureProvider`) | `open`, `text`, `draft`, `thought`, `matches`, `highlighted`, `highlightedIndex`, `matching`, `places`, `again`, `canAnswer`, `busy`, `refusal`, `uncertain`, `answered` (the match the last answer was about, so its refusal shows there), `placed` (`message` and `openId`: where the last answer put the thought, and the item to open beside the screen; `openId` is null for an Inbox thought), `typeChoices`, `newArea`; and how its own reads stand, each a `CaptureRead` (`status` of `idle` / `loading` / `ready` / `error`, `error`, `refreshing`, `retry()`): `matchesRead` beside `matches`, `placesRead` beside `places`, `againRead` beside `again`. A failed one keeps the last data shown, never blocks "Decide later", and leaves what is typed alone. Actions: `begin`, `beginFor`, `setText`, `cancel`, `discard`, `same`, `again`, `partOf` (adds the words to the notes), `related`, `placeNew`, `later`, `doAgain`, `declineAgain`, `highlightNext`, `highlightPrevious`, `highlight`, `newArea`, `newTopic`, `clearRefusal`. `choosePlace(data, choice)` gives the area, topic, and type "Place as new" uses: what was picked, and for the rest the first match's home. `useCaptureCommands()` registers the dialog's keys. |
+| `useSearchView(query, options)` | `hits`, each with `kindLabel`, `where`, `archived`, `private`, `to`, `openId`, `snippet` (and `matched` for a node); `counts`, `order`, `keys`. Node actions. |
+| `useWhatChangedView({ range })` | `added`, `finished`, `slipped`, `agentBatches`, `redirected`, `possibleDuplicates`, `batches`, `dropped` (each with its quiet line `text`), `counts`. Actions: `undoBatch`, `undoOperation`. `useChangesWeek()` gives the week shown (Monday to Sunday) with `earlier`, `later`, `thisWeek`. |
+| `useHistoryView(batchId)` | Batches, and one batch's entries, each with its line in full (`text`: "Renamed “A” to “B”") and `privateLabel`. Pass an id only for a batch that is open. Actions: `undoBatch`, `undoOperation`. |
+| `useTrashView()` | `nodes` (each with `kindLabel`, `where`, `trashedAt`, `under`), `count`, `emptyLabel`, `canEmpty` (false after an emptying that got no answer, until the trash is read again). `emptyTrashLabel(count)` words the confirm step. Actions: `restore`, `restoreMany`, `empty({ nodeIds })`. |
+| `useSettingsView()` | `timeZone`, `doNextLimit`, `timelineOpens` and its labels, the two thresholds, `shorthand`, `devices`, `theme`, `connection`; `server` (`address`) and `deviceToken` (`set`: whether one is set for the server at the address, never the token; `label`: the row's words, a row of dots or "No token"), `agentTools` (`running`, and the row's `label`), all three from the host of the copy through the facade's host calls, and `Missing` stubs on a host that answers none. Actions: `set`, `setDoNextLimit(text)`, `addShorthand`, `removeShorthand`, `setTheme`, `setServerAddress(text)`, `replaceDeviceToken(token)`, `copyLocalSecret()`. |
+
+### Node actions (`useNodeActions()`, and inside most views)
+
+`finish`, `reopen`, `toggleDone`, `logRoutine(itemId, on?)`, `setWaiting`, `clearWaiting`, `doAgain`, `addToDoNext`, `removeFromDoNext`, `schedule(nodeId, window | null)` (with `setWindow`, `setSingleDate`, and `clearWindow` as shorthands), `setDeadline`, `resolveSlip`, `rename`, `edit`, `editDetails`, `changeType`, `setAreaState`, `setAreaKind`, `setProject`, `setPrivate`, `createArea`, `newArea`, `createTopic`, `createItem`, `move`, `reorder`, `promote`, `demote(node, intoId?)`, `merge(loserId, survivorId)`, `archive`, `restore`, `trash`, and for a selection, each one undoable batch: `archiveMany`, `trashMany`, `scheduleMany`, `moveMany`, `addManyToDoNext`, `makeList`.
+
+**A slip is counted by the view model.** Scheduling or archiving a slipped thing answers its slip. `schedule`, `scheduleMany`, `archive`, `archiveMany`, `createAndSelect`, and the timeline's `drop`, `shift`, and `step` all pass through `countSlips` (`slips.ts`), which looks up what has slipped and runs `resolveSlip` for it. A screen never chooses between `setWindow` and `resolveSlip`. Core has no slip decision for "no window", so clearing a slipped window is Someday and then the clear, as one batch.
+
+## No checklist on the screens
+
+Core keeps checklist steps; the screens never show or create them. No view model carries steps and no action adds, ticks, reorders, removes, or restores one. Capture's "Part of it" adds the words to the item's notes. `demote` holds back a change that would turn items into steps: a topic that still has items, or an area whose topics would have to become items while they hold any, resolves with the refusal `items_must_move` naming the first item to move out, and core is not called.
+
+## Interaction (`src/interaction`)
+
+- `useSelection(order)`: the working selection over the rows a view shows: `ids`, `cursor`, `isSelected`, `click`, `move`, `toggle`, `only`, `all`, `clear`.
+- `useCommand(id, run, enabled)`, `CommandScope`, `useCommandList()`, `useOverlay(open, options)`, `useModalOpen()`.
+- `SHORTCUTS`: the one table of keys, below. Nothing fires while typing except as marked; a failed sequence runs nothing; a held key never changes data; a modal blocks the page's shortcuts. Enter or Space on a focused button or link is left to it, except Space on a row's title, which marks the row done (`ui/row.tsx`).
+- The keyboard cursor is focus. A row's commands act only while focus is inside that row, the panel's only while it is inside the panel (`useCommandWithin`, `usePanelCommand`). `useKeptFocus` moves focus to the next row, the one before, or the section's heading when an action removes what had it; from a topic's or an area's settings it goes to the button that opened them.
+- What `d d` deletes is in one table (`useDeleteKey` in `app/row-focus.ts`): an item or a topic, never an area. A selection is deleted only from one of the rows.
+- `Loaded` (`ui/boundary.tsx`) shows a part whose code is fetched when it is first shown. Each screen and each panel is one, so a failed fetch or a render error is said in its own place, with Retry, and the navigation and capture stay.
+- `useModal` (`ui/overlay.tsx`) is `useOverlay` with everything behind a modal overlay made `inert`. `Editor` keeps typed text: with changes in it, Escape and a click behind it leave it open, and Cancel reads Discard.
+
+| Keys | Command |
+|---|---|
+| `c` | `capture.open` |
+| `/` then `n` / `N` | `search.open`, `search.next`, `search.previous` |
+| `j` / `k` (also the down and up arrows) | `list.next`, `list.previous` |
+| `h` / `l` (also the left and right arrows) | `tree.left`, `tree.right` |
+| `g g` / `G` | `list.first`, `list.last` |
+| `Enter` or `o` | `list.open` |
+| `g n`, `g t`, `g i`, `g l`, `g a` | Do next, Timeline, Inbox, Lists, All areas |
+| `g y`, `g r`, `g c`, `g p`, `g w`, `g x`, `g s` | By type, Tree, What changed, Periods, People, Trash, Settings |
+| `v` / `V` | `list.toggle`, `list.selectRange` |
+| `d d` | `item.trash` |
+| `u` | `undo` |
+| `r`, `m`, `s` | `item.rename`, `item.move`, `item.schedule` |
+| `J` / `K` | `item.moveDown`, `item.moveUp` |
+| `>` / `<` | `item.promote`, `item.demote` |
+| `z a` | `fold.toggle` |
+| `Space` | `item.toggleDone` |
+| `:` / `?` | `commands.show`, `shortcuts.show`. No screen of the app runs these two; `src/proof` does |
+| `Esc` | `overlay.close` |
+| In capture: `Enter` | `capture.same` (the highlighted match; from a single-line field) |
+| In capture: `Ctrl+j` / `Ctrl+k` | `capture.nextMatch`, `capture.previousMatch` |
+| In capture: `Shift+Enter` | `capture.place` (from a single-line field) |
+| In capture: `Ctrl+Enter` | `capture.later` |
+| In capture: `Esc` | `capture.close` (keeps what was typed) |
+
+These commands have no key: `item.archive`, `item.doNext`, `item.add`, `item.moveToPreviousParent`, `item.moveToNextParent`, `list.selectAll`, `list.clear`, `list.extendNext`, `list.extendPrevious`, and the five `timeline.*` commands. They are for a command list (`useCommandList`), which the app does not show. In the app, use the buttons that do the same.
+
+## Working on it
+
+Tests sit beside the code and run against a real core database through the in-memory channel (`src/test/world.ts`). `src/test/shell.tsx` opens the whole app at an address, and `src/test/phone.ts` makes it a phone. One file alone: `npx vitest run <file>`. `src/proof` is a bare page that shows every view model's data and runs every action; it has no look and is not the app.

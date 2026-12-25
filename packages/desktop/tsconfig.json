@@ -1,0 +1,19 @@
+{
+  // The sidecar runs under Node, beside the window. The shell itself is Rust (src-tauri).
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "paths": {
+      "@atlas/sync": ["../sync/src/index.ts"],
+      "@atlas/sync/client": ["../sync/src/facade-client.ts"],
+      "@atlas/mcp": ["../mcp/src/index.ts"],
+      "@atlas/mcp/config": ["../mcp/src/config.ts"],
+      "@atlas/server": ["../server/src/index.ts"]
+    }
+  },
+  "include": ["sidecar", "vite.sidecar.config.ts"]
+}

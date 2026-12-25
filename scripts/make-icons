@@ -1,0 +1,59 @@
+#!/bin/bash
+# Makes the icons of the Linux and Android apps from assets/icon/atlas.svg. Needs ImageMagick.
+# Run it from anywhere, with no arguments; it writes the files in place.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+SOURCE=assets/icon/atlas.svg
+BACKGROUND='#141b21' # --bg of the dark theme in packages/web/src/ui/atlas.css
+DESKTOP=packages/desktop/src-tauri/icons
+ANDROID=packages/android/src-tauri/icons
+RES=packages/android/src-tauri/gen/android/app/src/main/res
+# ImageMagick's own SVG renderer breaks a curve into a few straight lines when the numbers are small, so every number
+# in the paths is made 64 times larger. The shape is the same.
+SCALE=64
+MARK=$(grep '<path' "$SOURCE" | perl -pe "s/-?\d+(\.\d+)?/\$& * $SCALE/ge")
+FILL=$(sed -n 's/.*<svg.* fill="\(#[0-9a-f]*\)".*/\1/p' "$SOURCE")
+[ -n "$MARK" ] && [ -n "$FILL" ] || { echo "make-icons: no mark or no colour in $SOURCE" >&2; exit 1; }
+
+# icon <file> <pixels> <canvas> [background shape] [centre y]. Linux uses the centre of the outline.
+icon() {
+  mkdir -p "$(dirname "$1")"
+  local box pixels=$2 shift=0
+  local -a resize=()
+  if [ -n "${5:-}" ]; then
+    # The ImageMagick SVG renderer puts (0,0) at a pixel centre. Centre between the two middle
+    # pixels, sampling several times per pixel so even the smallest launcher keeps both legs even.
+    pixels=$(($2 * 4))
+    shift="$3 / (2 * $pixels)"
+    resize=(-filter Box -resize "${2}x${2}")
+  fi
+  box=$(awk "BEGIN { printf \"%.8f %.8f %g %g\", (16 - $3 / 2 + $shift) * $SCALE, (${5:-14.25} - $3 / 2 + $shift) * $SCALE, $3 * $SCALE, $3 * $SCALE }")
+  printf '<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="%s" viewBox="%s">%s<g fill="%s">%s</g></svg>' \
+    "$pixels" "$pixels" "$box" "${4:-}" "$FILL" "$MARK" |
+    magick -background none svg:- "${resize[@]}" -strip -define png:exclude-chunks=date,time "PNG32:$1"
+}
+SQUARE="<rect x=\"-9999\" y=\"-9999\" width=\"19999\" height=\"19999\" fill=\"$BACKGROUND\"/>"
+CIRCLE="<circle cx=\"$((16 * SCALE))\" cy=\"$((16 * SCALE))\" r=\"$((45 * SCALE / 2))\" fill=\"$BACKGROUND\"/>"
+
+# Linux: the sizes of the hicolor icon theme, and the window's own icon (Tauri reads icon.png).
+for size in 16 32 48 64 128 256 512; do icon "$DESKTOP/${size}x${size}.png" "$size" 40 "$SQUARE"; done
+cp "$DESKTOP/256x256.png" "$DESKTOP/icon.png"
+
+# Android uses the SVG and capture widget's optical centre (16,16), between the outline's
+# midpoint (14.25) and the centroid of the ink (17). The base corners are now 27.53 dp
+# from centre on the 108 dp adaptive layer, within the 33 dp safe radius. The monochrome
+# layer uses the very same foreground. Keep the round background concentric with the canvas.
+icon "$ANDROID/icon.png" 256 40 "$SQUARE" 16
+for density in mdpi:2 hdpi:3 xhdpi:4 xxhdpi:6 xxxhdpi:8; do
+  halves=${density#*:} # pixels in 2 dp
+  directory=$RES/mipmap-${density%:*}
+  icon "$directory/ic_launcher_foreground.png" $((54 * halves)) 67.5 "" 16
+  icon "$directory/ic_launcher.png" $((24 * halves)) 40 "$SQUARE" 16
+  icon "$directory/ic_launcher_round.png" $((24 * halves)) 45 "$CIRCLE" 16
+done
+cat >"$RES/values/ic_launcher_background.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="ic_launcher_background">$BACKGROUND</color>
+</resources>
+XML

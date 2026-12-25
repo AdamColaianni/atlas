@@ -1,0 +1,6 @@
+<!-- The Atlas mark: the paths of the logo in packages/web/src/app/App.tsx, in the dark theme's accent (--acc in
+     packages/web/src/ui/atlas.css). scripts/make-icons makes every icon of both apps from this file. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="#80dfc2">
+  <path d="M2 26 14 4q2-3 4 0l12 22h-6L16 11 8 26Z" />
+  <path d="M11 26 16 17 21 26Z" />
+</svg>

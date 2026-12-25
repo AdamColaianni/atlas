@@ -1,0 +1,141 @@
+import type { KeyboardEvent, ReactNode, Ref } from 'react';
+import { useCommands, type NodeRow, type RoutineState, type WindowValue, type DeadlineValue } from '../index.js';
+import { RowLock } from './controls.js';
+import { Icon } from './icons.js';
+
+export function PeriodBadge({
+  period,
+  slipped = false,
+  range,
+}: {
+  period: NonNullable<WindowValue['period']>;
+  slipped?: boolean;
+  range: string | null;
+}) {
+  return (
+    <span className={slipped ? 'w slip' : 'w'} title={range ?? undefined}>
+      <Icon name={slipped ? 'slip' : 'date'} />
+      {slipped && 'Slipped · '}
+      {period.title}
+    </span>
+  );
+}
+
+export function WindowBadge({ window, slipped = false }: { window: WindowValue; slipped?: boolean }) {
+  if (window.period) return <PeriodBadge period={window.period} slipped={slipped} range={window.range} />;
+  return (
+    <span className={'w' + (slipped ? ' slip' : window.kind === 'someday' ? ' some' : '')} title={window.range ?? undefined}>
+      <Icon name={slipped ? 'slip' : 'date'} />
+      {slipped && 'Slipped · '}
+      {window.label}
+    </span>
+  );
+}
+export function Deadline({ value }: { value: DeadlineValue }) {
+  return (
+    <span className={value.overdue ? 'due late' : 'due'}>
+      <Icon name="deadline" />
+      {value.overdue ? 'Overdue · ' : 'Due '}
+      {value.label}
+    </span>
+  );
+}
+export function Row({
+  row,
+  selected,
+  open,
+  finish,
+  children,
+  problem,
+  ref,
+  local,
+  when,
+  routine,
+  listing,
+}: {
+  row: NodeRow;
+  selected: boolean;
+  open: () => void;
+  finish?: () => void;
+  children?: ReactNode;
+  problem?: ReactNode;
+  local?: boolean;
+  when?: boolean;
+  routine?: RoutineState | null;
+  listing?: boolean;
+  ref?: Ref<HTMLDivElement>;
+}) {
+  const { flags } = row;
+  const commands = useCommands();
+  // The row's title is a button, and a button takes Space as a click, which would open the row. Space is "mark done"
+  // here: the press goes to the shortcut table as if it came from the row itself.
+  const space = (e: KeyboardEvent) => {
+    if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    if (e.type === 'keydown') commands.handleKey({ key: e.key, repeat: e.repeat, isComposing: e.nativeEvent.isComposing });
+  };
+  return (
+    <div
+      ref={ref}
+      data-i={row.id}
+      className={'it' + (selected ? ' sel' : '') + (row.done ? ' done' : '')}
+      onClick={(e) => {
+        if (e.currentTarget === e.target) open();
+      }}
+    >
+      {finish ? (
+        <button
+          data-log={row.rhythm ? '' : undefined}
+          className="box"
+          onClick={finish}
+          aria-label={`${row.rhythm ? 'Log' : row.done ? 'Reopen' : 'Finish'} ${row.title}`}
+        >
+          <Icon name={row.rhythm ? 'routine' : row.done ? 'done' : 'task'} />
+        </button>
+      ) : (
+        <span className="glyph">
+          <Icon name={routine?.doneToday ? 'done' : (row.itemType ?? row.kind)} />
+        </span>
+      )}
+      <button className="core" data-cursor="" aria-expanded={selected} onClick={open} onKeyDown={space} onKeyUp={space}>
+        <span className="ty">{row.itemType ?? (row.isProject ? 'project' : row.kind)}</span>
+        <span className="tt">
+          <RowLock row={row} />
+          {row.title}
+          {row.rhythm && (
+            <small>
+              {row.rhythm.label} · {routine?.lastDone ? 'Last done ' + routine.lastDone.day.label : 'Never done'}
+            </small>
+          )}
+          {!local && <small>{row.homeLabel}</small>}
+          {when && row.doneAt && <small>Finished {row.doneAt.day.label}</small>}
+        </span>
+        <span className="bad">
+          {listing && flags.onDoNext && (
+            <span className="pill next">
+              <Icon name="next" />
+              Do next
+            </span>
+          )}
+          {flags.pulledForward && <span className="pill next">Pulled forward</span>}
+          {row.repeatCount > 0 && (
+            <span className="rp" title="Times this thought came back">
+              <Icon name="repeat" />×{row.repeatCount}
+            </span>
+          )}
+          {row.state === 'waiting' ? (
+            <span className="pill">
+              <Icon name="open" />
+              Waiting{row.waitingOn && ' · ' + row.waitingOn}
+            </span>
+          ) : (
+            row.window && <WindowBadge window={row.window} slipped={flags.slipped} />
+          )}
+          {row.deadline && <Deadline value={row.deadline} />}
+        </span>
+      </button>
+      <div className="actions">{children}</div>
+      {problem}
+    </div>
+  );
+}

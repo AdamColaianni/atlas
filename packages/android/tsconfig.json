@@ -1,0 +1,18 @@
+{
+  // The Worker and the page's bridge run in the hidden webview; the tests and the sample engine run under Node. The shell is Rust and the screens are Kotlin (src-tauri).
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "allowImportingTsExtensions": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "paths": {
+      "@atlas/sync": ["../sync/src/index.ts"],
+      "@atlas/sync/client": ["../sync/src/facade-client.ts"],
+      "@atlas/server": ["../server/src/index.ts"]
+    }
+  },
+  "include": ["worker", "page", "scripts", "vite.worker.config.ts", "vite.bridge.config.ts", "vite.sample.config.ts"]
+}

@@ -1,0 +1,37 @@
+[package]
+name = "atlas-desktop"
+version = "0.1.0"
+description = "Atlas for Linux: the window"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "atlas"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", default-features = false }
+
+[dependencies]
+# `custom-protocol` is always on: the page is read from the files inside the
+# binary in every build, and there is no dev-server mode. `compression` keeps
+# those files small in the binary. Nothing else of Tauri's is enabled: no
+# tray, no devtools, no plugin.
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "custom-protocol"] }
+# Already built as parts of Tauri; named here to read the sidecar's one line
+# and to show a plain message box and raise the window.
+serde_json = "1"
+gtk = "0.19"
+
+[features]
+# For the UI run only (`ui/run.mjs`): a build with it keeps the two environment variables a WebDriver session
+# needs, so the window can be driven. It is never part of the app: `npm run build:app` builds it as a second
+# binary, `atlas-ui-test`, and then builds `atlas` without it. See `src/main.rs`.
+ui-test = []
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,45 @@
+# The Atlas server. Edit it as you need.
+services:
+  atlas:
+    # The image this repository publishes. To run one fixed version, replace latest with a version's tag or a commit's SHA.
+    image: ghcr.io/adamcolaianni/atlas:latest
+    # To build the image from a clone of the repository, remove the line above and use this one:
+    # build: .
+    restart: unless-stopped
+    ports:
+      # This machine only. The server speaks plain HTTP and a device's token is the only thing that lets it in, while the
+      # apps connect over https:// only. So put your own reverse proxy or tunnel, one that ends TLS, in front of this port.
+      # ATLAS_PORT is the port on this machine. Inside the container the server always listens on 4317.
+      - "127.0.0.1:${ATLAS_PORT:-4317}:4317"
+    environment:
+      # The names this server answers to, separated by commas: add the public name your proxy passes on, such as
+      # atlas.example.com. Set it in a file named .env beside this one (copy .env.example), in the shell, or here.
+      ATLAS_ALLOWED_HOSTS: ${ATLAS_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      # The time zone that decides what "today" is until the app's own setting is set, such as America/Sao_Paulo. Empty is UTC.
+      ATLAS_TIMEZONE: ${ATLAS_TIMEZONE:-}
+      # silent, error, warn, info, or debug. The other settings are in packages/server/README.md.
+      ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-warn}
+      # 1 only when the proxy in front sets CF-Connecting-IP (Cloudflare's): failed sign-ins are then counted by the
+      # visitor's address and not the proxy's. Leave it 0 if the server can be reached directly, since the header could be forged.
+      ATLAS_BEHIND_TUNNEL: ${ATLAS_BEHIND_TUNNEL:-0}
+      # Browser origins allowed to call the server, separated by commas. The apps need none.
+      ATLAS_CORS_ORIGINS: ${ATLAS_CORS_ORIGINS:-}
+      # The largest request body, in bytes.
+      ATLAS_BODY_LIMIT: ${ATLAS_BODY_LIMIT:-1048576}
+    volumes:
+      # The database, /data/atlas.db. When a new version needs it in a newer form, the server first makes a backup beside
+      # it (atlas.db.before-v<version>-<time>.bak, the newest three are kept) and does not start if it cannot. An older
+      # version cannot open the database after that, only the backup. Those copies are on this same volume: backups that
+      # leave this machine are yours to make. See packages/server/README.md.
+      - atlas-data:/data
+
+# Let a device in (prints its token, once), list them, turn one off:
+#   docker compose exec atlas atlas device add laptop --kind desktop
+#   docker compose exec atlas atlas device list
+#   docker compose exec atlas atlas device revoke laptop
+# After a backup was put in place, with the server still stopped, name the devices that give back what it lacks
+# (docs/restore.md):
+#   docker compose run --rm atlas restored laptop pocket
+
+volumes:
+  atlas-data:

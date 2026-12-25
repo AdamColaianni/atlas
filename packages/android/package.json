@@ -1,0 +1,27 @@
+{
+  "name": "@atlas/android",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas for Android: native screens over the engine, which keeps the local copy and its sync in a Worker of a hidden webview.",
+  "scripts": {
+    "tauri": "tauri",
+    "build:page": "npm --prefix ../.. run -s build -w @atlas/core -w @atlas/sync && vite build --config vite.worker.config.ts && node scripts/empty-copy.ts && node scripts/warm-up.ts && vite build --config vite.bridge.config.ts && node scripts/assemble.mjs",
+    "build:apk": "bash scripts/build-apk.sh",
+    "build:apk:sample": "ATLAS_SAMPLE=1 bash scripts/build-apk.sh",
+    "screens": "bash scripts/screens.sh",
+    "test:shell": "cd src-tauri && cargo test --locked",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "@tauri-apps/api": "^2.13.0"
+  },
+  "devDependencies": {
+    "@atlas/core": "0.1.0",
+    "@atlas/server": "0.1.0",
+    "@atlas/sync": "0.1.0",
+    "@tauri-apps/cli": "^2.13.1",
+    "vite": "^8.0.0"
+  }
+}

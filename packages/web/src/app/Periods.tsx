@@ -1,0 +1,87 @@
+import { useState } from 'react';
+import { Link, useNavigation, usePeriodPage, usePeriodsView, type PeriodCard } from '../index.js';
+import { Button, Card } from '../ui/controls.js';
+import { ReadStatus } from '../ui/feedback.js';
+import { Icon } from '../ui/icons.js';
+import { PeriodEditor } from './ItemDialogs.js';
+import { Entries, useRowKeys } from './Rows.js';
+function Manage() {
+  const view = usePeriodsView(),
+    { data } = view,
+    [edit, set] = useState<string | null>(null);
+  const cards: readonly PeriodCard[] = data ? [...data.current, ...data.upcoming, ...data.past, ...data.archived] : [];
+  return (
+    <>
+      <div className="head">
+        <h1>Periods</h1>
+        <Button className="pri" onClick={() => set('new')}>
+          <Icon name="plus" />
+          New period
+        </Button>
+      </div>
+      <ReadStatus view={view} label="periods" />
+      {data &&
+        (['current', 'upcoming', 'past', 'archived'] as const).map((group) =>
+          data[group].length ? (
+            <div key={group}>
+              <h2>{data[group][0]?.statusLabel}</h2>
+              <Card label={group}>
+                {data[group].map((p) => (
+                  <div className={'period-row ' + p.status} key={p.id}>
+                    <Link to={p.to} data-cursor="">
+                      <span>
+                        <b>{p.title}</b>
+                        <span className="meta">{p.range}</span>
+                      </span>
+                      <span className="meta">{p.countsLabel}</span>
+                      <span className="open-list">
+                        View list
+                        <Icon name="right" />
+                      </span>
+                    </Link>
+                    <Button aria-label={'Edit ' + p.title} onClick={() => set(p.id)}>
+                      <Icon name="pen" />
+                      Edit
+                    </Button>
+                  </div>
+                ))}
+              </Card>
+            </div>
+          ) : null,
+        )}
+      {edit && <PeriodEditor period={cards.find((card) => card.id === edit)} close={() => set(null)} />}
+    </>
+  );
+}
+function Period({ id }: { id: string }) {
+  const view = usePeriodPage(id),
+    { data, actions } = view;
+  return (
+    <>
+      <ReadStatus view={view} label="period" />
+      {data && (
+        <>
+          <h1>{data.period.title}</h1>
+          <p className="lede">
+            {data.period.range} · {data.period.statusLabel}
+          </p>
+          <Entries title="Left to do" actions={actions} rows={data.left} empty="Nothing left to do." />
+          <Entries title="Finished" actions={actions} rows={data.finished} when empty="Nothing finished yet." />
+          {!!data.kept.length && <Entries title="Lines kept as written" actions={actions} rows={data.kept} />}
+        </>
+      )}
+    </>
+  );
+}
+export default function Periods() {
+  const { route } = useNavigation();
+  useRowKeys();
+  return (
+    <div className="book">
+      <div className="crumb">
+        <Link to={{ name: 'timeline' }}>Timeline</Link> › Periods
+      </div>
+      {route.name === 'periods' && route.periodId ? <Period id={route.periodId} /> : <Manage />}
+    </div>
+  );
+}

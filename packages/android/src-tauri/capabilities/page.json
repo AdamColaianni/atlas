@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "page",
+  "description": "Everything the page may ask of the shell. No plugin, and none of Tauri's own core permissions. README, \"What the page may do\", says why each is here.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-connection-get",
+    "allow-connection-set-server",
+    "allow-connection-set-token",
+    "allow-server-access",
+    "allow-server-snapshot",
+    "allow-sync-open",
+    "allow-sync-send",
+    "allow-sync-close",
+    "allow-journal-ask"
+  ]
+}

@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { asPhone } from '../test/phone.js';
+import { button, focus, noDialog, node, openShell, press, row, settle, type, use } from '../test/shell.js';
+import { createWorld, made, type World } from '../test/world.js';
+import { enter, click } from './screen-fixture.js';
+import Area from './Area.js';
+
+let world: World;
+beforeEach(() => {
+  world = createWorld();
+});
+afterEach(() => {
+  cleanup();
+  world.close();
+});
+const active = () => document.activeElement;
+const topic = (title: string) => screen.getByRole('region', { name: title });
+const garden = () => ({ name: 'area', areaId: world.ids.areas.garden }) as const;
+const bike = () => ({ name: 'area', areaId: world.ids.areas.bike }) as const;
+const title = (nodeId: string) => node(world, nodeId).then((one) => one.title);
+/** The titles of an area's topics, each with its items'. */
+const tree = async (areaId: string) =>
+  (await world.facade.read('getAreaTree', { areaId })).topics.map((one) => [one.topic.title, one.items.map((item) => item.node.title)]);
+/** Opens a topic's or an area's settings and returns what holds them. */
+async function settings(name: string) {
+  const opener = screen.getByLabelText(new RegExp('ettings for ' + name + '$'));
+  use(opener);
+  const box = opener.closest<HTMLElement>('[data-settings]')!;
+  await within(box).findByText('Rename…');
+  await waitFor(() => expect(within(box).queryByText(/^Loading/)).toBeNull());
+  return within(box);
+}
+const undo = async () => {
+  fireEvent.click(await screen.findByText('Undo', { selector: '#back' }));
+  await settle();
+};
+const submit = () => fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
+const pick = (name: RegExp) => fireEvent.click(within(screen.getByRole('dialog')).getByRole('radio', { name }));
+
+it('keeps settings independent and schedules a selection after retry and reconnect', async () => {
+  await enter(world, garden(), <Area />);
+  click('Area settings');
+  fireEvent.click(screen.getByLabelText('Settings for Spring planting'));
+  await screen.findByText('New period');
+  expect(screen.getAllByRole('switch')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('switch', { name: 'Project · Spring planting' }));
+  await waitFor(() => expect(screen.queryByText('New period')).toBeNull());
+  click('Select');
+  fireEvent.click(screen.getByText('Build the raised bed'));
+  click('Schedule');
+  click('Next week');
+  submit();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect((await node(world, world.ids.items.raisedBed)).windowStart).toBe('2027-03-15');
+});
+
+describe('a control in the settings that goes away', () => {
+  it('“Clear waiting” leaves nothing for d d, r, < or > to act on', async () => {
+    const { planting } = world.ids.topics;
+    made(await world.runtime.run('setWaiting', { nodeId: planting, waitingOn: 'the frost' }));
+    await openShell({ world, at: garden() });
+    const box = await settings('Spring planting');
+    use(box.getByText('Clear waiting'));
+    await box.findByText('Mark waiting…');
+    await waitFor(() => expect(active()).toBe(screen.getByLabelText('Settings for Spring planting')));
+    for (const key of ['d', 'd', 'r', '<', '>']) press(key);
+    await settle();
+    expect(document.querySelector('.dlg')).toBeNull();
+    expect(await world.facade.read('listTrash')).toHaveLength(1);
+    // The same with focus on nothing at all.
+    (active() as HTMLElement).blur();
+    for (const key of ['d', 'd', 'r', '<', '>']) press(key);
+    await settle();
+    expect(document.querySelector('.dlg')).toBeNull();
+    expect(await world.facade.read('listTrash')).toHaveLength(1);
+  });
+
+  it('a routine’s Done puts focus on its row, and d d with focus on nothing leaves the routine alone', async () => {
+    const { ids, runtime } = world;
+    const { id } = made(await runtime.run('createItem', { topicId: ids.topics.tools, title: 'Water the beds', itemType: 'routine' }));
+    await openShell({ world, at: { name: 'types', type: 'routine' } });
+    const line = row('Water the beds').closest<HTMLElement>('.it')!;
+    use(within(line).getByText('Done'));
+    await within(line).findByText('Done today');
+    // The routine keeps the cursor. With focus on nothing, no row has it.
+    await waitFor(() => expect(active()).toBe(row('Water the beds')));
+    (active() as HTMLElement).blur();
+    press('d');
+    press('d');
+    await settle();
+    expect((await node(world, id)).isTrashed).toBe(false);
+  });
+
+  it('a fold and Escape answer only from inside', async () => {
+    made(await world.runtime.run('archiveNode', { nodeId: world.ids.topics.tools }));
+    await openShell({ world, at: garden() });
+    await settings('Spring planting');
+    await settings('To buy');
+    const open = (name: string) => screen.getByLabelText('Settings for ' + name).getAttribute('aria-expanded');
+    const fold = screen.getAllByText(/^Archived · 1/).at(-1)!;
+    focus(row('Build the raised bed'));
+    press('z');
+    press('a');
+    focus(button('Select'));
+    press('Escape');
+    expect([fold.getAttribute('aria-expanded'), open('Spring planting'), open('To buy')]).toEqual(['false', 'true', 'true']);
+    focus(fold);
+    press('z');
+    press('a');
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    // The first of the two opened, not the last.
+    focus(within(topic('Spring planting')).getByText('Rename…'));
+    press('Escape');
+    expect([open('Spring planting'), open('To buy')]).toEqual(['false', 'true']);
+    expect(active()).toBe(screen.getByLabelText('Settings for Spring planting'));
+  });
+});
+
+describe('d d', () => {
+  it('deletes a topic with its items from its row or its settings, and one undo brings it back', async () => {
+    const { ids } = world;
+    await openShell({ world, at: { name: 'types', type: 'project' } });
+    focus(row('Spring planting'));
+    press('d');
+    press('d');
+    await waitFor(async () => expect((await node(world, ids.items.raisedBed)).isTrashed).toBe(true));
+    await undo();
+    expect((await node(world, ids.topics.planting)).isTrashed).toBe(false);
+    cleanup();
+    await openShell({ world, at: garden() });
+    focus((await settings('Tools')).getByText('Rename…'));
+    press('d');
+    press('d');
+    await waitFor(async () => expect((await node(world, ids.topics.tools)).isTrashed).toBe(true));
+  });
+
+  it('never deletes an area, from its settings or from a list it is on', async () => {
+    const { ids, runtime } = world;
+    const { router } = await openShell({ world, at: garden() });
+    focus((await settings('Garden')).getByText('Rename…'));
+    press('d');
+    press('d');
+    await settle();
+    expect(router.location().route.name).toBe('area');
+    cleanup();
+    const list = made(await runtime.run('createList', { title: 'Places', nodeIds: [ids.areas.garden] }));
+    await openShell({ world, at: { name: 'lists', listId: list.id } });
+    focus(row('Garden'));
+    press('d');
+    press('d');
+    await settle();
+    expect((await node(world, ids.areas.garden)).isTrashed).toBe(false);
+  });
+});
+
+it('counts what is left in a topic, then what is done', async () => {
+  const { ids, runtime } = world;
+  made(await runtime.run('markDone', { nodeId: ids.items.hoseSplitter }));
+  await openShell({ world, at: garden() });
+  // Two open and the compost, done. The archived mulch plan is in the fold.
+  expect(within(topic('Spring planting')).getByText('2 items · 1 done')).toBeTruthy();
+  expect(within(topic('To buy')).getByText('0 items · 1 done')).toBeTruthy();
+  expect(within(topic('Tools')).getByText('2 items')).toBeTruthy();
+});
+
+it('switches what agents can read, for a topic and through its area', async () => {
+  const { ids } = world;
+  await openShell({ world, at: garden() });
+  const box = await settings('Tools');
+  fireEvent.click(box.getByRole('switch', { name: 'AI agents can read · Tools' }));
+  await within(topic('Tools')).findAllByLabelText('Private through Tools');
+  expect((await node(world, ids.items.shears)).effectivePrivacy).toBe('none');
+  fireEvent.click(box.getByRole('switch', { name: 'AI agents can read · Tools' }));
+  await waitFor(async () => expect((await node(world, ids.items.shears)).effectivePrivacy).not.toBe('none'));
+  fireEvent.click((await settings('Garden')).getByRole('switch', { name: 'AI agents can read · Garden' }));
+  // The topic's own setting stays as it was. Its switch is held off and says by what.
+  await box.findByText('Private through Garden');
+  expect(box.getByRole<HTMLButtonElement>('switch', { name: 'AI agents can read · Tools' }).disabled).toBe(true);
+  expect(await node(world, ids.topics.tools)).toMatchObject({ privacy: null, effectivePrivacy: 'none' });
+});
+
+it('turns Project off and on, and the window and deadline stay', async () => {
+  const { planting } = world.ids.topics;
+  made(await world.runtime.run('setDeadline', { nodeId: planting, deadline: '2027-04-01' }));
+  await openShell({ world, at: garden() });
+  const box = await settings('Spring planting');
+  const kept = { windowKind: 'period', periodId: world.ids.periods.spring, deadline: '2027-04-01' };
+  for (const isProject of [false, true]) {
+    fireEvent.click(box.getByRole('switch', { name: 'Project · Spring planting' }));
+    await waitFor(async () => expect(await node(world, planting)).toMatchObject({ isProject, ...kept }));
+    await waitFor(() => expect(!!box.queryByText('When will you get to it?')).toBe(isProject));
+  }
+});
+
+it('makes a topic an area and takes it back, and merges one topic into another', async () => {
+  const { ids } = world;
+  const { router } = await openShell({ world, at: bike() });
+  const before = await tree(ids.areas.bike);
+  fireEvent.click((await settings('Rides')).getByText('Make area…'));
+  submit();
+  await noDialog();
+  await screen.findByRole('heading', { name: 'Rides' });
+  expect(router.location().route).toEqual({ name: 'area', areaId: ids.topics.rides });
+  await undo();
+  expect(await tree(ids.areas.bike)).toEqual(before);
+  cleanup();
+
+  await openShell({ world, at: garden() });
+  const [, tools, toBuy] = await tree(ids.areas.garden);
+  fireEvent.click((await settings('Tools')).getByText('Merge…'));
+  await within(screen.getByRole('dialog')).findByRole('radio', { name: /To buy/ });
+  pick(/To buy/);
+  submit();
+  await noDialog();
+  expect((await tree(ids.areas.garden)).map(([name]) => name)).toEqual(['Spring planting', 'To buy']);
+  expect((await tree(ids.areas.garden))[1]![1]).toEqual(expect.arrayContaining([...toBuy![1]!, ...tools![1]!]));
+  await undo();
+  expect(await tree(ids.areas.garden)).toHaveLength(3);
+});
+
+it('archives, restores, and deletes a topic, and then its area', async () => {
+  const { ids } = world;
+  const { router } = await openShell({ world, at: garden() });
+  fireEvent.click((await settings('Tools')).getByLabelText('Archive Tools'));
+  const fold = await screen.findByText('Archived · 1', { selector: '#view > .fold > button' });
+  expect((await node(world, ids.topics.tools)).isArchived).toBe(true);
+  fireEvent.click(fold);
+  fireEvent.click((await settings('Tools')).getByLabelText('Restore Tools'));
+  await waitFor(() => expect(fold.isConnected).toBe(false));
+  fireEvent.click((await settings('Tools')).getByLabelText('Delete Tools'));
+  await waitFor(async () => expect((await node(world, ids.items.shears)).isTrashed).toBe(true));
+  await undo();
+  expect((await node(world, ids.items.shears)).isTrashed).toBe(false);
+
+  const box = await settings('Garden');
+  fireEvent.click(box.getByLabelText('Archive Garden'));
+  fireEvent.click(await box.findByLabelText('Restore Garden'));
+  await box.findByLabelText('Archive Garden');
+  expect((await node(world, ids.areas.garden)).isArchived).toBe(false);
+  fireEvent.click(box.getByLabelText('Delete Garden'));
+  await waitFor(() => expect(router.location().route.name).toBe('areas'));
+  expect((await node(world, ids.areas.garden)).isTrashed).toBe(true);
+});
+
+describe('on a phone', () => {
+  let phone: ReturnType<typeof asPhone>;
+  beforeEach(() => {
+    phone = asPhone();
+  });
+  afterEach(() => phone.restore());
+
+  it('opens a topic’s settings and renames it', async () => {
+    await openShell({ world, at: garden() });
+    fireEvent.click((await settings('Tools')).getByText('Rename…'));
+    type('Name', 'Shed');
+    submit();
+    await screen.findByLabelText('Settings for Shed');
+    expect(await title(world.ids.topics.tools)).toBe('Shed');
+  });
+
+  it('runs no shortcut on anything while an item’s sheet is open', async () => {
+    const { ids } = world;
+    const { router } = await openShell({ world, at: garden() });
+    use(row('Build the raised bed'));
+    const sheet = await screen.findByRole('dialog', { name: 'Item details' });
+    focus(await within(sheet).findByText('Item settings'));
+    const before = await tree(ids.areas.garden);
+    for (const key of ['d', 'd', 'j', 'k', 'v', 'J', 'z', 'a', 's', 'm', 'g', 't']) press(key, { shiftKey: key === 'J' });
+    await settle();
+    expect(await tree(ids.areas.garden)).toEqual(before);
+    expect(router.location()).toEqual({ route: garden(), selected: ids.items.raisedBed });
+    expect(sheet.contains(active())).toBe(true);
+    press('Escape');
+    await waitFor(() => expect(active()).toBe(row('Build the raised bed')));
+  });
+});

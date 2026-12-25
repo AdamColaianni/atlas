@@ -1,0 +1,524 @@
+import { describe, expect, test } from 'vitest';
+import { captureThought, resolveAsSame } from './capture.js';
+import { logRoutine, markDone, setWaiting } from './doing.js';
+import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
+import { addToDoNext } from './lists.js';
+import {
+  getAreaTree,
+  getDoNext,
+  getNode,
+  getNodes,
+  getTimeline,
+  listAreas,
+  listByType,
+  listInbox,
+  listOverdue,
+  listProjects,
+  listRemovedSteps,
+  listRepeats,
+  listTrash,
+  listWaiting,
+  search,
+} from './queries.js';
+import { getSettings, setSetting } from './settings.js';
+import { findMatches } from './matching.js';
+import { addStep, removeStep, restoreStep, tickStep } from './steps.js';
+import { setDeadline, setWindow } from './time.js';
+import { archiveNode, createArea, createItem, createTopic, editNode, emptyTrash, mergeNodes, setProject, trashNode } from './tree.js';
+
+const NOW = { now: new Date('2025-07-19T15:00:00Z') };
+
+function repeat(f: ReturnType<typeof buildFixture>, nodeId: string, times: number): void {
+  for (let i = 0; i < times; i++) {
+    const { thought } = captureThought(f.db, f.ctx, { text: `again ${i}`, matchLimit: 0 });
+    resolveAsSame(f.db, f.ctx, { thoughtId: thought.id, nodeId });
+  }
+}
+
+describe('area list', () => {
+  test('areas in order with counts that leave out archived and trashed things', () => {
+    const f = buildFixture();
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'day', date: '2025-07-01' } });
+    const extra = createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'Wash it' });
+    const gone = createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'Old idea' });
+    markDone(f.db, f.ctx, { nodeId: extra.id });
+    trashNode(f.db, f.ctx, { nodeId: gone.id });
+    setWaiting(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    const areas = listAreas(f.db, NOW);
+    expect(areas.map((entry) => entry.area.title)).toEqual(['Puppet theater', 'Boat', 'House', 'Cookbook']);
+    expect(areas[1]?.counts).toEqual({ topics: 2, items: 3, open: 2, waiting: 1, done: 1, slipped: 1, scheduled: 1 });
+    // The project topic counts as something open; prompter's notes do not.
+    expect(areas[0]?.counts).toEqual({ topics: 4, items: 5, open: 4, waiting: 0, done: 0, slipped: 0, scheduled: 0 });
+
+    archiveNode(f.db, f.ctx, { nodeId: f.topics.boatUpkeep });
+    expect(listAreas(f.db, NOW)[1]?.counts).toEqual({ topics: 1, items: 1, open: 1, waiting: 1, done: 0, slipped: 0, scheduled: 0 });
+    trashNode(f.db, f.ctx, { nodeId: f.areas.house });
+    expect(listAreas(f.db, NOW).map((entry) => entry.area.title)).not.toContain('House');
+  });
+});
+
+describe('area tree', () => {
+  test('topics and items in order, with step counts', () => {
+    const f = buildFixture();
+    const step = addStep(f.db, f.ctx, { itemId: f.items.mendMarionette, title: 'Read the guide' });
+    addStep(f.db, f.ctx, { itemId: f.items.mendMarionette, title: 'Rehearse' });
+    tickStep(f.db, f.ctx, { stepId: step.id });
+    const tree = getAreaTree(f.db, f.areas.theater);
+    expect(tree.area.title).toBe('Puppet theater');
+    expect(tree.topics.map((entry) => [entry.topic.title, entry.items.map((item) => item.node.title)])).toEqual([
+      ['On the workbench', ['Mend the marionette for Lampfest', 'Read the Sea Witch cue list']],
+      ['Stagecraft', ["Prompter's notes on tangled strings"]],
+      ['Folding stage build', ['Hang the new curtain']],
+      ['Performances', ['Lampfest']],
+    ]);
+    expect(tree.topics[0]?.items[0]?.steps).toEqual({ done: 1, total: 2 });
+    expect(ruleCode(() => getAreaTree(f.db, f.topics.boatUpkeep))).toBe('wrong_kind');
+    expect(ruleCode(() => getAreaTree(f.db, UNKNOWN_ID))).toBe('not_found');
+  });
+});
+
+describe('node detail', () => {
+  test('a node with its thoughts, steps, links, lists, and history', () => {
+    const f = buildFixture();
+    repeat(f, f.items.refreshVarnish, 2);
+    addStep(f.db, f.ctx, { itemId: f.items.refreshVarnish, title: 'Buy varnish' });
+    addToDoNext(f.db, f.ctx, { nodeId: f.items.refreshVarnish });
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'period', periodId: f.periods.summerTour } });
+    const detail = getNode(f.db, f.items.refreshVarnish, NOW);
+    expect(detail.node).toMatchObject({ address: 'Boat › Upkeep › Varnish refresh', repeatCount: 2, areaTitle: 'Boat', topicTitle: 'Upkeep' });
+    expect(detail.thoughts.map((thought) => thought.text)).toEqual(['again 0', 'again 1']);
+    expect(detail.steps.map((step) => step.title)).toEqual(['Buy varnish']);
+    expect(detail.lists.map((entry) => entry.list.title)).toEqual(['Do next']);
+    expect(detail.period?.title).toBe('Summer tour 2025');
+    expect(detail.history.map((event) => event.op)).toContain('node.window.set');
+    expect(getNode(f.db, f.topics.boatUpkeep).children.map((child) => child.title)).toEqual(['Varnish refresh']);
+  });
+});
+
+describe('Inbox', () => {
+  test('unresolved thoughts, oldest first', () => {
+    const f = buildFixture();
+    captureThought(f.db, f.at('2025-07-19T16:00:00Z'), { text: 'second' });
+    captureThought(f.db, f.at('2025-07-19T17:00:00Z'), { text: 'written earlier', capturedAt: '2025-06-01T08:00:00Z' });
+    const { thought } = captureThought(f.db, f.at('2025-07-19T18:00:00Z'), { text: 'varnish refresh' });
+    resolveAsSame(f.db, f.ctx, { thoughtId: thought.id, nodeId: f.items.refreshVarnish });
+    expect(listInbox(f.db).map((entry) => entry.text)).toEqual(['written earlier', 'second']);
+  });
+});
+
+describe('Do next candidates', () => {
+  test('open windows, slipped, and often repeated, without what is already on the list', () => {
+    const f = buildFixture();
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'week', start: '2025-07-14' } }); // open today
+    setWindow(f.db, f.ctx, { nodeId: f.items.hangCurtain, window: { kind: 'period', periodId: f.periods.summerTour } }); // open today
+    setWindow(f.db, f.ctx, { nodeId: f.items.plumber, window: { kind: 'day', date: '2025-07-10' } }); // slipped
+    setWindow(f.db, f.ctx, { nodeId: f.items.mendMarionette, window: { kind: 'month', month: '2025-09' } }); // not open yet
+    repeat(f, f.items.fenderRopes, 3);
+    repeat(f, f.items.readCues, 2); // below the threshold
+    repeat(f, f.items.mendMarionette, 5); // scheduled, so not a repeat candidate
+    const view = getDoNext(f.db, NOW);
+    expect(view.candidates.openWindows.map((node) => node.title).sort()).toEqual(['Hang the new curtain', 'Varnish refresh']);
+    expect(view.candidates.slipped.map((node) => node.title)).toEqual(['Book the plumber']);
+    expect(view.candidates.oftenRepeated.map((node) => node.title)).toEqual(['Fender ropes']);
+
+    addToDoNext(f.db, f.ctx, { nodeId: f.items.refreshVarnish });
+    archiveNode(f.db, f.ctx, { nodeId: f.items.plumber });
+    markDone(f.db, f.ctx, { nodeId: f.items.hangCurtain });
+    setWaiting(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    const after = getDoNext(f.db, NOW);
+    expect(after.entries.map((entry) => entry.node.title)).toEqual(['Varnish refresh']);
+    expect(after.room).toBe(4);
+    expect(after.candidates).toEqual({ openWindows: [], slipped: [], oftenRepeated: [] });
+  });
+
+  test('tasks in a reference area are candidates only when scheduled', () => {
+    const f = buildFixture();
+    const task = createItem(f.db, f.ctx, { topicId: f.topics.untriedRecipes, title: 'Renew the park pass', itemType: 'task' });
+    repeat(f, task.id, 4);
+    expect(getDoNext(f.db, NOW).candidates.oftenRepeated).toEqual([]);
+    expect(listRepeats(f.db, { minimum: 3 }).map((node) => node.id)).toEqual([task.id]);
+    setWindow(f.db, f.ctx, { nodeId: task.id, window: { kind: 'day', date: '2025-07-19' } });
+    expect(getDoNext(f.db, NOW).candidates.openWindows.map((node) => node.id)).toEqual([task.id]);
+  });
+});
+
+describe('timeline', () => {
+  test('planned work, finished work, periods, flags, and deadlines for a range', () => {
+    const f = buildFixture();
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'week', start: '2025-07-21' } });
+    setWindow(f.db, f.ctx, { nodeId: f.items.mendMarionette, window: { kind: 'relative', nodeId: f.items.lampfest, days: 21 } });
+    setWindow(f.db, f.ctx, { nodeId: f.items.walnutLoaf, window: { kind: 'someday' } });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.plumber, deadline: '2025-07-30' });
+    markDone(f.db, f.at('2025-07-18T12:00:00Z'), { nodeId: f.items.fenderRopes });
+    logRoutine(f.db, f.ctx, { itemId: f.items.watering });
+
+    const july = getTimeline(f.db, { from: '2025-07-14', to: '2025-07-31' }, NOW);
+    expect(july.today).toBe('2025-07-19');
+    expect(july.periods.map((period) => period.title)).toEqual(['Summer tour 2025']);
+    expect(july.flags).toEqual([
+      { kind: 'deadline', date: '2025-07-30', nodeId: f.items.plumber, title: 'Book the plumber', address: 'House › Around the house › Book the plumber' },
+    ]);
+    expect(july.planned.map((node) => node.title)).toEqual(['Varnish refresh']);
+    expect(july.finished.map((node) => node.title)).toEqual(['Fender ropes']);
+    expect(july.deadlines.map((node) => node.title)).toEqual(['Book the plumber']);
+
+    const september = getTimeline(f.db, { from: '2025-09-01', to: '2025-09-30' }, NOW);
+    expect(september.planned.map((node) => node.title)).toEqual(['Mend the marionette for Lampfest']);
+    expect(september.flags).toEqual([
+      { kind: 'date', date: '2025-09-20', nodeId: f.items.lampfest, title: 'Lampfest', address: 'Puppet theater › Performances › Lampfest' },
+    ]);
+    expect(september.periods.map((period) => period.title)).toEqual(['Autumn 2025']);
+    expect(ruleCode(() => getTimeline(f.db, { from: '2025-09-01', to: '2025-08-01' }))).toBe('invalid_input');
+  });
+
+  test('archived things leave the future side and stay on the past side', () => {
+    const f = buildFixture();
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'week', start: '2025-07-21' } });
+    markDone(f.db, f.at('2025-07-18T12:00:00Z'), { nodeId: f.items.fenderRopes });
+    archiveNode(f.db, f.ctx, { nodeId: f.areas.boat });
+    const view = getTimeline(f.db, { from: '2025-07-14', to: '2025-07-31' }, NOW);
+    expect(view.planned).toEqual([]);
+    expect(view.finished.map((node) => node.title)).toEqual(['Fender ropes']);
+  });
+});
+
+describe('timeline flags', () => {
+  test('leave out hidden, archived, and trashed things, and date items without a valid date', () => {
+    const f = buildFixture();
+    const range = { from: '2025-09-01', to: '2025-09-30' };
+    const broken = createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Season party', itemType: 'date', fields: { date: 'soon' } });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.hangCurtain, deadline: '2025-09-10' });
+    expect(getTimeline(f.db, range, NOW).flags.map((flag) => [flag.kind, flag.title])).toEqual([
+      ['deadline', 'Hang the new curtain'],
+      ['date', 'Lampfest'],
+    ]);
+    expect(getTimeline(f.db, range, NOW).flags.map((flag) => flag.nodeId)).not.toContain(broken.id);
+
+    editNode(f.db, f.ctx, { nodeId: f.topics.performances, privacy: 'none' });
+    expect(getTimeline(f.db, range, { ...NOW, viewer: 'agent' }).flags.map((flag) => flag.title)).toEqual(['Hang the new curtain']);
+    expect(getTimeline(f.db, range, { ...NOW, viewer: 'user' }).flags).toHaveLength(2);
+
+    archiveNode(f.db, f.ctx, { nodeId: f.topics.stageBuild });
+    trashNode(f.db, f.ctx, { nodeId: f.items.lampfest });
+    expect(getTimeline(f.db, range, NOW).flags).toEqual([]);
+  });
+});
+
+describe('several nodes by id', () => {
+  test('follows merges and leaves out missing, hidden, and trashed ids', () => {
+    const f = buildFixture();
+    mergeNodes(f.db, f.ctx, { survivorId: f.items.readCues, loserId: f.items.mendMarionette });
+    trashNode(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    editNode(f.db, f.ctx, { nodeId: f.areas.house, privacy: 'none' });
+    const ids = [f.items.refreshVarnish, f.items.mendMarionette, f.items.fenderRopes, f.items.plumber, UNKNOWN_ID];
+
+    const user = getNodes(f.db, { ids });
+    expect(Object.keys(user).sort()).toEqual([f.items.plumber, f.items.refreshVarnish, f.items.mendMarionette].sort());
+    expect(user[f.items.mendMarionette]?.id).toBe(f.items.readCues);
+
+    const agent = getNodes(f.db, { ids, includeTrashed: true }, { viewer: 'agent' });
+    expect(Object.keys(agent).sort()).toEqual([f.items.refreshVarnish, f.items.mendMarionette, f.items.fenderRopes].sort());
+  });
+});
+
+describe('matching a stored thought', () => {
+  test('uses the thought text for a visible thought and refuses a hidden one', () => {
+    const f = buildFixture();
+    const { thought } = captureThought(f.db, f.ctx, { text: 'varnish refresh', matchLimit: 0 });
+    expect(findMatches(f.db, { thoughtId: thought.id }, { viewer: 'agent' })[0]?.node.id).toBe(f.items.refreshVarnish);
+    const hidden = captureThought(f.db, f.ctx, { text: 'varnish refresh again', matchLimit: 0, privacy: 'none' }).thought;
+    expect(ruleCode(() => findMatches(f.db, { thoughtId: hidden.id }, { viewer: 'agent' }))).toBe('not_found');
+    expect(ruleCode(() => findMatches(f.db, { text: 'varnish', thoughtId: thought.id }))).toBe('invalid_input');
+  });
+});
+
+describe('by type', () => {
+  test('cuts across the tree', () => {
+    const f = buildFixture();
+    markDone(f.db, f.ctx, { nodeId: f.items.plumber });
+    archiveNode(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    const open = listByType(f.db, { itemType: 'task', includeDone: false });
+    expect(open.map((node) => node.title)).toEqual(['Varnish refresh', 'Hang the new curtain', 'Mend the marionette for Lampfest', 'Read the Sea Witch cue list']);
+    expect(listByType(f.db, { itemType: 'task' })).toHaveLength(5);
+    expect(listByType(f.db, { itemType: 'task', includeArchived: true })).toHaveLength(6);
+    expect(listByType(f.db, { itemType: 'routine' }).map((node) => node.title)).toEqual(['Watering']);
+    expect(listByType(f.db, { itemType: 'person' })).toEqual([]);
+  });
+});
+
+describe('search', () => {
+  test('finds titles, bodies, and thought text, with prefixes, including done and archived', () => {
+    const f = buildFixture();
+    editNode(f.db, f.ctx, { nodeId: f.items.plumber, body: 'Ask about the water meter.' });
+    const { thought } = captureThought(f.db, f.ctx, { text: 'the zebra crossing idea' });
+    markDone(f.db, f.ctx, { nodeId: f.items.refreshVarnish });
+    archiveNode(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    const nodeTitles = (query: string): string[] =>
+      search(f.db, { query }).flatMap((hit) => (hit.kind === 'node' ? [hit.node.title] : []));
+    expect(nodeTitles('marionette')).toEqual(['Mend the marionette for Lampfest']);
+    expect(nodeTitles('water meter')).toEqual(['Book the plumber']);
+    expect(nodeTitles('mario')).toEqual(['Mend the marionette for Lampfest']);
+    expect(nodeTitles('varnish')).toEqual(['Varnish refresh']);
+    expect(nodeTitles('fender')).toEqual(['Fender ropes']);
+    expect(nodeTitles('sea cue')).toEqual(['Read the Sea Witch cue list']);
+    const zebra = search(f.db, { query: 'zebra' });
+    expect(zebra).toHaveLength(1);
+    expect(zebra[0]).toMatchObject({ kind: 'thought', node: null, thought: { id: thought.id } });
+    expect(zebra[0]?.snippet).toContain('[zebra]');
+    expect(search(f.db, { query: '' })).toEqual([]);
+    expect(search(f.db, { query: '"AND" (* NEAR' })).toEqual([]);
+  });
+});
+
+describe('privacy', () => {
+  test('is inherited downward, and the strictest along the path wins', () => {
+    const f = buildFixture();
+    const area = createArea(f.db, f.ctx, { title: 'Newsletter', areaKind: 'work', privacy: 'none' });
+    const topic = createTopic(f.db, f.ctx, { areaId: area.id, title: 'Unannounced plan' });
+    const item = createItem(f.db, f.ctx, { topicId: topic.id, title: 'Write the letter' });
+    const open = createTopic(f.db, f.ctx, { areaId: area.id, title: 'Public shows', privacy: 'any' });
+    const talk = createItem(f.db, f.ctx, { topicId: open.id, title: 'Send the program' });
+    const draft = createItem(f.db, f.ctx, { topicId: open.id, title: 'Draft slides', privacy: 'none' });
+    expect(getNode(f.db, topic.id).node).toMatchObject({ privacy: null, effectivePrivacy: 'none' });
+    expect(getNode(f.db, item.id).node).toMatchObject({ privacy: null, effectivePrivacy: 'none' });
+    // An open topic or item under a private area is still private: the parent's setting is stricter.
+    expect(getNode(f.db, open.id).node).toMatchObject({ privacy: 'any', effectivePrivacy: 'none' });
+    expect(getNode(f.db, talk.id).node.effectivePrivacy).toBe('none');
+    expect(getNode(f.db, draft.id).node.effectivePrivacy).toBe('none');
+    expect(getNode(f.db, f.items.refreshVarnish).node.effectivePrivacy).toBe('any');
+
+    editNode(f.db, f.ctx, { nodeId: area.id, privacy: null });
+    expect(getNode(f.db, item.id).node.effectivePrivacy).toBe('any');
+    expect(getNode(f.db, talk.id).node.effectivePrivacy).toBe('any');
+    // An item's own 'none' still hides it under an open topic.
+    expect(getNode(f.db, draft.id).node.effectivePrivacy).toBe('none');
+  });
+
+  test('agents see only what privacy allows; the user sees everything', () => {
+    const f = buildFixture();
+    editNode(f.db, f.ctx, { nodeId: f.topics.workbench, privacy: 'none' });
+    setWindow(f.db, f.ctx, { nodeId: f.items.mendMarionette, window: { kind: 'day', date: '2025-07-19' } });
+    setWindow(f.db, f.ctx, { nodeId: f.items.plumber, window: { kind: 'day', date: '2025-07-19' } });
+
+    const titles = (viewer: 'user' | 'agent'): string[] =>
+      getDoNext(f.db, { ...NOW, viewer }).candidates.openWindows.map((node) => node.title).sort();
+    expect(titles('user')).toEqual(['Book the plumber', 'Mend the marionette for Lampfest']);
+    expect(titles('agent')).toEqual(['Book the plumber']);
+    editNode(f.db, f.ctx, { nodeId: f.areas.house, privacy: 'none' });
+    expect(titles('agent')).toEqual([]);
+
+    expect(listAreas(f.db, { viewer: 'agent' }).map((entry) => entry.area.title)).not.toContain('House');
+    expect(ruleCode(() => getNode(f.db, f.items.mendMarionette, { viewer: 'agent' }))).toBe('not_found');
+    expect(ruleCode(() => getAreaTree(f.db, f.areas.house, { viewer: 'agent' }))).toBe('not_found');
+    expect(getAreaTree(f.db, f.areas.theater, { viewer: 'agent' }).topics.map((entry) => entry.topic.title)).not.toContain('On the workbench');
+    expect(search(f.db, { query: 'marionette' }, { viewer: 'agent' })).toEqual([]);
+    expect(search(f.db, { query: 'marionette' }, { viewer: 'user' })).toHaveLength(1);
+    expect(listByType(f.db, { itemType: 'routine' }, { viewer: 'agent' })).toEqual([]);
+  });
+});
+
+describe('waiting and overdue', () => {
+  test('waiting: current and visible only, longest waiting first', () => {
+    const f = buildFixture();
+    setWaiting(f.db, f.at('2025-07-10T10:00:00Z'), { nodeId: f.items.fenderRopes, waitingOn: 'the parts store' });
+    setWaiting(f.db, f.at('2025-07-12T10:00:00Z'), { nodeId: f.items.plumber });
+    setWaiting(f.db, f.at('2025-07-13T10:00:00Z'), { nodeId: f.items.refreshVarnish });
+    setWaiting(f.db, f.at('2025-07-14T10:00:00Z'), { nodeId: f.items.mendMarionette });
+    archiveNode(f.db, f.ctx, { nodeId: f.items.refreshVarnish });
+    trashNode(f.db, f.ctx, { nodeId: f.topics.workbench });
+    expect(listWaiting(f.db, NOW).map((node) => node.title)).toEqual(['Fender ropes', 'Book the plumber']);
+    editNode(f.db, f.ctx, { nodeId: f.areas.house, privacy: 'none' });
+    expect(listWaiting(f.db, { ...NOW, viewer: 'agent' }).map((node) => node.title)).toEqual(['Fender ropes']);
+    expect(listWaiting(f.db, NOW)).toHaveLength(2);
+  });
+
+  test('overdue: a deadline before today on something to do that is not done', () => {
+    const f = buildFixture();
+    setDeadline(f.db, f.ctx, { nodeId: f.items.plumber, deadline: '2025-07-01' });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.fenderRopes, deadline: '2025-07-18' });
+    setWaiting(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.refreshVarnish, deadline: '2025-07-19' }); // today: not overdue
+    setDeadline(f.db, f.ctx, { nodeId: f.items.mendMarionette, deadline: '2025-07-02' });
+    markDone(f.db, f.ctx, { nodeId: f.items.mendMarionette });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.prompterNotes, deadline: '2025-07-02' }); // a fact: nothing to do
+    setDeadline(f.db, f.ctx, { nodeId: f.items.readCues, deadline: '2025-07-03' });
+    archiveNode(f.db, f.ctx, { nodeId: f.items.readCues });
+    const overdue = listOverdue(f.db, NOW);
+    expect(overdue.map((node) => node.title)).toEqual(['Book the plumber', 'Fender ropes']);
+    expect(overdue.every((node) => node.overdue)).toBe(true);
+    expect(listOverdue(f.db, { now: new Date('2025-07-20T15:00:00Z') }).map((node) => node.title)).toEqual([
+      'Book the plumber',
+      'Fender ropes',
+      'Varnish refresh',
+    ]);
+    editNode(f.db, f.ctx, { nodeId: f.items.plumber, privacy: 'none' });
+    expect(listOverdue(f.db, { ...NOW, viewer: 'agent' }).map((node) => node.title)).toEqual(['Fender ropes']);
+  });
+});
+
+describe('settings report today', () => {
+  test('today and where the zone came from, in the zone in effect', () => {
+    const f = buildFixture();
+    const late = { now: new Date('2025-07-19T23:30:00Z') };
+    expect(getSettings(f.db, late)).toMatchObject({ timezone: 'UTC', timezoneSource: 'default', today: '2025-07-19' });
+    setSetting(f.db, f.ctx, { key: 'timezone', value: 'Pacific/Auckland' });
+    expect(getSettings(f.db, late)).toMatchObject({ timezone: 'Pacific/Auckland', timezoneSource: 'setting', today: '2025-07-20' });
+    expect(ruleCode(() => setSetting(f.db, f.ctx, { key: 'today', value: '2025-08-01' }))).toBe('invalid_input');
+    expect(ruleCode(() => setSetting(f.db, f.ctx, { key: 'timezoneSource', value: 'setting' }))).toBe('invalid_input');
+  });
+});
+
+describe('scheduled count on each area', () => {
+  test('open and waiting things with a window of their own or one they take from their project; not someday, done, or archived', () => {
+    const f = buildFixture();
+    const boat = (): number | undefined => listAreas(f.db, NOW)[1]?.counts.scheduled;
+    const theater = (): number | undefined => listAreas(f.db, NOW)[0]?.counts.scheduled;
+    expect([theater(), boat()]).toEqual([0, 0]);
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'day', date: '2025-08-05' } });
+    setWindow(f.db, f.ctx, { nodeId: f.items.fenderRopes, window: { kind: 'period', periodId: f.periods.autumn } });
+    expect(boat()).toBe(2);
+    setWaiting(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    expect(boat()).toBe(2);
+    // A window already past still counts as scheduled; `slipped` counts it too.
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'day', date: '2025-07-01' } });
+    expect(listAreas(f.db, NOW)[1]?.counts).toMatchObject({ scheduled: 2, slipped: 1 });
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'someday' } });
+    expect(boat()).toBe(1);
+    markDone(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    expect(boat()).toBe(0);
+    // A project's window: the project topic counts, and so does the item that takes the window from it.
+    setWindow(f.db, f.ctx, { nodeId: f.topics.stageBuild, window: { kind: 'month', month: '2025-08' } });
+    expect(theater()).toBe(2);
+    archiveNode(f.db, f.ctx, { nodeId: f.items.hangCurtain });
+    expect(theater()).toBe(1);
+    // A deadline alone is not a window.
+    setDeadline(f.db, f.ctx, { nodeId: f.items.mendMarionette, deadline: '2025-08-15' });
+    expect(theater()).toBe(1);
+  });
+
+  test('an agent is not told of hidden scheduled things', () => {
+    const f = buildFixture();
+    setWindow(f.db, f.ctx, { nodeId: f.items.plumber, window: { kind: 'day', date: '2025-08-05' } });
+    const hidden = createItem(f.db, f.ctx, { topicId: f.topics.houseJobs, title: 'Valuation visit', privacy: 'none' });
+    setWindow(f.db, f.ctx, { nodeId: hidden.id, window: { kind: 'day', date: '2025-08-06' } });
+    const house = (viewer: 'user' | 'agent'): number | undefined =>
+      listAreas(f.db, { ...NOW, viewer }).find((entry) => entry.area.id === f.areas.house)?.counts.scheduled;
+    expect([house('user'), house('agent')]).toEqual([2, 1]);
+  });
+});
+
+describe('projects', () => {
+  test('every project topic across the areas, with its items and how many are open and done', () => {
+    const f = buildFixture();
+    setProject(f.db, f.ctx, { topicId: f.topics.boatUpkeep, isProject: true });
+    const wash = createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'Wash it' });
+    markDone(f.db, f.ctx, { nodeId: wash.id });
+    createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'The hull is 4.2 m long', itemType: 'fact' });
+    const gone = createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'Old idea' });
+    trashNode(f.db, f.ctx, { nodeId: gone.id });
+    const projects = listProjects(f.db, {}, NOW);
+    expect(projects.map((entry) => [entry.topic.address, entry.items.map((item) => item.title), entry.tasks])).toEqual([
+      ['Boat › Upkeep', ['Varnish refresh', 'Wash it', 'The hull is 4.2 m long'], { open: 1, done: 1 }],
+      ['Puppet theater › Folding stage build', ['Hang the new curtain'], { open: 1, done: 0 }],
+    ]);
+    // Done and archived projects on request.
+    markDone(f.db, f.ctx, { nodeId: f.topics.stageBuild });
+    expect(listProjects(f.db, {}, NOW)).toHaveLength(2);
+    expect(listProjects(f.db, { includeDone: false }, NOW).map((entry) => entry.topic.title)).toEqual(['Upkeep']);
+    archiveNode(f.db, f.ctx, { nodeId: f.topics.boatUpkeep });
+    expect(listProjects(f.db, {}, NOW).map((entry) => entry.topic.title)).toEqual(['Folding stage build']);
+    expect(listProjects(f.db, { includeArchived: true }, NOW)).toHaveLength(2);
+    trashNode(f.db, f.ctx, { nodeId: f.topics.stageBuild });
+    expect(listProjects(f.db, { includeArchived: true }, NOW).map((entry) => entry.topic.title)).toEqual(['Upkeep']);
+    expect(ruleCode(() => listProjects(f.db, { includeDone: 'yes' } as never))).toBe('invalid_input');
+  });
+
+  test('an agent gets no hidden project, and no hidden item or count of one under a project it can read', () => {
+    const f = buildFixture();
+    createItem(f.db, f.ctx, { topicId: f.topics.stageBuild, title: 'ZQHIDDEN budget', privacy: 'none' });
+    const secret = createTopic(f.db, f.ctx, { areaId: f.areas.theater, title: 'ZQHIDDEN project', isProject: true, privacy: 'none' });
+    createItem(f.db, f.ctx, { topicId: secret.id, title: 'ZQHIDDEN step' });
+    expect(listProjects(f.db, {}, NOW).map((entry) => entry.tasks.open)).toEqual([2, 1]);
+    const agent = listProjects(f.db, {}, { ...NOW, viewer: 'agent' });
+    expect(agent.map((entry) => [entry.topic.title, entry.items.map((item) => item.title), entry.tasks])).toEqual([
+      ['Folding stage build', ['Hang the new curtain'], { open: 1, done: 0 }],
+    ]);
+    expect(JSON.stringify(agent)).not.toContain('ZQHIDDEN');
+  });
+});
+
+describe('removed steps', () => {
+  test('removed steps of live items, newest removed first, each with its item; gone once restored or emptied', () => {
+    const f = buildFixture();
+    const filter = addStep(f.db, f.ctx, { itemId: f.items.refreshVarnish, title: 'Buy a brush' });
+    const drain = addStep(f.db, f.ctx, { itemId: f.items.refreshVarnish, title: 'Strip the old varnish' });
+    addStep(f.db, f.ctx, { itemId: f.items.refreshVarnish, title: 'Still on the list' });
+    const call = addStep(f.db, f.ctx, { itemId: f.items.plumber, title: 'Find the number' });
+    removeStep(f.db, f.at('2025-07-19T16:00:00Z'), { stepId: filter.id });
+    removeStep(f.db, f.at('2025-07-19T17:00:00Z'), { stepId: call.id });
+    removeStep(f.db, f.at('2025-07-19T18:00:00Z'), { stepId: drain.id });
+    const removed = listRemovedSteps(f.db, NOW);
+    expect(removed.map((entry) => [entry.step.title, entry.item.address])).toEqual([
+      ['Strip the old varnish', 'Boat › Upkeep › Varnish refresh'],
+      ['Find the number', 'House › Around the house › Book the plumber'],
+      ['Buy a brush', 'Boat › Upkeep › Varnish refresh'],
+    ]);
+    expect(removed[0]?.step).toMatchObject({ id: drain.id, itemId: f.items.refreshVarnish, removedAt: '2025-07-19T18:00:00.000Z' });
+    restoreStep(f.db, f.ctx, { stepId: drain.id });
+    emptyTrash(f.db, f.ctx, { stepIds: [filter.id] });
+    expect(listRemovedSteps(f.db, NOW).map((entry) => entry.step.title)).toEqual(['Find the number']);
+    // The removed steps of a trashed item go and come back with the item; the trash counts them.
+    trashNode(f.db, f.ctx, { nodeId: f.items.plumber });
+    expect(listRemovedSteps(f.db, NOW)).toEqual([]);
+    expect(listTrash(f.db, NOW)[0]?.under).toEqual({ topics: 0, items: 0, steps: 1 });
+  });
+
+  test('an agent gets only the removed steps of items it may read', () => {
+    const f = buildFixture();
+    const shown = addStep(f.db, f.ctx, { itemId: f.items.plumber, title: 'Find the number' });
+    const hidden = addStep(f.db, f.ctx, { itemId: f.items.refreshVarnish, title: 'ZQHIDDEN buy a brush' });
+    removeStep(f.db, f.ctx, { stepId: shown.id });
+    removeStep(f.db, f.ctx, { stepId: hidden.id });
+    editNode(f.db, f.ctx, { nodeId: f.areas.boat, privacy: 'none' });
+    expect(listRemovedSteps(f.db, NOW)).toHaveLength(2);
+    const agent = listRemovedSteps(f.db, { ...NOW, viewer: 'agent' });
+    expect(agent.map((entry) => entry.step.title)).toEqual(['Find the number']);
+    expect(JSON.stringify(agent)).not.toContain(hidden.id);
+  });
+});
+
+describe('what sits under a trashed thing', () => {
+  test('a trashed topic and a trashed area carry counts of what goes with them', () => {
+    const f = buildFixture();
+    addStep(f.db, f.ctx, { itemId: f.items.refreshVarnish, title: 'Buy a brush' });
+    const drain = addStep(f.db, f.ctx, { itemId: f.items.refreshVarnish, title: 'Strip the old varnish' });
+    removeStep(f.db, f.ctx, { stepId: drain.id });
+    createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'Wash it' });
+    trashNode(f.db, f.at('2025-07-19T16:00:00Z'), { nodeId: f.items.plumber });
+    trashNode(f.db, f.at('2025-07-19T17:00:00Z'), { nodeId: f.topics.boatUpkeep });
+    expect(listTrash(f.db, NOW).map((node) => [node.title, node.under])).toEqual([
+      ['Upkeep', { topics: 0, items: 2, steps: 2 }],
+      ['Book the plumber', { topics: 0, items: 0, steps: 0 }],
+    ]);
+    trashNode(f.db, f.at('2025-07-19T18:00:00Z'), { nodeId: f.areas.boat });
+    const trash = listTrash(f.db, NOW);
+    // Things trashed themselves are listed, not what sits under them; the area counts the topic trashed before it too.
+    expect(trash.map((node) => node.title)).toEqual(['Boat', 'Upkeep', 'Book the plumber']);
+    expect(trash[0]?.under).toEqual({ topics: 2, items: 3, steps: 2 });
+  });
+
+  test('the counts hold only what the reader may see', () => {
+    const f = buildFixture();
+    createItem(f.db, f.ctx, { topicId: f.topics.houseJobs, title: 'ZQHIDDEN valuation visit', privacy: 'none' });
+    const step = addStep(f.db, f.ctx, { itemId: f.items.plumber, title: 'Find the number' });
+    void step;
+    trashNode(f.db, f.ctx, { nodeId: f.topics.houseJobs });
+    expect(listTrash(f.db, NOW)[0]?.under).toEqual({ topics: 0, items: 3, steps: 1 });
+    const agent = listTrash(f.db, { ...NOW, viewer: 'agent' });
+    expect(agent[0]?.under).toEqual({ topics: 0, items: 2, steps: 1 });
+    expect(JSON.stringify(agent)).not.toContain('ZQHIDDEN');
+    // A hidden trashed topic is not listed for an agent at all.
+    editNode(f.db, f.ctx, { nodeId: f.areas.house, privacy: 'none' });
+    expect(listTrash(f.db, { ...NOW, viewer: 'agent' })).toEqual([]);
+  });
+});

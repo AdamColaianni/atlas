@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@atlas/core": ["../core/src/index.ts"],
+      "@atlas/core/fixtures": ["../core/src/fixtures.ts"]
+    }
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,209 @@
+package app.atlas.ui
+
+import java.time.DateTimeException
+import java.time.LocalDate
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** What the engine answers, as the item and thought sheets show it. The logic and the words of `packages/web/src/views/detail.ts` and `thoughts.ts`. */
+
+/** One of a type's own fields. `label` is what the sheets show and what the form is keyed by, so no two of one item are the same. */
+data class ItemField(val name: String, val label: String, val date: Boolean, val text: String)
+
+/** `TYPE_FIELDS` on the web: core stores fields freely, and which a type has is the screens' own. */
+private val TYPE_FIELDS = mapOf(
+    "person" to listOf(ItemField("birthday", "Birthday", true, ""), ItemField("contact", "Contact pointer", false, ""), ItemField("knownFrom", "How you know them", false, "")),
+    "fact" to listOf(ItemField("value", "Value", false, ""), ItemField("source", "Source", false, "")),
+    "link" to listOf(ItemField("url", "URL", false, ""), ItemField("purpose", "What it’s for", false, "")),
+    "date" to listOf(ItemField("date", "Date", true, "")),
+    "keepsake" to listOf(ItemField("saidBy", "Who said it", false, ""), ItemField("saidOn", "When", true, "")),
+)
+
+/** Kept in `fields` by core for itself, or shown by a control of its own. */
+private val NOT_SHOWN = setOf("waitingOn", "wasTopic", "wasArea", "promotedFromTopic", "promotedFromType", "rhythm")
+internal const val NAME = "Name"
+internal const val NOTES = "Notes"
+
+internal fun dayOrNull(text: String?): LocalDate? = try {
+    text?.let(LocalDate::parse)
+} catch (_: DateTimeException) {
+    null
+}
+
+private fun textOf(value: JsonElement?): String = when (value) {
+    null, JsonNull -> ""
+    is JsonPrimitive -> value.content
+    else -> value.toString()
+}
+
+/** The type's fields in its order, set or not, then whatever else is stored. */
+internal fun fieldsOf(node: Node): List<ItemField> {
+    val own = TYPE_FIELDS[node.itemType].orEmpty()
+    val more = node.fields.keys.filter { name -> name !in NOT_SHOWN && own.none { it.name == name } }.map { ItemField(it, it, false, "") }
+    val taken = mutableSetOf(NAME, NOTES)
+    return (own + more).map { field ->
+        var label = field.label
+        while (!taken.add(label)) label += " (field)"
+        field.copy(label = label, text = textOf(node.fields[field.name]))
+    }
+}
+
+private fun statusOf(node: Node, more: ItemMore, format: Format): String = when {
+    node.status == "waiting" -> "Waiting"
+    node.status == "done" -> "Done" + (more.doneAt?.let { " " + format.date(format.dayOf(it)) } ?: "")
+    node.itemType == "routine" -> "Open"
+    node.status == null -> "Kept"
+    node.slipped -> "Slipped"
+    node.windowKind == "someday" -> "Someday"
+    node.effectiveStart != null || node.inheritedWindow != null -> "Scheduled"
+    else -> "Not scheduled"
+}
+
+/** The outermost private parent is the one named, and holds the switch off. */
+private fun privacyOf(node: Node, above: Collection<Node>): Privacy {
+    val parent = above.find { it.privacy == "none" }
+    val inherited = parent != null || (node.effectivePrivacy == "none" && node.privacy != "none")
+    return Privacy(node.effectivePrivacy != "none", if (inherited) parent?.title ?: "its parent" else null)
+}
+
+/** `anchors`: what a window can count back from (`Atlas.anchors`). `project`: the one it is in, if it is in one. */
+internal fun scheduleOf(node: Node, more: ItemMore, context: RowContext, project: Node?, anchor: Node?, anchors: List<EntryLine>?): ScheduleState {
+    val choices = context.windows
+    val value = when (node.windowKind) {
+        "week" -> more.windowStart
+        "month" -> more.windowStart?.take(7)
+        "period" -> node.periodId
+        else -> ""
+    }
+    return ScheduleState(
+        choices, LocalDate.parse(context.format.today),
+        selected = relativeOf(node, anchor) ?: choices.find { it.kind == node.windowKind && it.value == value },
+        day = if (node.windowKind == "day") dayOrNull(more.windowStart) else null,
+        deadline = dayOrNull(node.deadline),
+        anchors = anchors?.filter { it.id != node.id },
+        outsideProject = project?.takeIf { node.windowOutsideTopic }?.let { it.effectiveStart?.let { start -> it.effectiveEnd?.let { end -> context.format.range(start, end) } } },
+    )
+}
+
+/** When each thought's text was erased, by its id. */
+private fun erasedAt(events: List<ItemEvent>) = events.filter { it.op == "thought.scrub" && it.entity == "thoughts" }.associate { it.entityId to it.at }
+
+internal fun originalOf(thought: Thought, events: List<ItemEvent>, format: Format): Original {
+    val erased = thought.text == ERASED
+    return Original(thought.id, thought.text, format.instant(erasedAt(events)[thought.id].takeIf { erased } ?: thought.capturedAt), thought.privacy == "none", erased)
+}
+
+/** What a sheet is open on, ready to show. */
+internal sealed interface ItemShown {
+    class Item(val state: ItemState, val detail: ItemDetail) : ItemShown {
+        val node get() = detail.node.node
+    }
+    class Thought(val state: ThoughtState) : ItemShown
+
+    /** An area or a topic: it has a page and no sheet. */
+    class Place(val areaId: String, val topicId: String?) : ItemShown
+}
+
+internal fun itemOf(detail: ItemDetail, above: Collection<Node>, batches: Map<String, ItemBatchRead>, context: RowContext, anchors: List<EntryLine>?): ItemShown {
+    val (node, more) = detail.node
+    val project = above.find { it.id == node.topicId && it.isProject == true }
+    val format = context.format
+    if (node.kind != "item") return ItemShown.Place(node.areaId, node.topicId)
+    val shown = fieldsOf(node).filter { it.text != "" }
+    return ItemShown.Item(
+        ItemState(
+            row = context.row(node),
+            area = Choice(node.areaId, node.areaTitle),
+            topic = Choice(node.topicId.orEmpty(), node.topicTitle.orEmpty()),
+            status = statusOf(node, more, format),
+            privacy = privacyOf(node, above),
+            schedule = scheduleOf(node, more, context, project, detail.anchor, anchors),
+            lists = detail.lists.map { it.list.title },
+            links = detail.links.outgoing.map { (link, target) -> LinkLine(link.id, link.label ?: target?.title ?: link.toRef, link.toKind) },
+            originals = detail.thoughts.map { originalOf(it, detail.history, format) },
+            history = historyOf(detail.history, batches, format),
+            fields = shown.associate { it.label to if (it.date) format.date(it.text) else it.text },
+            notes = more.body,
+            archived = node.archivedAt != null,
+            inProject = project != null,
+            // The nearest one above that is archived, as on the web.
+            archivedThrough = if (node.archivedAt != null) null else above.filter { it.archivedAt != null }.let { over -> over.find { it.kind == "topic" } ?: over.firstOrNull() }?.title,
+            // What the engine takes, but for a full list, which it refuses in words.
+            showNext = node.id in context.next || node.itemType == "task" && node.status == "open",
+            lastDone = dayOrNull(node.lastDoneAt?.let(format::dayOf)),
+        ),
+        detail,
+    )
+}
+
+internal fun thoughtOf(thought: Thought, events: List<ItemEvent>, batches: Map<String, ItemBatchRead>, format: Format): ItemShown =
+    ItemShown.Thought(ThoughtState(originalOf(thought, events, format), Privacy(thought.privacy != "none"), historyOf(events, batches, format), archived = thought.status == "archived"))
+
+// ------------------------------------------------------------------ pickers
+
+/** Current areas, topics and items, for the sheets that choose among them. */
+internal class ItemPlaces(val areas: List<EntryLine> = emptyList(), val topics: List<EntryLine> = emptyList(), val items: List<EntryLine> = emptyList()) {
+    /** Those of one kind: what a thing can be merged into. */
+    fun of(kind: String) = when (kind) {
+        "area" -> areas
+        "topic" -> topics
+        else -> items
+    }
+}
+
+internal fun placesOf(trees: List<ItemTree>) = ItemPlaces(
+    trees.map { EntryLine(it.area.id, it.area.title, ReviewWords.home(it.area), private = it.area.effectivePrivacy == "none") },
+    trees.flatMap { it.topics }.map { EntryLine(it.topic.id, it.topic.title, it.topic.areaTitle, private = it.topic.effectivePrivacy == "none") },
+    trees.flatMap { it.topics }.flatMap { it.items }.map { (node) -> EntryLine(node.id, node.title, listOfNotNull(node.areaTitle, node.topicTitle).joinToString(" › "), private = node.effectivePrivacy == "none") },
+)
+
+// ------------------------------------------------------------------ erasing
+
+private val PLACE_LABELS = mapOf(
+    "node_title" to "Title", "node_body" to "Notes", "node_fields" to "Field", "step_title" to "Text inside an item",
+    "thought_text" to "Another thought", "thought_note" to "A note on a thought", "link_label" to "Link label", "link_ref" to "Link",
+    "list_entry_note" to "Note on a list entry", "list_title" to "List name", "period_title" to "Period name",
+    "attachment_filename" to "File name", "attachment_path" to "File path", "batch_summary" to "Summary of a batch of changes", "alias" to "Shorthand",
+)
+
+/** The secret's own text is masked in the name of the place, so the sheet does not show it again. `hidden`: the nodes agents cannot read. */
+internal fun lineOf(trace: ItemTrace, secret: String, hidden: Set<String>): EntryLine {
+    val whole = secret.trim()
+    val masked = listOf(whole, whole.lineSequence().first().trim()).filter { it != "" }.fold(trace.nodeTitle) { shown, text -> shown?.replace(text, "•••") }
+    return EntryLine(
+        trace.ref.toString(), listOfNotNull(PLACE_LABELS[trace.kind] ?: trace.kind, masked).joinToString(" · "),
+        listOfNotNull(
+            if (trace.where == "history") "History" else "Current",
+            if (trace.match == "exact") "Exact match" else "Contains these words",
+            if (trace.place == null) "Privacy unknown" else null,
+        ).joinToString(" · "),
+        private = trace.place in hidden,
+    )
+}
+
+// ------------------------------------------------------------------- inputs
+
+internal fun windowJson(choice: WindowChoice): JsonObject = buildJsonObject {
+    put("kind", choice.kind)
+    when (choice.kind) {
+        "day" -> put("date", choice.value)
+        "week" -> put("start", choice.value)
+        "month" -> put("month", choice.value)
+        "period" -> put("periodId", choice.value)
+        "relative" -> { put("nodeId", choice.value); put("days", choice.days) }
+    }
+}
+
+/** What is wrong with an address before it is linked (`linkAddressProblem`), or null. */
+internal fun addressProblem(kind: LinkKind, address: String): String? = when (kind) {
+    LinkKind.Related -> null
+    LinkKind.Url -> if (isWebAddress(address)) null else "Enter a web address that starts with http:// or https://."
+    LinkKind.Folder -> if (address.startsWith("/") && address.length > 1) null else "Enter the folder’s full path, starting with /."
+}
+
+/** Safe to open: http or https, and nothing else. */
+internal fun isWebAddress(address: String) = Regex("^https?://.+", RegexOption.IGNORE_CASE).containsMatchIn(address.trim())

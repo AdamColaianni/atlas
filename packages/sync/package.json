@@ -1,0 +1,31 @@
+{
+  "name": "@atlas/sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas sync client: the engine a device runs to keep its local copy in step with the server, with no Node APIs, so it runs beside the Linux app and inside the Android app's webview alike.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/facade-client.d.ts",
+      "default": "./dist/facade-client.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.build.json --noEmit"
+  },
+  "dependencies": {
+    "@atlas/core": "0.1.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@atlas/server": "0.1.0"
+  }
+}

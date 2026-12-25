@@ -1,0 +1,97 @@
+import { useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useOverlay, type NodeRow, type WindowChoice } from '../index.js';
+import { Icon } from './icons.js';
+
+type ButtonProps = ComponentProps<'button'>;
+export function Button({ className = '', ...props }: ButtonProps) {
+  return <button type="button" className={`btn ${className}`} {...props} />;
+}
+export function Quiet(props: ButtonProps) {
+  return <button type="button" className="sectionlink" {...props} />;
+}
+export function IconButton({ name, label, className = '', ...props }: ButtonProps & { name: string; label: string }) {
+  return (
+    <button type="button" title={label} aria-label={label} className={`icon ${className}`} {...props}>
+      <Icon name={name} />
+    </button>
+  );
+}
+export function Lock({ label = 'Private' }: { label?: string }) {
+  return (
+    <i className="lock" role="img" aria-label={label} title={label}>
+      <Icon name="lock" />
+    </i>
+  );
+}
+/** The lock of a private row, saying what it is private through. */
+export function RowLock({ row }: { row: Pick<NodeRow, 'privateLabel'> }) {
+  return row.privateLabel === null ? null : <Lock label={row.privateLabel} />;
+}
+export function Switch({ label, checked, ...props }: ButtonProps & { label: string; checked: boolean }) {
+  return <button type="button" role="switch" aria-label={label} aria-checked={checked} {...props} />;
+}
+export function Settings({ label, badges, children }: { label: string; badges: ReactNode; children: ReactNode }) {
+  const [open, set] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const ref = useOverlay<HTMLDivElement>(open, { keepFocus: true, onClose: () => set(false), returnFocus: () => button.current });
+  return (
+    <div ref={ref}>
+      <div className="item-heading">
+        {badges}
+        <Quiet ref={button} data-moreitem="" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => set(!open)}>
+          <Icon name="settings" />
+          {label}
+        </Quiet>
+      </div>
+      {open && (
+        <div id={id} className="item-options">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Card({ header, children, className = '', label }: { header?: ReactNode; children: ReactNode; className?: string; label: string }) {
+  return (
+    <section className={`topic ${className}`} aria-label={label}>
+      {header && <header>{header}</header>}
+      {children}
+    </section>
+  );
+}
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="empty">{children}</div>;
+}
+
+export function DateField(props: ComponentProps<'input'>) {
+  return <input type="date" className="control" {...props} />;
+}
+export function WindowButtons({
+  choices,
+  onChoose,
+  clear,
+  disabled,
+}: {
+  choices: readonly WindowChoice[];
+  onChoose: (choice: WindowChoice) => void;
+  clear?: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="btns">
+      {choices.map((choice) => (
+        <Button data-win="" key={choice.key} disabled={disabled} aria-pressed={choice.current} onClick={() => onChoose(choice)}>
+          {choice.label}
+          {choice.detail && ' · ' + choice.detail}
+        </Button>
+      ))}
+      {clear && (
+        <Button data-win="" disabled={disabled} aria-label="Clear window" onClick={clear}>
+          Clear
+        </Button>
+      )}
+    </div>
+  );
+}

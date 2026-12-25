@@ -1,0 +1,321 @@
+package app.atlas.ui
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+
+data class Privacy(val readable: Boolean, val inheritedFrom: String? = null)
+data class LinkLine(val id: String, val label: String, val kind: String)
+data class Original(val id: String, val words: String, val date: String, val private: Boolean = false, val erased: Boolean = false)
+data class HistoryLine(
+    val id: String, val title: String, val by: String, val changes: List<String> = emptyList(),
+    val undone: Boolean = false, val refusal: String? = null, val expanded: Boolean = false,
+)
+data class ItemState(
+    val row: Row, val area: Choice, val topic: Choice, val status: String, val privacy: Privacy,
+    val schedule: ScheduleState, val lists: List<String>, val links: List<LinkLine>,
+    val originals: List<Original>, val history: List<HistoryLine>, val fields: Map<String, String> = emptyMap(),
+    val notes: String? = null, val archived: Boolean = false, val settingsOpen: Boolean = false,
+    val lastDone: LocalDate? = null, val historyOpen: Boolean = false,
+    val inProject: Boolean = false, val archivedThrough: String? = null,
+    val showNext: Boolean = true,
+)
+data class ThoughtState(val original: Original, val privacy: Privacy, val history: List<HistoryLine>, val historyOpen: Boolean = false,
+    val archived: Boolean = false, val problem: String? = null,
+)
+
+enum class NodeAction { Edit, Move, Promote, Demote, Merge, Archive, Restore, Delete, Wait, Resume, AddLink, ToggleNext, Log }
+data class DetailActions(
+    val close: () -> Unit, val undo: (() -> Unit)?, val privacy: (Boolean) -> Unit, val editWords: (String) -> Unit,
+    val erase: () -> Unit, val undoBatch: (String) -> Unit,
+)
+data class ItemActions(
+    val detail: DetailActions, val open: (String) -> Unit, val act: (NodeAction) -> Unit,
+    val schedule: (ScheduleChange) -> Unit, val rhythm: (String) -> Unit, val doneDate: (LocalDate) -> Unit,
+    val follow: (LinkLine) -> Unit, val unlink: (String) -> Unit,
+    val changeType: ((String) -> Unit)? = null,
+)
+
+@Composable
+internal fun SwitchLine(label: String, on: Boolean, hint: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    Line(Modifier.heightIn(min = target).clip(control).toggleable(on, enabled, Role.Switch, onValueChange = change)) {
+        Column(Modifier.weight(1f, fill = hint != null)) {
+            Words(label, 15, weight = if (hint == null) 500 else 650)
+            hint?.let { Space(4); Words(it, 13, colors.mute) }
+        }
+        Box(Modifier.size(48.dp, 26.dp).background(if (on) colors.acc else colors.soft, CircleShape)
+            .border(1.dp, if (on) colors.acc else colors.edge, CircleShape).padding(5.dp),
+            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
+            Spacer(Modifier.size(16.dp).background(if (on) colors.on else colors.mute, CircleShape))
+        }
+    }
+}
+
+@Composable
+internal fun Access(privacy: Privacy, change: (Boolean) -> Unit, compact: Boolean = false) {
+    val inherited = privacy.inheritedFrom
+    val hint = when {
+        inherited != null -> "Private through $inherited"
+        compact -> null
+        privacy.readable -> "Visible to agents."
+        else -> "Private · only you"
+    }
+    SwitchLine("AI agents can read", privacy.readable && inherited == null, hint, inherited == null, change)
+}
+
+@Composable
+internal fun NodeControls(kind: String, archived: Boolean, routine: Boolean = false, act: (NodeAction) -> Unit) {
+    Wrap(gap = 12) {
+        if (kind != "item") Link("Rename…") { act(NodeAction.Edit) }
+        if (kind == "item") Link("Move…") { act(NodeAction.Move) }
+        if (kind != "area" && !routine) Link(if (kind == "item") "Make this a topic" else "Make area…") { act(NodeAction.Promote) }
+        if (kind != "item") Link(if (kind == "topic") "Make item…" else "Make topic…") { act(NodeAction.Demote) }
+        Link("Merge…") { act(NodeAction.Merge) }
+    }
+    Line(gap = 16) {
+        Button("Delete", danger = true) { act(NodeAction.Delete) }
+        Link(if (archived) "Restore" else "Archive") { act(if (archived) NodeAction.Restore else NodeAction.Archive) }
+    }
+}
+
+@Composable
+internal fun History(entries: List<HistoryLine>, initiallyOpen: Boolean, undo: (String) -> Unit) {
+    var all by remember { mutableStateOf(initiallyOpen) }
+    Line {
+        Title("History", 15, Modifier.weight(1f))
+        if (entries.size > 2) Link(if (all) "Show recent" else "Show all ${entries.size}", if (all) Mark.Up else Mark.Down) { all = !all }
+    }
+    if (entries.isEmpty()) Empty("No history yet.")
+    for (entry in if (all) entries else entries.take(2)) {
+        Line(Modifier.padding(vertical = 6.dp)) {
+            Spacer(Modifier.size(7.dp).background(colors.acc, CircleShape))
+            HistoryEntry(entry, undo)
+        }
+    }
+}
+
+@Composable
+internal fun HistoryEntry(entry: HistoryLine, undo: (String) -> Unit, batch: Boolean = false) {
+    var expanded by remember(entry.id) { mutableStateOf(entry.expanded) }
+    Column(Modifier.fillMaxWidth()) {
+        if (entry.changes.isEmpty() && batch) {
+            // Batch contents arrive separately. Reserve the expander and Undo row.
+            Line(Modifier.fillMaxWidth().heightIn(min = target)) {
+                Words(entry.title, 14, colors.mute, 600, Modifier.weight(1f).padding(start = 23.dp))
+                if (entry.undone) Pill("Undone") else Spacer(Modifier.width(48.dp))
+            }
+        } else if (entry.changes.isEmpty()) Words(entry.title)
+        else {
+            Line {
+                Link(entry.title, if (expanded) Mark.Down else Mark.Right, Modifier.weight(1f)) { expanded = !expanded }
+                if (entry.undone) Pill("Undone") else Button("Undo", compact = true) { undo(entry.id) }
+            }
+            if (expanded) entry.changes.forEachIndexed { i, text ->
+                Words("${i + 1}. $text", 14, modifier = Modifier.padding(start = 17.dp, bottom = 6.dp))
+            }
+        }
+        entry.refusal?.let { Problem(it) }
+        Words(entry.by, 13, colors.mute)
+    }
+}
+
+@Composable
+private fun OriginalBlock(value: Original, edit: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(colors.soft, control).padding(12.dp)) {
+        Line {
+            if (value.private) Glyph(Mark.Lock, size = 16, label = "Private")
+            Words(if (value.erased) "Scrubbed" else value.words)
+        }
+        if (value.date.isNotBlank()) Words(value.date, 13, colors.mute)
+        if (!value.erased) Link("Edit wording…", modifier = Modifier.align(Alignment.End), size = 13) { edit(value.id) }
+    }
+}
+
+@Composable
+internal fun Links(links: List<LinkLine>, add: () -> Unit, follow: (LinkLine) -> Unit, unlink: (String) -> Unit) {
+    Line {
+        Title("Links", 15, Modifier.weight(1f))
+        Link("Add link", Mark.Plus, click = add)
+    }
+    links.forEach { link ->
+        Line {
+            Link(link.label, if (link.kind == "folder") Mark.Folder else Mark.Link, Modifier.weight(1f)) { follow(link) }
+            TapIcon(Mark.Close, "Remove link to ${link.label}") { unlink(link.id) }
+        }
+    }
+}
+
+@Composable
+private fun EraseLink(click: () -> Unit) {
+    Box(Modifier.heightIn(min = target).clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.CenterStart) {
+        androidx.compose.foundation.text.BasicText("Erase a secret from thought and history…",
+            style = type(13, colors.mute).copy(textDecoration = TextDecoration.Underline))
+    }
+}
+
+@Composable
+private fun SheetBar(actions: DetailActions, title: @Composable RowScope.() -> Unit) {
+    Line {
+        title()
+        TapIcon(Mark.Close, "Close", click = actions.close)
+    }
+    Space(9)
+}
+
+@Composable
+internal fun ThoughtSheet(state: ThoughtState, actions: DetailActions) {
+    Sheet(actions.close, detail = true, problem = state.problem, undo = actions.undo) {
+        SheetBar(actions) { Title(if (state.archived) "Archived thought" else "Inbox thought", 21, Modifier.weight(1f)) }
+        OriginalBlock(state.original, actions.editWords)
+        Space(18); Rule(); Space(14)
+        Access(state.privacy, actions.privacy)
+        if (!state.original.erased) EraseLink(actions.erase)
+        Space(16); Rule(); Space(16)
+        History(state.history, state.historyOpen, actions.undoBatch)
+    }
+}
+
+@Composable
+private fun Property(name: String, value: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
+        Words(name, 14, colors.mute, modifier = Modifier.width(84.dp))
+        Column(Modifier.weight(1f)) { value() }
+    }
+}
+
+@Composable
+internal fun ItemSheet(state: ItemState, actions: ItemActions) {
+    val row = state.row
+    val detail = actions.detail
+    var settings by remember(row.id) { mutableStateOf(state.settingsOpen) }
+    // Another item opened from this one starts at its top.
+    Sheet(detail.close, detail = true, scroll = key(row.id) { rememberScrollState() }, problem = state.schedule.warning, undo = detail.undo) {
+        SheetBar(detail) {
+            Line(Modifier.weight(1f), 4) {
+                Link(state.area.title, modifier = Modifier.weight(1f, false), size = 13) { actions.open(state.area.id) }
+                Words("›", color = colors.mute)
+                Link(state.topic.title, modifier = Modifier.weight(1f, false), size = 13) { actions.open(state.topic.id) }
+            }
+        }
+        Line {
+            row.locked?.let { Glyph(Mark.Lock, label = it) }
+            Title(row.title, 21)
+        }
+        Space(12)
+        Line {
+            Wrap(Modifier.weight(1f)) {
+                Pill(row.kind.replace('_', ' '))
+                if (row.repeats > 0) Pill("×${row.repeats}", colors.proj, colors.projBg, Mark.Repeat)
+                if (state.inProject) Pill("in a project", colors.proj, colors.projBg)
+            }
+            Link("Item settings", Mark.Settings, selected = settings) { settings = !settings }
+        }
+        if (settings) {
+            Space(10); Rule(); Space(8)
+            var typesOpen by remember(row.id, row.kind) { mutableStateOf(false) }
+            Wrap(gap = 12) {
+                Link("Edit details", Mark.Pen) { actions.act(NodeAction.Edit) }
+                if (actions.changeType != null) Link("Change type", if (typesOpen) Mark.Up else Mark.Down,
+                    selected = typesOpen) { typesOpen = !typesOpen }
+            }
+            if (typesOpen && actions.changeType != null) {
+                Space(6)
+                Chips {
+                    ITEM_TYPES.forEach { type ->
+                        val current = row.kind == type
+                        Button(type.replace('_', ' ').replaceFirstChar(Char::uppercase),
+                            Modifier.semantics { selected = current }, filled = current, compact = true) {
+                            if (!current) actions.changeType(type)
+                        }
+                    }
+                }
+                Space(6)
+                Words("Fields that no longer apply stay in history.", 13, colors.mute)
+                Space(6)
+            }
+            NodeControls("item", state.archived, row.routine != null, actions.act)
+            Space(12); Rule(); Space(12)
+            Access(state.privacy, detail.privacy)
+            if (state.originals.any { !it.erased }) EraseLink(detail.erase)
+        }
+        if (state.archived || state.archivedThrough != null) {
+            Space(10)
+            Wrap {
+                Pill("Archived")
+                state.archivedThrough?.let { Words("Through $it", 13, colors.mute) }
+            }
+        }
+        Space(8); Rule(); Space(8)
+        if (row.routine != null) {
+            Title("Rhythm", 15)
+            Space(10)
+            Chips {
+                listOf("Daily", "Weekly", "Every two weeks", "Monthly").forEach { label ->
+                    Button(label, filled = row.routine.rhythm == label, compact = true) { actions.rhythm(label) }
+                }
+            }
+            Space(12)
+            Line {
+                Column(Modifier.weight(1f)) { DateField("Last done", state.lastDone, state.schedule.today, change = actions.doneDate) }
+                if (row.routine.doneToday) Pill("Done today", colors.acc, colors.tint)
+                else Button("Done today", filled = true) { actions.act(NodeAction.Log) }
+            }
+            Space(16); Rule(); Space(10)
+        }
+        val showNext = state.showNext && !state.archived && state.archivedThrough == null && !row.done &&
+            (row.onNext || row.kind == "task" && row.doable && row.waiting == null && row.routine == null)
+        Line(Modifier.fillMaxWidth()) {
+            Words("State", 14, colors.mute, modifier = Modifier.width(50.dp))
+            Wrap(Modifier.weight(1f), 8) {
+                Words(row.waiting ?: state.status)
+                if (row.doable && !row.done && row.routine == null) {
+                    if (row.waiting == null) Link("Mark waiting…", size = 13) { actions.act(NodeAction.Wait) }
+                    else Link("Clear waiting", size = 13) { actions.act(NodeAction.Resume) }
+                }
+            }
+            if (showNext) Button(if (row.onNext) "− Do next" else "+ Do next",
+                modifier = Modifier.semantics { contentDescription = if (row.onNext) "Remove from Do next" else "Add to Do next" },
+                filled = !row.onNext) { actions.act(NodeAction.ToggleNext) }
+        }
+        state.fields.forEach { (key, value) -> Property(key) { Words(value) } }
+        state.notes?.let { Property("Notes") { Words(it) } }
+        if (row.routine == null && (row.kind == "task" || row.window != null)) {
+            Property("Window") { if (row.window == null) Words("No window") else WindowBadge(row.copy(waiting = null)) }
+        }
+        row.deadline?.let { Property("Deadline") { Words(it, color = if (row.overdue) colors.warn else colors.ink) } }
+        Property("On lists") { Words(state.lists.joinToString(", ").ifBlank { "None" }) }
+        Space(9); Rule(); Space(8)
+        key(row.id) { Schedule(state.schedule.copy(warning = null), actions.schedule) }
+        Space(20); Rule(); Space(14)
+        Links(state.links, { actions.act(NodeAction.AddLink) }, actions.follow, actions.unlink)
+        key(row.id) {
+            Sources(state.originals, state.history, detail.editWords, detail.undoBatch, state.historyOpen) {
+                row.routineOffer?.let { RoutineOffer(row.title, it) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Sources(
+    originals: List<Original>, history: List<HistoryLine>, edit: (String) -> Unit, undo: (String) -> Unit,
+    historyOpen: Boolean = false, afterOriginals: @Composable () -> Unit = {},
+) {
+    if (originals.isNotEmpty()) {
+        Space(14); Rule(); Space(18)
+        Title(if (originals.size == 1) "Original thought" else "Original thoughts", 15)
+        originals.forEach { Space(10); OriginalBlock(it, edit) }
+    }
+    afterOriginals()
+    Space(18); Rule(); Space(14)
+    History(history, historyOpen, undo)
+}

@@ -1,0 +1,18 @@
+# What Android is to compile ahead, before it has been used often enough for Android to find out: the screens, what
+# reads the engine's messages, what both run on, and what a start goes through until the page is loaded (the activity
+# Tauri makes, its plugins, and the way to the webview). Written by hand, since recording one takes a phone or an
+# emulator: it names all of these packages and no order. Compose and most of AndroidX bring lists of their own.
+Lapp/atlas/ui/**;
+HSPLapp/atlas/ui/**;->**(**)**
+Lapp/atlas/android/**;
+HSPLapp/atlas/android/**;->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlinx/coroutines/**;->**(**)**
+Lkotlinx/serialization/**;
+HSPLkotlinx/serialization/**;->**(**)**
+Lapp/tauri/**;
+HSPLapp/tauri/**;->**(**)**
+Landroidx/webkit/**;
+HSPLandroidx/webkit/**;->**(**)**
+Lorg/chromium/support_lib_boundary/**;
+HSPLorg/chromium/support_lib_boundary/**;->**(**)**

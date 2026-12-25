@@ -1,0 +1,38 @@
+{
+  "name": "@atlas/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas agent tools: an MCP server on a localhost port that carries out each tool call on the desktop app's local copy, or through the Atlas HTTP API with the desktop's token.",
+  "bin": {
+    "atlas-agent-tools": "./dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js",
+    "smoke": "node scripts/http-smoke.mjs"
+  },
+  "dependencies": {
+    "@atlas/core": "0.1.0",
+    "@atlas/sync": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@atlas/server": "0.1.0"
+  }
+}

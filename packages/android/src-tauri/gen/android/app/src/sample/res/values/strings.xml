@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in a build made with ATLAS_SAMPLE=1 (app/build.gradle.kts). -->
+<resources>
+    <string name="app_name">"Atlas sample"</string>
+    <string name="main_activity_title">"Atlas sample"</string>
+</resources>

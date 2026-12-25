@@ -1,0 +1,505 @@
+import type { Attachment, ItemType, LinkKind, NodeDetail, NodeView, Period, WindowInput } from '@atlas/core/browser';
+import { useMemo, useRef } from 'react';
+import { ITEM_TYPES } from '../core-values.js';
+import { useDeviceIdSet } from '../data/device.js';
+import { SKIP, useRead, useRun } from '../data/hooks.js';
+import type { RunOutcome } from '../data/runtime.js';
+import { addDays, addMonths, monthBounds, monthOf, weekStart, type InstantValue } from '../format/dates.js';
+import type { Route } from '../routing/routes.js';
+import { actionResult, useNodeActions, type ActionResult, type NodeActions } from './actions.js';
+import { useRowContext } from './context.js';
+import {
+  DEFAULT_RHYTHM,
+  RHYTHM_LABELS,
+  RHYTHMS,
+  historyOf,
+  privacyOf,
+  rowOf,
+  thoughtCard,
+  viewModel,
+  type DeadlineValue,
+  type Destination,
+  type HistoryEntry,
+  type NodeRow,
+  type PrivacyValue,
+  type Rhythm,
+  type RhythmValue,
+  type RowContext,
+  type ThoughtCard,
+  type ViewModel,
+} from './shapes.js';
+import { scrubTimes, useThoughtActions, type ThoughtActions } from './thoughts.js';
+
+/** One node with everything that hangs off it, for the panel that opens beside any view. */
+
+export interface LinkRow {
+  readonly id: string;
+  /** `node` and `person` point at a node; `url`, `folder`, `repo`, and `thread` at something outside. */
+  readonly kind: LinkKind;
+  readonly label: string | null;
+  /** The target as stored: a URL, a path, or a node's id. */
+  readonly ref: string;
+  /** The node at the other end, for a node or person link. */
+  readonly node: NodeRow | null;
+  /** What to show for it: the label, else the other node's title, else the target as stored. */
+  readonly text: string;
+  /**
+   * What opening it means. `node`: another Atlas item, at `to`. `url`: a web
+   * address (`href` is set only for http and https; anything else is shown,
+   * not linked). `folder`: a path on this machine. `other`: a repo or a
+   * thread, shown as text.
+   */
+  readonly open:
+    | { readonly kind: 'node'; readonly to: Destination }
+    | { readonly kind: 'url'; readonly href: string | null }
+    | { readonly kind: 'folder'; readonly path: string }
+    | { readonly kind: 'other' };
+}
+
+/** One answer to "when will you get to it?". */
+export interface WindowChoice {
+  readonly key: string;
+  readonly label: string;
+  /** For a period whose name another period on offer shares: its dates, to tell them apart ("Mar 1 – May 30, 2027"). Else null. */
+  readonly detail: string | null;
+  /** What `actions.schedule` takes. */
+  readonly window: WindowInput;
+  /** The node's window is this one now. */
+  readonly current: boolean;
+}
+
+/**
+ * Everything the "When will you get to it?" form shows. A window and a
+ * single date replace one another; the deadline is separate and can stand
+ * alone.
+ */
+export interface SchedulingData {
+  /** This week, next week, the coming months, the user's periods, and Someday, in that order. */
+  readonly choices: readonly WindowChoice[];
+  /** The date when the window is a single day, for the "or a single date" field. Else null. */
+  readonly singleDate: string | null;
+  /** It has a window of its own, so Clear is offered (`actions.schedule` with null). */
+  readonly canClear: boolean;
+  readonly deadline: DeadlineValue | null;
+}
+
+/** How many months ahead are offered, after this one. */
+const MONTHS_AHEAD = 4;
+
+/**
+ * The windows always on offer: this week and next week, the coming months,
+ * the user's periods that have not ended (earliest first), and Someday.
+ * The weeks and months rotate by themselves; weeks start on Monday.
+ * A single date and Clear are separate controls; all of them go
+ * through `actions.schedule`.
+ */
+export function windowChoices(today: string, periods: Iterable<Period>, node: NodeDetail['node'] | null, context: RowContext): WindowChoice[] {
+  const thisWeek = weekStart(today);
+  const week = (start: string, label: string): WindowChoice => ({
+    key: `week:${start}`,
+    label,
+    detail: null,
+    window: { kind: 'week', start },
+    current: node?.windowKind === 'week' && node.windowStart === start,
+  });
+  const months = Array.from({ length: MONTHS_AHEAD }, (_, index) => addMonths(monthOf(today), index + 1)).map(
+    (month): WindowChoice => ({
+      key: `month:${month}`,
+      label: context.format.month(month).label,
+      detail: null,
+      window: { kind: 'month', month },
+      current: node?.windowKind === 'month' && node.windowStart === monthBounds(month).start,
+    }),
+  );
+  const open = [...periods].filter((period) => period.archivedAt === null && period.endDate >= today).sort((a, b) => (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : 0));
+  const offered = open.map(
+    (period): WindowChoice => ({
+      key: `period:${period.id}`,
+      label: period.title,
+      detail: open.some((other) => other.id !== period.id && other.title === period.title) ? context.format.range(period.startDate, period.endDate) : null,
+      window: { kind: 'period', periodId: period.id },
+      current: node?.windowKind === 'period' && node.periodId === period.id,
+    }),
+  );
+  return [
+    week(thisWeek, 'This week'),
+    week(addDays(thisWeek, 7), 'Next week'),
+    ...months,
+    ...offered,
+    { key: 'someday', label: 'Someday', detail: null, window: { kind: 'someday' }, current: node?.windowKind === 'someday' },
+  ];
+}
+
+/** The scheduling form's data for one node. */
+export function schedulingOf(node: NodeView, context: RowContext): SchedulingData {
+  return {
+    choices: windowChoices(context.format.today, context.periods.values(), node, context),
+    singleDate: node.windowKind === 'day' ? node.windowStart : null,
+    canClear: node.windowKind !== null,
+    deadline: node.deadline === null ? null : { ...context.format.date(node.deadline), overdue: node.overdue },
+  };
+}
+
+/** The window choices with no node in mind: for scheduling a selection, or carrying a period's slipped things. */
+export function useWindowChoices(): readonly WindowChoice[] {
+  const { context } = useRowContext();
+  return useMemo(() => (context === null ? [] : windowChoices(context.format.today, context.periods.values(), null, context)), [context]);
+}
+
+/**
+ * Field names core keeps for itself inside `fields`: who an item waits on
+ * (shown elsewhere in the panel), and what a promoted or demoted node was
+ * before, which core reads to put it back. Core exports no list of them, so
+ * a test reads every name core's source writes to `fields` and checks it is
+ * here.
+ */
+export const INTERNAL_FIELDS: ReadonlySet<string> = new Set(['waitingOn', 'wasTopic', 'wasArea', 'promotedFromTopic', 'promotedFromType']);
+
+/** One of a type's own fields, for showing and for the Edit details form. */
+export interface FieldDefinition {
+  readonly name: string;
+  readonly label: string;
+  readonly input: 'text' | 'date' | 'url';
+}
+
+/**
+ * The fields each type has beyond its title and notes, as Edit
+ * details shows them. Core stores `fields` as a free object and knows only a
+ * date item's `date`, so this table is the screens' own. A routine's rhythm has its own control and is not edited here.
+ */
+export const TYPE_FIELDS: Readonly<Partial<Record<ItemType, readonly FieldDefinition[]>>> = {
+  person: [
+    { name: 'birthday', label: 'Birthday', input: 'date' },
+    { name: 'contact', label: 'Contact pointer', input: 'text' },
+    { name: 'knownFrom', label: 'How you know them', input: 'text' },
+  ],
+  fact: [
+    { name: 'value', label: 'Value', input: 'text' },
+    { name: 'source', label: 'Source', input: 'text' },
+  ],
+  link: [
+    { name: 'url', label: 'URL', input: 'url' },
+    { name: 'purpose', label: 'What it’s for', input: 'text' },
+  ],
+  date: [{ name: 'date', label: 'Date', input: 'date' }],
+  keepsake: [
+    { name: 'saidBy', label: 'Who said it', input: 'text' },
+    { name: 'saidOn', label: 'When', input: 'date' },
+  ],
+};
+
+/** Fields with a control of their own, left out of the plain list. */
+const OWN_CONTROL: ReadonlySet<string> = new Set(['rhythm']);
+
+export interface FieldRow extends FieldDefinition {
+  /** The value as stored. */
+  readonly value: unknown;
+  /** The value as text, for a form field. Empty when there is none. */
+  readonly text: string;
+  /** The value ready to show: a date as "Mar 10", anything else as its text. */
+  readonly display: string;
+}
+
+/** A web address that is safe to make a link of: http or https, nothing else. */
+export function safeHref(value: string): string | null {
+  return /^https?:\/\//i.test(value.trim()) ? value.trim() : null;
+}
+
+/**
+ * What is wrong with an address before it is linked (`actions.addUrl`,
+ * `actions.addFolder`), as a sentence for the form, or null. A URL has to be
+ * one the panel can open; a folder has to be named from the root.
+ */
+export function linkAddressProblem(kind: 'url' | 'folder', address: string): string | null {
+  const text = address.trim();
+  if (kind === 'url') return safeHref(text) === null || /^https?:\/\/$/i.test(text) ? 'Enter a web address that starts with http:// or https://.' : null;
+  return text.startsWith('/') && text.length > 1 ? null : 'Enter the folder’s full path, starting with /.';
+}
+
+export interface DetailData {
+  readonly row: NodeRow;
+  /** Set when the id asked for was merged into this node. */
+  readonly redirectedFrom: string | null;
+  /** The notes. */
+  readonly body: string | null;
+  /**
+   * The type's own fields that hold a value (a link's URL, a person's
+   * birthday), with their labels, and any other field something stored.
+   */
+  readonly fields: readonly FieldRow[];
+  /**
+   * What "Edit details" edits together: the name, the notes, and every field
+   * of the type, set or not (`actions.editDetails`). An area or a topic has
+   * the name alone ("Rename…").
+   */
+  readonly editable: { readonly title: string; readonly notes: string; readonly fields: readonly FieldRow[] };
+  /** "Waiting · the shop", "Done Wed, Mar 10", "Slipped", "Scheduled", "Not scheduled", "Open" (a routine), "Kept". */
+  readonly stateLabel: string;
+  /** Marking it waiting, and whom or what it waits on. */
+  readonly waiting: {
+    readonly isWaiting: boolean;
+    readonly on: string | null;
+    /** It can be marked waiting: a thing to do that is open. */
+    readonly canMark: boolean;
+    /** The people in Atlas by name, to offer while typing whom it waits on. */
+    readonly suggestions: readonly string[];
+  };
+  /** The "AI agents can read" switch (`actions.setPrivate`). */
+  readonly privacy: PrivacyValue;
+  /** Archived through a topic or an area that is archived, not by itself. Null otherwise. */
+  readonly archivedThrough: { readonly id: string; readonly title: string } | null;
+  /** The window choices, the single date, and the deadline. Null when the node is finished. */
+  readonly scheduling: SchedulingData | null;
+  /** It can go on Do next from here: a task that is open, not waiting, and not archived. */
+  readonly canDoNext: boolean;
+  /** For a routine: its rhythm, when it was last done, and whether that was today. */
+  readonly routine: {
+    readonly rhythm: RhythmValue;
+    readonly rhythmChoices: readonly { readonly value: Rhythm; readonly label: string; readonly current: boolean }[];
+    readonly lastDone: InstantValue | null;
+    readonly doneToday: boolean;
+  } | null;
+  /**
+   * "Done three times. Make it a routine?" Core offers it once something was
+   * done again three times (`getWarnings().routineCandidates`). Null when it
+   * is not offered, or was declined on this device.
+   */
+  readonly routineOffer: { readonly times: number } | null;
+  /** Direct children: a topic's items, or an area's topics. */
+  readonly children: readonly NodeRow[];
+  readonly links: { readonly outgoing: readonly LinkRow[]; readonly incoming: readonly LinkRow[] };
+  /** Lists it is on, Do next among them. */
+  readonly lists: readonly { readonly id: string; readonly title: string; readonly isDoNext: boolean; readonly note: string | null; readonly to: Route }[];
+  /** For a relative window: the node it counts back from, when it can be seen. */
+  readonly anchor: NodeRow | null;
+  /** A routine's log, newest first. */
+  readonly routineLog: readonly InstantValue[];
+  readonly attachments: readonly Attachment[];
+  /** The thoughts it came from, oldest first: the original, each repeat, each "part of". */
+  readonly thoughts: readonly ThoughtCard[];
+  /**
+   * Erasing a secret. With one thought left to erase, `only` is its id and
+   * the confirm step goes straight to its matches (`useScrubView(only)`).
+   * With several, the confirm step lists `choices` by their words, number,
+   * and time, and nothing starts chosen.
+   */
+  readonly erase: {
+    /** Some original thought still has text. */
+    readonly available: boolean;
+    readonly choices: readonly { readonly thought: ThoughtCard; /** Its place among the originals, from 1. */ readonly number: number }[];
+    readonly only: string | null;
+  };
+  /** How often the thought came back after the first, and since when. */
+  readonly cameBack: { readonly times: number; readonly since: InstantValue | null };
+  /** Newest first, one entry per operation. */
+  readonly history: readonly HistoryEntry[];
+  /** The same choices as `scheduling.choices`; empty when the node is finished. */
+  readonly windowChoices: readonly WindowChoice[];
+  /** The types an item can be changed to. */
+  readonly typeChoices: readonly ItemType[];
+}
+
+export interface DetailActions extends NodeActions {
+  readonly thought: ThoughtActions;
+  addLink(fromNode: string, toKind: LinkKind, toRef: string, label?: string): Promise<RunOutcome<'addLink'>>;
+  /** A link to a web address. */
+  addUrl(fromNode: string, url: string, label?: string): Promise<RunOutcome<'addLink'>>;
+  /** A link to a folder on this machine, by its absolute path. */
+  addFolder(fromNode: string, path: string, label?: string): Promise<RunOutcome<'addLink'>>;
+  /** Links two items as related: each shows the other. */
+  linkRelated(nodeId: string, otherId: string): Promise<RunOutcome<'linkRelated'>>;
+  /** Removes one link by its id, and nothing else. */
+  removeLink(linkId: string): Promise<RunOutcome<'removeLink'>>;
+  /**
+   * The row's remove button. A related item is linked both ways, so both
+   * links go, as one batch; anything else is the one link.
+   */
+  unlink(linkId: string): Promise<ActionResult>;
+  /** Sets a routine's rhythm. */
+  setRhythm(itemId: string, rhythm: Rhythm): Promise<RunOutcome<'editNode'>>;
+  /**
+   * Accepts the routine offer: the item becomes a weekly routine, and when it
+   * was finished, that finish is its first log entry. One batch.
+   */
+  makeRoutine(itemId: string): Promise<ActionResult>;
+  /** Declines the routine offer for this item, on this device. */
+  keepAsTask(itemId: string): void;
+}
+
+export type DetailView = ViewModel<DetailData, DetailActions>;
+
+/** Where the declined routine offers are kept on the device. */
+export const DECLINED_ROUTINES = 'routine.declined';
+
+function fieldRow(definition: FieldDefinition, value: unknown, context: RowContext): FieldRow {
+  const text = value === null || value === undefined ? '' : typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value);
+  return { ...definition, value: value ?? null, text, display: definition.input === 'date' && text !== '' ? context.format.date(text).label : text };
+}
+
+/** The type's fields in the type's order, then whatever else is stored. `all`: fields with no value too. */
+export function fieldRows(node: Pick<NodeView, 'itemType' | 'fields'>, context: RowContext, all: boolean): FieldRow[] {
+  const defined = node.itemType === null ? [] : (TYPE_FIELDS[node.itemType] ?? []);
+  const names = new Set(defined.map((one) => one.name));
+  const extra = Object.keys(node.fields)
+    .filter((name) => !names.has(name) && !INTERNAL_FIELDS.has(name) && !OWN_CONTROL.has(name))
+    .map((name): FieldDefinition => ({ name, label: name, input: 'text' }));
+  return [...defined, ...extra].map((definition) => fieldRow(definition, node.fields[definition.name], context)).filter((row) => all || row.text !== '');
+}
+
+function stateLabel(row: NodeRow): string {
+  if (row.state === 'waiting') return row.waitingOn === null ? 'Waiting' : `Waiting · ${row.waitingOn}`;
+  if (row.done) return row.doneAt === null ? 'Done' : `Done ${row.doneAt.day.label}`;
+  if (row.itemType === 'routine') return 'Open';
+  if (row.state === 'kept') return 'Kept';
+  if (row.state === 'slipped') return 'Slipped';
+  if (row.state === 'someday') return 'Someday';
+  return row.state === 'scheduled' ? 'Scheduled' : 'Not scheduled';
+}
+
+export function useDetailView(nodeId: string | null): DetailView {
+  const { context, reads } = useRowContext();
+  const detail = useRead('getNode', nodeId === null ? SKIP : { nodeId });
+  const node = detail.data?.node;
+  // The area and the topic above it, for naming the parent that makes it private.
+  const ancestorIds = useMemo(() => (node === undefined ? [] : [node.areaId, ...(node.topicId === null ? [] : [node.topicId])].filter((id) => id !== node.id)), [node]);
+  const ancestors = useRead('getNodes', ancestorIds.length === 0 ? SKIP : { ids: ancestorIds, includeTrashed: true });
+  const people = useRead('listByType', nodeId === null ? SKIP : { itemType: 'person' });
+  const warnings = useRead('getWarnings', nodeId === null ? SKIP : undefined);
+  const declined = useDeviceIdSet(DECLINED_ROUTINES);
+  const nodeActions = useNodeActions();
+  const thought = useThoughtActions();
+  const { run, runBatch } = useRun();
+  /** The links as shown now, so the remove button knows whether a link has a twin the other way. */
+  const links = useRef<NodeDetail['links'] | undefined>(undefined);
+  links.current = detail.data?.links;
+  const latest = useRef<NodeView | undefined>(undefined);
+  latest.current = node;
+  const decline = declined.add;
+
+  const actions = useMemo(
+    (): DetailActions => ({
+      ...nodeActions,
+      thought,
+      addLink: (fromNode, toKind, toRef, label) => run('addLink', { fromNode, toKind, toRef, ...(label !== undefined && label !== '' ? { label } : {}) }),
+      addUrl: (fromNode, url, label) => run('addLink', { fromNode, toKind: 'url', toRef: url, ...(label !== undefined && label !== '' ? { label } : {}) }),
+      addFolder: (fromNode, path, label) => run('addLink', { fromNode, toKind: 'folder', toRef: path, ...(label !== undefined && label !== '' ? { label } : {}) }),
+      linkRelated: (id, otherId) => run('linkRelated', { nodeId: id, otherId }),
+      removeLink: (linkId) => run('removeLink', { linkId }),
+      unlink: async (linkId) => {
+        const now = links.current;
+        const out = now?.outgoing.find((entry) => entry.link.id === linkId)?.link;
+        const twin = out !== undefined && out.toKind === 'node' ? now?.incoming.find((entry) => entry.link.toKind === 'node' && entry.link.fromNode === out.toRef)?.link : undefined;
+        if (twin === undefined) return actionResult(await run('removeLink', { linkId }));
+        return actionResult(
+          await runBatch('Remove a link', [
+            { name: 'removeLink', input: { linkId } },
+            { name: 'removeLink', input: { linkId: twin.id } },
+          ]),
+        );
+      },
+      setRhythm: (itemId, rhythm) => run('editNode', { nodeId: itemId, fields: { rhythm } }),
+      makeRoutine: async (itemId) => {
+        const doneAt = latest.current?.id === itemId ? latest.current.doneAt : null;
+        const change = { name: 'changeItemType', input: { itemId, itemType: 'routine', fields: { rhythm: DEFAULT_RHYTHM } } } as const;
+        if (doneAt === null) return actionResult(await run(change.name, change.input));
+        return actionResult(await runBatch('Make a routine', [change, { name: 'logRoutine', input: { itemId, doneAt } }]));
+      },
+      keepAsTask: (itemId) => decline(itemId),
+    }),
+    [nodeActions, thought, run, runBatch, decline],
+  );
+
+  return useMemo(
+    () =>
+      viewModel([...reads, detail], actions, (): DetailData | null => {
+        if (context === null || detail.data === undefined) return null;
+        const view = detail.data;
+        const { format } = context;
+        const row = rowOf(view.node, context);
+        const first = view.thoughts[0];
+        const scrubbed = scrubTimes(view.history);
+        const cards = view.thoughts.map((one) => thoughtCard(one, context, scrubbed.get(one.id)));
+        const erasable = cards.map((card, index) => ({ thought: card, number: index + 1 })).filter((entry) => !entry.thought.scrubbed);
+        const above = Object.values(ancestors.data ?? {});
+        const archivedAbove = above.filter((one) => one.archivedAt !== null);
+        const archivedBy = row.flags.archived && !row.flags.archivedItself ? (archivedAbove.find((one) => one.kind === 'topic') ?? archivedAbove[0]) : undefined;
+        const scheduling = row.done ? null : schedulingOf(view.node, context);
+        const rhythm = row.rhythm;
+        const lastDone = view.routineLog[0];
+        const lastDoneAt = lastDone === undefined ? null : format.instant(lastDone.doneAt);
+        const candidate = warnings.data?.routineCandidates.find((entry) => entry.node.id === view.node.id);
+        const linkRow = (id: string, kind: LinkKind, label: string | null, ref: string, other: NodeView | null): LinkRow => {
+          const otherRow = other === null ? null : rowOf(other, context);
+          return {
+            id,
+            kind,
+            label,
+            ref,
+            node: otherRow,
+            text: label ?? otherRow?.title ?? ref,
+            open:
+              otherRow !== null
+                ? { kind: 'node', to: otherRow.to }
+                : kind === 'url'
+                  ? { kind: 'url', href: safeHref(ref) }
+                  : kind === 'folder'
+                    ? { kind: 'folder', path: ref }
+                    : { kind: 'other' },
+          };
+        };
+        return {
+          row,
+          redirectedFrom: view.redirectedFrom,
+          body: view.node.body,
+          fields: fieldRows(view.node, context, false),
+          editable: { title: view.node.title, notes: view.node.body ?? '', fields: view.node.kind === 'item' ? fieldRows(view.node, context, true) : [] },
+          stateLabel: stateLabel(row),
+          waiting: {
+            isWaiting: view.node.status === 'waiting',
+            on: row.waitingOn,
+            canMark: view.node.status === 'open' && view.node.itemType !== 'routine',
+            suggestions: (people.data ?? []).map((person) => person.title),
+          },
+          privacy: privacyOf(view.node, above),
+          archivedThrough: archivedBy === undefined ? null : { id: archivedBy.id, title: archivedBy.title },
+          scheduling,
+          canDoNext: view.node.itemType === 'task' && view.node.status === 'open' && !view.node.isArchived,
+          routine:
+            rhythm === null
+              ? null
+              : {
+                  rhythm,
+                  rhythmChoices: RHYTHMS.map((value) => ({ value, label: RHYTHM_LABELS[value], current: rhythm.value === value })),
+                  lastDone: lastDoneAt,
+                  doneToday: lastDoneAt?.day.date === format.today,
+                },
+          routineOffer: candidate === undefined || declined.ids.has(view.node.id) || view.node.itemType === 'routine' ? null : { times: candidate.timesDoneAgain },
+          children: view.children.map((child) => rowOf(child, context)),
+          links: {
+            outgoing: view.links.outgoing.map(({ link, target }) => linkRow(link.id, link.toKind, link.label, link.toRef, target)),
+            incoming: view.links.incoming.map(({ link, source }) => linkRow(link.id, link.toKind, link.label, link.fromNode, source)),
+          },
+          lists: view.lists.map(({ list, entry }) => ({
+            id: list.id,
+            title: list.title,
+            isDoNext: list.kind === 'system',
+            note: entry.note,
+            to: list.kind === 'system' ? { name: 'next' } : { name: 'lists', listId: list.id },
+          })),
+          anchor: view.anchor === null ? null : rowOf(view.anchor, context),
+          routineLog: view.routineLog.map((entry) => format.instant(entry.doneAt)),
+          attachments: view.attachments,
+          thoughts: cards,
+          erase: { available: erasable.length > 0, choices: erasable, only: cards.length === 1 && erasable.length === 1 ? (erasable[0]?.thought.id ?? null) : null },
+          cameBack: { times: view.node.repeatCount, since: first === undefined ? null : format.instant(first.capturedAt) },
+          history: historyOf(
+            [...view.history].sort((a, b) => b.seq - a.seq),
+            context,
+          ),
+          windowChoices: scheduling?.choices ?? [],
+          typeChoices: view.node.kind === 'item' ? ITEM_TYPES : [],
+        };
+      }),
+    [reads, context, detail, ancestors.data, people.data, warnings.data, declined.ids, actions],
+  );
+}

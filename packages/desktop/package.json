@@ -1,0 +1,28 @@
+{
+  "name": "@atlas/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas for Linux: a small Tauri window around the screens, and a Node process beside it that holds the local copy.",
+  "scripts": {
+    "build:page": "npm --prefix ../.. run -s build -w @atlas/core -w @atlas/sync && npm --prefix ../.. run -s build -w @atlas/web",
+    "build:sidecar": "vite build --config vite.sidecar.config.ts",
+    "build:shell": "cd src-tauri && cargo build --release --locked --features ui-test && cp target/release/atlas target/release/atlas-ui-test && cargo build --release --locked",
+    "build:app": "npm run -s build:page && npm run -s build:sidecar && npm run -s build:shell",
+    "seed": "npm --prefix ../.. run -s build -w @atlas/core -w @atlas/sync && node sidecar/dev-seed.ts",
+    "smoke": "bash scripts/smoke.sh",
+    "measure": "bash scripts/measure.sh",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:shell": "cd src-tauri && cargo test --locked",
+    "ui": "node ui/run.mjs"
+  },
+  "devDependencies": {
+    "@atlas/core": "0.1.0",
+    "@atlas/mcp": "0.1.0",
+    "@atlas/server": "0.1.0",
+    "@atlas/sync": "0.1.0",
+    "@types/ws": "^8.18.2",
+    "vite": "^8.0.0",
+    "ws": "^8.18.0"
+  }
+}

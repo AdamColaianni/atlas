@@ -1,0 +1,9 @@
+{
+  // The tests run under Node, against a real core database.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src"],
+  "exclude": []
+}

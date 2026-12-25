@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "paths": {
+      "@atlas/sync": ["../sync/src/index.ts"],
+      "@atlas/sync/client": ["../sync/src/facade-client.ts"]
+    }
+  },
+  "include": ["dev", "vite.config.ts"]
+}

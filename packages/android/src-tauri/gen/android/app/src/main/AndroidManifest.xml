@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The app syncs with your server. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- No other app's window lies over the dialog that asks about a server address (ConfirmPlugin.kt). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- Tauri adds this to debug builds for its dev server, which Atlas never uses. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:node="remove" />
+
+    <!-- The copy and the device token stay on this phone: no cloud backup, no transfer to a new phone
+         (allowBackup covers Android 11 and older, the extraction rules 12 and newer), and no plain http. -->
+    <application
+        android:name=".AtlasApplication"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.atlas_android"
+        android:enableOnBackInvokedCallback="true"
+        android:usesCleartextTraffic="false">
+        <!-- The webview sends nothing of its own: no usage figures or crash reports (one can hold what was on screen),
+             and no addresses to Safe Browsing. The app opens only its own page, which is never seen. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+        <meta-data
+            android:name="android.webkit.WebView.EnableSafeBrowsing"
+            android:value="false" />
+        <receiver android:name=".CaptureWidget" android:exported="false" android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/capture_widget" />
+        </receiver>
+        <!-- An empty task affinity: another app cannot put a window of its own into Atlas's task. -->
+        <!-- Every change of configuration is handled in place: a second activity would start a second Worker while the first still holds the copy. -->
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|touchscreen|screenSize|locale|layoutDirection|smallestScreenSize|screenLayout|uiMode|density|fontScale"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
+            android:label="@string/main_activity_title"
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Text shared to Atlas goes into the capture field (Arrival.kt). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

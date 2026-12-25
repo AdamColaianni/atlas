@@ -1,0 +1,209 @@
+package app.atlas.ui
+
+import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** What is typed is never lost and never stored twice, against the real engine. Words here are made up. */
+class CaptureTest {
+    private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+    private class App(engine: SampleEngine, drafts: Drafts, main: kotlinx.coroutines.CoroutineDispatcher) {
+        val scope = CoroutineScope(SupervisorJob() + main)
+        val atlas = Atlas(engine, drafts, scope)
+
+        suspend fun texts() = atlas.reads.answerOf(Queries.inbox).map { it.text }
+        suspend fun until(what: String, check: suspend () -> Boolean) = try {
+            withTimeout(15_000) { while (!check()) delay(10) }
+        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            throw AssertionError("Waited too long until $what: ${atlas.capture.state.value} ${atlas.capture.place.value}")
+        }
+    }
+
+    @Test
+    fun `a thought whose answer was lost with the app is stored once, and its draft goes`() = runBlocking {
+        withContext(main) {
+            val drafts = MemoryDrafts()
+            SampleEngine("--empty").use { engine ->
+                val first = App(engine, drafts, main)
+                engine.connect(first.atlas.engine)
+                first.until("the engine answers") { first.atlas.reads.answerOf(Queries.inbox).isEmpty() }
+                engine.deaf = true
+                first.atlas.capture.begin()
+                first.atlas.capture.type("paint the gate")
+                first.atlas.capture.later()
+                first.until("it was asked for") { engine.runs.size == 1 }
+                assertEquals("paint the gate", drafts.kept.text)
+                val opId = drafts.kept.opId
+                assertEquals(true, opId != null && engine.runs[0].contains(opId))
+                delay(300)
+                first.scope.cancel()
+                engine.disconnect()
+
+                // The app starts again with what its file holds. The page's request reaches the same copy.
+                engine.deaf = false
+                val second = App(engine, drafts, main)
+                engine.connect(second.atlas.engine)
+                second.until("the draft goes") { second.atlas.capture.state.value.draft == "" }
+                assertNull(drafts.kept.opId)
+                assertEquals(listOf("paint the gate"), second.texts())
+
+                // And where the words are given again under that id, they are not stored a second time.
+                val again = second.atlas.run("captureThought", kotlinx.serialization.json.buildJsonObject {
+                    put("text", kotlinx.serialization.json.JsonPrimitive("paint the gate"))
+                    put("matchLimit", kotlinx.serialization.json.JsonPrimitive(0))
+                }, opId!!)
+                assertEquals(true, again is Outcome.Applied)
+                assertEquals(1, second.texts().size)
+                second.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `a thought tried again and again on a full phone is stored once when there is room`() = runBlocking {
+        withContext(main) {
+            val drafts = MemoryDrafts()
+            SampleEngine("--empty").use { engine ->
+                val app = App(engine, drafts, main)
+                engine.connect(app.atlas.engine)
+                val capture = app.atlas.capture
+                app.until("the engine answers") { app.texts().isEmpty() }
+                engine.full(true)
+                capture.begin()
+                capture.type("oil the hinges")
+                val ids = mutableListOf<String?>()
+                for (said in listOf("This was not saved", "Nothing was changed", "Nothing was changed")) {
+                    capture.later()
+                    app.until("it says: $said") { !capture.state.value.busy && capture.state.value.problem?.startsWith(said) == true }
+                    // On disk too, for when the app is closed to free some space.
+                    ids += drafts.kept.opId
+                }
+                assertEquals(1, ids.toSet().size)
+                assertEquals(true, ids[0] != null)
+                engine.full(false)
+                capture.later()
+                app.until("it is stored") { !capture.state.value.open }
+                assertEquals(listOf("oil the hinges"), app.texts())
+                assertEquals(Draft(), drafts.kept)
+                app.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `a thought is placed, taken back, and left for later, and a refusal keeps the words`() = runBlocking {
+        withContext(main) {
+            SampleEngine().use { engine ->
+                val drafts = MemoryDrafts()
+                val app = App(engine, drafts, main)
+                engine.connect(app.atlas.engine)
+                val capture = app.atlas.capture
+                val before = app.texts()
+
+                capture.begin()
+                capture.type("  grease the bike chain guard \n twice")
+                app.until("there is a place") { capture.place.value.topic != null && !capture.matches.value.looking }
+                val tools = capture.place.value.areas.first { it.title == "Garden" }
+                capture.choose(PlaceChoice(areaId = tools.id))
+                app.until("the area's topics are there") { capture.place.value.area == tools && capture.place.value.topic != null }
+                capture.placeNew()
+                app.until("it is placed") { !capture.state.value.open }
+                assertEquals(before, app.texts())
+                assertEquals(Draft(), drafts.kept)
+
+                // Undo takes back the placing, never the thought.
+                app.atlas.undo()
+                app.until("it is back in the Inbox") { app.texts().size == before.size + 1 }
+                assertEquals("  grease the bike chain guard \n twice", app.texts().last())
+
+                capture.begin()
+                capture.type("x".repeat(100_001))
+                capture.later()
+                app.until("it is refused") { capture.state.value.problem != null }
+                assertEquals(100_001, capture.state.value.draft.length)
+                assertEquals(100_001, drafts.kept.text.length)
+                assertEquals(before.size + 1, app.texts().size)
+                app.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `what is shared is there after a kill, and is stored once when it is answered`() = runBlocking {
+        withContext(main) {
+            val drafts = MemoryDrafts()
+            SampleEngine("--empty").use { engine ->
+                val first = App(engine, drafts, main)
+                first.atlas.capture.type("ask about the gate")
+                first.atlas.capture.share("https://example.org/gates", "1.7")
+                first.scope.cancel()
+
+                val second = App(engine, drafts, main)
+                second.atlas.capture.share("https://example.org/gates", "1.7") // Android made the activity again with the same intent.
+                assertEquals("ask about the gate\nhttps://example.org/gates", second.atlas.capture.state.value.draft)
+                engine.connect(second.atlas.engine)
+                second.until("the engine answers") { second.texts().isEmpty() }
+                second.atlas.capture.begin()
+                second.atlas.capture.later()
+                second.until("it is stored") { !second.atlas.capture.state.value.open }
+                assertEquals(listOf("ask about the gate\nhttps://example.org/gates"), second.texts())
+                assertEquals("", drafts.kept.text)
+                second.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `a share after words that may be stored already stores neither twice`() = runBlocking {
+        withContext(main) {
+            val drafts = MemoryDrafts()
+            SampleEngine("--empty").use { engine ->
+                val first = App(engine, drafts, main)
+                engine.connect(first.atlas.engine)
+                first.until("the engine answers") { first.texts().isEmpty() }
+                engine.deaf = true
+                first.atlas.capture.begin()
+                first.atlas.capture.type("paint the gate")
+                first.atlas.capture.later()
+                first.until("it was asked for") { engine.runs.size == 1 }
+                // While it is being stored, and the app is killed before the answer.
+                first.atlas.capture.share("linseed or tar?")
+                assertEquals("paint the gate\nlinseed or tar?", drafts.kept.text)
+                delay(300)
+                first.scope.cancel()
+                engine.disconnect()
+
+                engine.deaf = false
+                val second = App(engine, drafts, main)
+                second.atlas.capture.share("https://example.org/tar")
+                second.atlas.capture.begin()
+                second.atlas.capture.later() // At once, before it is known what became of the first words.
+                engine.connect(second.atlas.engine)
+                second.until("it is stored") { !second.atlas.capture.state.value.open }
+                assertEquals(listOf("paint the gate", "linseed or tar?\nhttps://example.org/tar"), second.texts().sortedDescending())
+                assertEquals(Draft(), drafts.kept)
+
+                // And one that comes while another thought is stored, with the answer heard this time.
+                second.atlas.capture.type("sweep the shed")
+                second.atlas.capture.begin()
+                second.atlas.capture.later()
+                second.atlas.capture.share("which broom?")
+                second.until("it is stored") { !second.atlas.capture.state.value.open }
+                assertEquals("which broom?", second.atlas.capture.state.value.draft)
+                assertEquals(Draft("which broom?"), drafts.kept)
+                assertEquals(1, second.texts().count { it.startsWith("sweep the shed") })
+                second.scope.cancel()
+            }
+        }
+    }
+}

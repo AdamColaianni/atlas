@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- assets/icon/atlas.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="32" android:viewportHeight="32">
+    <path android:pathData="M2 26 14 4q2-3 4 0l12 22h-6L16 11 8 26ZM11 26 16 17 21 26Z"
+        android:fillColor="@color/widget_accent" />
+</vector>

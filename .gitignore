@@ -1,0 +1,19 @@
+node_modules/
+# settings for docker-compose.yml on one machine
+.env
+dist/
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.apk
+*.keystore
+*.jks
+
+# The desktop shell: Rust's build output, and what tauri-build writes beside the source
+packages/desktop/src-tauri/target/
+packages/desktop/src-tauri/gen/
+
+# Screenshots the UI run takes of the app
+packages/desktop/ui/screenshots/

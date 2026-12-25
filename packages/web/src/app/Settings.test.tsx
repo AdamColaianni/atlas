@@ -1,0 +1,245 @@
+// @vitest-environment jsdom
+import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { HostCallError } from '@atlas/sync';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { asPhone } from '../test/phone.js';
+import { button, focus, openShell, press, settle, type } from '../test/shell.js';
+import { createWorld, type World } from '../test/world.js';
+import { enter, fill } from './screen-fixture.js';
+import Settings from './Settings.js';
+
+let world: World;
+beforeEach(() => {
+  world = createWorld();
+});
+afterEach(() => {
+  cleanup();
+  world.close();
+});
+const settings = () => world.facade.read('getSettings');
+const limit = () => screen.getByLabelText<HTMLInputElement>('Do next limit');
+const zone = () => screen.getByLabelText<HTMLSelectElement>('Time zone');
+
+it('saves the limit and timeline preference after retry and reconnect', async () => {
+  await enter(world, { name: 'settings' }, <Settings phone={false} />);
+  fill('Do next limit', '9');
+  fireEvent.blur(screen.getByLabelText('Do next limit'));
+  await waitFor(async () => expect((await settings()).do_next_limit).toBe(9));
+  fill('Open timeline', 'last');
+  await waitFor(async () => expect((await settings()).timeline_opens).toBe('last'));
+  expect(screen.getByText('Replace…').hasAttribute('disabled')).toBe(true);
+  expect(screen.getAllByText('Not available yet.')).toHaveLength(3);
+});
+
+describe('the server address and device token', () => {
+  const server = () => screen.getByLabelText<HTMLInputElement>(/^Server address/);
+  const token = 'atlas_made-up-device-token';
+  const field = () => screen.getByLabelText<HTMLInputElement>('New token');
+  /** The sidecar requires an https address before it will take a token. */
+  function withHost(start: string | null, tokenSet = false, delay?: Promise<void>) {
+    const held = { serverUrl: start, tokenSet, calls: [] as unknown[] };
+    world.close();
+    world = createWorld({
+      hostCalls: async (name, input) => {
+        if (name === 'setServerUrl') {
+          held.calls.push(input);
+          const { url } = input as { url: string | null };
+          if (url !== null && !url.startsWith('https://')) throw new HostCallError('invalid_server_url', 'That is not an address Atlas can sync with.');
+          // As the sidecar does: a token is kept for the server it was entered for, and removed when the address names another.
+          if (url !== null && url !== held.serverUrl) held.tokenSet = false;
+          held.serverUrl = url;
+        }
+        if (name === 'replaceDeviceToken') {
+          held.calls.push(input);
+          if (!held.serverUrl) throw new HostCallError('server_needed', 'Set the server address first.');
+          await delay;
+          held.tokenSet = true;
+        }
+        return { serverUrl: held.serverUrl, tokenSet: held.tokenSet };
+      },
+    });
+    return held;
+  }
+
+  it('shows what the host holds, and is saved by Enter and by leaving the field', async () => {
+    const held = withHost('https://atlas.example.com');
+    await openShell({ world, at: { name: 'settings' } });
+    await waitFor(() => expect(server().value).toBe('https://atlas.example.com'));
+    expect(server().disabled).toBe(false);
+    // This host has no agent tools; the address and the token row are there.
+    expect(screen.getAllByText('Not available yet.')).toHaveLength(1);
+    expect(screen.getByText('No token')).toBeTruthy();
+    focus(server());
+    fireEvent.change(server(), { target: { value: 'https://other.example.com' } });
+    press('Enter');
+    await waitFor(() => expect(held.serverUrl).toBe('https://other.example.com'));
+    fireEvent.change(server(), { target: { value: '' } });
+    fireEvent.blur(server());
+    await waitFor(() => expect(held.serverUrl).toBeNull());
+    expect(held.calls).toEqual([{ url: 'https://other.example.com' }, { url: null }]);
+  });
+
+  it('says whether a token is set, and that there is none once the address names another server', async () => {
+    withHost('https://atlas.example.com', true);
+    await openShell({ world, at: { name: 'settings' } });
+    await waitFor(() => expect(server().value).toBe('https://atlas.example.com'));
+    expect(screen.getByText('••••••••••••')).toBeTruthy();
+    expect(screen.queryByText('No token')).toBeNull();
+    focus(server());
+    fireEvent.change(server(), { target: { value: 'https://other.example.com' } });
+    press('Enter');
+    await screen.findByText('No token');
+    expect(screen.queryByText('••••••••••••')).toBeNull();
+  });
+
+  it('keeps a refused address in the field with the host’s reason, and Escape puts the saved one back', async () => {
+    const held = withHost('https://atlas.example.com');
+    await openShell({ world, at: { name: 'settings' } });
+    await waitFor(() => expect(server().value).toBe('https://atlas.example.com'));
+    focus(server());
+    fireEvent.change(server(), { target: { value: 'http://atlas.example.com' } });
+    fireEvent.blur(server());
+    await screen.findByText('That is not an address Atlas can sync with.');
+    expect(server().value).toBe('http://atlas.example.com');
+    expect(held.serverUrl).toBe('https://atlas.example.com');
+    focus(server());
+    press('Escape');
+    expect(server().value).toBe('https://atlas.example.com');
+    expect(screen.queryByText(/not an address/)).toBeNull();
+  });
+
+  async function openTokenDialog() {
+    await openShell({ world, at: { name: 'settings' } });
+    const replace = button('Replace…');
+    await waitFor(() => expect(replace.disabled).toBe(false));
+    fireEvent.click(replace);
+    return screen.getByRole('dialog', { name: 'Replace device token' });
+  }
+
+  // A longer limit: this one can take more than five seconds on a busy machine.
+  it.each([false, true])('submits the masked token once, then clears it and returns focus (phone: %s)', { timeout: 30_000 }, async (small) => {
+    const phone = small ? asPhone() : null;
+    try {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const held = withHost('https://atlas.example.com', false, pending);
+      const dialog = await openTokenDialog();
+      expect(within(dialog).getByText('Use the new token for this device to reconnect.')).toBeTruthy();
+      const input = field();
+      expect(document.activeElement).toBe(input);
+      expect(input.type).toBe('password');
+      expect(input.autocomplete).toBe('off');
+      expect(input.required).toBe(true);
+      expect(button('Cancel')).toBeTruthy();
+      type('New token', token);
+      expect(document.body.innerHTML).not.toContain(token);
+      const submit = button('Replace token');
+      // jsdom leaves implicit submission to the caller when Enter isn't intercepted.
+      expect(press('Enter')).toBe(true);
+      fireEvent.submit(input.form!);
+      expect(submit.disabled).toBe(true);
+      fireEvent.click(submit);
+      await waitFor(() => expect(held.calls).toEqual([{ token }]));
+      finish();
+      await screen.findByText('••••••••••••');
+      expect(held.calls).toHaveLength(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(input.value).toBe('');
+      expect(document.body.innerHTML).not.toContain(token);
+      expect(document.activeElement).toBe(button('Replace…'));
+    } finally {
+      phone?.restore();
+    }
+  });
+
+  it('keeps a refused token and the host’s reason in the dialog until discarded', async () => {
+    const held = withHost(null);
+    const dialog = await openTokenDialog();
+    const input = field();
+    type('New token', token);
+    fireEvent.click(button('Replace token'));
+    await within(dialog).findByText('Set the server address first.');
+    expect(button('Replace token').disabled).toBe(false);
+    expect(held.calls).toEqual([{ token }]);
+    expect(input.value).toBe(token);
+    expect(document.body.innerHTML).not.toContain(token);
+    press('Escape');
+    fireEvent.click(dialog.parentElement!);
+    expect(field().value).toBe(token);
+    expect(within(dialog).getByText(/aren’t saved/)).toBeTruthy();
+    fireEvent.click(button('Discard'));
+    expect(input.value).toBe('');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(token);
+    expect(document.activeElement).toBe(button('Replace…'));
+    fireEvent.click(button('Replace…'));
+    expect(field().value).toBe('');
+    expect(screen.queryByText('Set the server address first.')).toBeNull();
+    fireEvent.click(button('Cancel'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(held.calls).toHaveLength(1);
+  });
+});
+
+describe('the Do next limit', () => {
+  it.each([false, true])('is saved by Enter (phone: %s)', async (small) => {
+    const phone = small ? asPhone() : null;
+    try {
+      await openShell({ world, at: { name: 'settings' } });
+      focus(limit());
+      type('Do next limit', '7');
+      press('Enter');
+      await waitFor(async () => expect((await settings()).do_next_limit).toBe(7));
+      expect(limit().value).toBe('7');
+    } finally {
+      phone?.restore();
+    }
+  });
+
+  it.each(['0', '500', '2.5', ''])('keeps %j in the field with the reason, and Escape puts the saved one back', async (text) => {
+    await openShell({ world, at: { name: 'settings' } });
+    focus(limit());
+    type('Do next limit', text);
+    fireEvent.blur(limit());
+    await screen.findByText('Choose a whole number from 1 to 50.');
+    expect(limit().value).toBe(text);
+    expect((await settings()).do_next_limit).toBe(5);
+    press('Escape');
+    expect(limit().value).toBe('5');
+    expect(screen.queryByText(/whole number/)).toBeNull();
+  });
+});
+
+describe('the time zone', () => {
+  it('is not written for each zone the arrow keys pass over', async () => {
+    await openShell({ world, at: { name: 'settings' } });
+    focus(zone());
+    for (const next of ['Europe/Lisbon', 'Europe/London', 'Europe/Madrid']) {
+      press('ArrowDown');
+      fireEvent.change(zone(), { target: { value: next } });
+    }
+    await settle();
+    expect((await settings()).timezone).toBe('UTC');
+    expect(zone().value).toBe('Europe/Madrid');
+    press('Enter');
+    await waitFor(async () => expect((await settings()).timezone).toBe('Europe/Madrid'));
+    press('ArrowDown');
+    fireEvent.change(zone(), { target: { value: 'Europe/Malta' } });
+    fireEvent.blur(zone());
+    await waitFor(async () => expect((await settings()).timezone).toBe('Europe/Malta'));
+  });
+
+  it('is written at once when it is picked with the pointer, and Escape drops one that was not saved', async () => {
+    await openShell({ world, at: { name: 'settings' } });
+    focus(zone());
+    press('ArrowDown');
+    fireEvent.change(zone(), { target: { value: 'Europe/Lisbon' } });
+    press('Escape');
+    expect(zone().value).toBe('UTC');
+    fireEvent.pointerDown(zone());
+    fireEvent.change(zone(), { target: { value: 'America/Sao_Paulo' } });
+    await waitFor(async () => expect((await settings()).timezone).toBe('America/Sao_Paulo'));
+  });
+});

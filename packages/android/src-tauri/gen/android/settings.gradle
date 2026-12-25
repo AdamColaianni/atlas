@@ -1,0 +1,8 @@
+// The native screens. They need nothing of Tauri, so they build, and their pictures are made, without it.
+include ':ui'
+
+// The app. Tauri's build writes the files it needs (`npm run build:apk -w @atlas/android`).
+if (file('tauri.settings.gradle').exists()) {
+    include ':app'
+    apply from: 'tauri.settings.gradle'
+}
