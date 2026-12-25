@@ -333,6 +333,7 @@ kbd {
 }
 #view {
   --view-max: 1490px;
+  --head-gap: 20px;
   padding: 30px var(--pad) 80px;
   width: 100%;
   max-width: var(--view-max);
@@ -383,9 +384,12 @@ h3 {
 .topic header {
   flex-wrap: wrap;
 }
+.head,
+:where(#view, .book) > h1:not(:has(+ .lede)) {
+  margin-bottom: var(--head-gap);
+}
 .head {
   justify-content: space-between;
-  margin-bottom: 20px;
   gap: 12px;
 }
 .note {
@@ -1033,6 +1037,7 @@ select {
     display: flex;
   }
   #view {
+    --head-gap: 16px;
     padding: 18px calc(var(--pad) + var(--safe-r)) calc(var(--dock) + 20px) calc(var(--pad) + var(--safe-l));
   }
   #view > .topic:last-child,
@@ -1094,7 +1099,6 @@ select {
   }
   .head {
     gap: 8px;
-    margin-bottom: 16px;
   }
   .day .head {
     align-items: center;
