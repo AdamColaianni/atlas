@@ -1,5 +1,7 @@
 # Atlas
 
+**[Try the demo](https://adamcolaianni.com/blog/atlas/demo.html)**: one page with made-up data and nothing behind it. It shows the screens in a browser, on a desktop or a phone. What you change there is gone when you reload.
+
 Atlas is a personal application that turns a constant flow of captured thoughts into a structured tree (Area › Topic › Item), with a scheduler, a timeline, and a **Do next** list. A thought goes in fast and unstructured. It then becomes a typed item in the tree, is counted as a repeat of an item that is already there, or is archived. Atlas is one person's own tool, published as it is: one server serves one person and that person's devices. It has four parts: a server that keeps the one true copy, a Linux app, an Android app, and tools on the desktop that let AI agents work on the same data.
 
 - The structure is the data. Atlas is not a layer of folders over documents.
