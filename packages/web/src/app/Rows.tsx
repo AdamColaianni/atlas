@@ -120,7 +120,7 @@ export function RoutineDone({ routine, log, busy }: { routine: RoutineState | nu
   );
 }
 export type Listing = { actions: NodeActions; selection?: Selection; local?: boolean; when?: boolean };
-type EntryProps = { row: NodeRow & Partial<Pick<ItemRow, 'routine'>> & Partial<Pick<ListEntryRow, 'progress'>>; children?: ReactNode } & Listing;
+type EntryProps = { row: NodeRow & Partial<Pick<ItemRow, 'routine'>> & Partial<Pick<ListEntryRow, 'progress' | 'note'>>; children?: ReactNode } & Listing;
 function RoutineEntry(props: EntryProps) {
   const view = useRoutineState(props.row.node);
   return (
@@ -149,6 +149,7 @@ function EntryBody({ row, actions, selection, local, when, children }: EntryProp
         <span>
           <RowLock row={row} />
           {row.title}
+          {row.note && <span className="entry-note">{row.note}</span>}
           <span className="meta">{row.homeLabel}</span>
         </span>
       </label>
@@ -157,6 +158,7 @@ function EntryBody({ row, actions, selection, local, when, children }: EntryProp
     <>
       <Row
         row={row}
+        note={row.note}
         selected={selected === row.id}
         open={() => visit(row)}
         ref={cursor}

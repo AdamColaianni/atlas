@@ -124,7 +124,7 @@ internal fun TimelineScreen(
 }
 
 @Composable
-internal fun PeriodsScreen(state: PeriodsState, back: () -> Unit, create: () -> Unit, edit: (String) -> Unit, view: (String) -> Unit) {
+internal fun PeriodsScreen(state: PeriodsState, back: () -> Unit, create: () -> Unit, edit: (String) -> Unit, restore: (String) -> Unit, view: (String) -> Unit) {
     LazyColumn(contentPadding = pagePadding) {
         item {
             Line { Link("Timeline", size = 13, click = back); Words("›  Periods", 13, colors.mute) }
@@ -145,6 +145,7 @@ internal fun PeriodsScreen(state: PeriodsState, back: () -> Unit, create: () -> 
                         Line {
                             Link("View list", size = 13) { view(p.id) }
                             Button("Edit", icon = Mark.Pen, compact = true) { edit(p.id) }
+                            if (p.archived) Link("Restore", modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { restore(p.id) }
                         }
                     }
                 }

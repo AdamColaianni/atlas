@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, test } from 'vitest';
+import { captureThought, returnThoughtToInbox } from './capture.js';
 import { DO_NEXT_LIST_ID, closeDatabase, currentSchemaVersion, migrate, openDatabase, setUpDatabase } from './db.js';
-import { listEvents, selectRow, selectRows, type AtlasDb, type AtlasStatement } from './events.js';
+import { listEvents, mutate, selectRow, selectRows, updateRow, type AtlasDb, type AtlasStatement } from './events.js';
 import { FIXTURE_NOW, buildFixture, createTestDatabase } from './fixtures.js';
-import { getAreaTree } from './queries.js';
+import { getAreaTree, getThought, listInbox, listTrashedThoughts } from './queries.js';
 import { migrations } from './schema.js';
+import { applyForSync } from './sync-policy.js';
 
 const TABLES = [
   'nodes', 'steps', 'thoughts', 'periods', 'routine_log', 'lists', 'list_entries',
@@ -518,7 +520,7 @@ describe('migration 10: lists hidden from agents', () => {
     old.close();
 
     const db = openDatabase(path, { now: FIXTURE_NOW, timeZone: 'UTC' });
-    expect(currentSchemaVersion(db)).toBe(10);
+    expect(currentSchemaVersion(db)).toBeGreaterThanOrEqual(10);
     expect(selectRows(db, `SELECT * FROM lists WHERE id LIKE 'L_' ORDER BY id`)).toEqual(before.map((row) => ({ ...row, hidden_from_agents: 0 })));
     // Only 0 and 1, and 1 only without a pin.
     expect(() => db.exec(`UPDATE lists SET hidden_from_agents = 1 WHERE id = 'L1'`)).toThrow();
@@ -526,6 +528,42 @@ describe('migration 10: lists hidden from agents', () => {
     expect(() => db.exec(`UPDATE lists SET hidden_from_agents = NULL WHERE id = 'L2'`)).toThrow();
     db.exec(`UPDATE lists SET hidden_from_agents = 1 WHERE id = 'L2'`);
     expect(() => db.exec(`UPDATE lists SET area_id = 'A' WHERE id = 'L2'`)).toThrow();
+    closeDatabase(db);
+  });
+});
+
+describe('migration 11: thoughts in the trash', () => {
+  test('an archived thought is in the trash after it, with when it was archived, and a queued archive is a queued trashing', async () => {
+    const { listPending } = await import('./sync/state.js');
+    dir = mkdtempSync(join(tmpdir(), 'atlas-'));
+    const path = join(dir, 'atlas.db');
+    const old = openDatabase(path, { now: FIXTURE_NOW, timeZone: 'UTC', migrations: migrations.filter((m) => m.version <= 10) });
+    const f = buildFixture(old);
+    const archived = captureThought(old, f.ctx, { text: 'put away long ago' }).thought.id;
+    const waiting = captureThought(old, f.ctx, { text: 'still waiting' }).thought.id;
+    // As the version before wrote it, row and event alike.
+    mutate(old, f.at('2025-07-19T16:00:00Z'), 'thought.resolve.archived', (tx) =>
+      updateRow(tx, 'thoughts', { id: archived }, { status: 'archived', resolution: 'archived' }));
+    old.exec(`INSERT INTO sync_pending (op_id, ord, name, input, at, actor, batch_id, base) VALUES
+      ('0000000000000000000000OP01', 1, 'archiveThought', '{"thoughtId":"${waiting}"}', '2025-07-19T17:00:00.000Z', 'user', NULL, 5),
+      ('0000000000000000000000OP02', 2, 'archiveNode', '{"nodeId":"${f.items.plumber}"}', '2025-07-19T17:01:00.000Z', 'user', NULL, 5)`);
+    const events = listEvents(old, { limit: 5000 });
+    closeDatabase(old);
+
+    const db = openDatabase(path, { now: FIXTURE_NOW, timeZone: 'UTC' });
+    expect(currentSchemaVersion(db)).toBe(11);
+    expect(listTrashedThoughts(db)).toMatchObject([{ id: archived, text: 'put away long ago', status: 'trashed', resolution: null, trashedAt: '2025-07-19T16:00:00.000Z' }]);
+    expect(listInbox(db).map((thought) => thought.id)).toContain(waiting);
+    // Opening seeds Do next with its own event; the log is otherwise as it was.
+    expect(listEvents(db, { limit: 5000 }).filter((event) => event.op !== 'seed')).toEqual(events);
+    const queued = listPending(db);
+    expect(queued.map((op) => op.name)).toEqual(['trashThought', 'archiveNode']);
+    // The server, given the queued change under either name, puts the thought in the trash.
+    expect(applyForSync(db, { actor: 'user' }, queued[0]?.name ?? '', queued[0]?.input).outcome).toBe('applied');
+    expect(getThought(db, waiting).status).toBe('trashed');
+    returnThoughtToInbox(db, { actor: 'user' }, { thoughtId: archived });
+    expect(applyForSync(db, { actor: 'user' }, 'archiveThought', { thoughtId: archived }).outcome).toBe('applied');
+    expect(getThought(db, archived).status).toBe('trashed');
     closeDatabase(db);
   });
 });

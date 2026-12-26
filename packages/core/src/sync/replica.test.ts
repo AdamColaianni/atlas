@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { RuleError } from '../errors.js';
 import { PENDING_SEQ_BASE, selectRow, selectRows, listEvents, type AtlasDb } from '../events.js';
 import { ulid } from '../ids.js';
+import { asMadeBefore } from '../made-before.js';
 import { runOperation as runOperationOn } from '../operations.js';
 import { listVisibleEvents } from '../privacy.js';
 import { getList, getThought, listLists } from '../queries.js';
@@ -308,7 +309,7 @@ function runOperation(w: SyncWorld, device: TestDevice, op: ReturnType<typeof li
 }
 
 function onServerAs(w: SyncWorld, device: TestDevice, op: ReturnType<typeof listPending>[number]): void {
-  void runOperationOn(w.server, { actor: 'user', deviceId: device.id, opId: op.opId, now: new Date(op.at) }, op.name, op.input);
+  void asMadeBefore(() => runOperationOn(w.server, { actor: 'user', deviceId: device.id, opId: op.opId, now: new Date(op.at) }, op.name, op.input));
 }
 
 // ------------------------------------------------------------ the random test

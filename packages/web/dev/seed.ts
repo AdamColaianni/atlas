@@ -38,7 +38,6 @@ export interface SeedIds {
     | 'returnKeys',
     string
   >;
-  readonly steps: Record<'cutBoards' | 'screwFrame' | 'fillSoil', string>;
   readonly periods: Record<'spring' | 'summer', string>;
   readonly lists: Record<'errands' | 'waiting', string>;
   readonly thoughts: Record<'seedsAgain' | 'askMaria' | 'bikeBell', string>;
@@ -109,13 +108,6 @@ export function seed(run: SeedRun, today: string): SeedIds {
     returnKeys: item(topics.movingOut, 'Return the spare keys'),
   };
 
-  const steps = {
-    cutBoards: run('addStep', { itemId: items.raisedBed, title: 'Cut the boards to length' }).id,
-    screwFrame: run('addStep', { itemId: items.raisedBed, title: 'Screw the frame together' }).id,
-    fillSoil: run('addStep', { itemId: items.raisedBed, title: 'Fill with soil' }).id,
-  };
-  run('tickStep', { stepId: steps.cutBoards, done: true });
-
   // Time: one of each kind of window, a slipped one, and a deadline.
   run('setWindow', { nodeId: items.raisedBed, window: { kind: 'week', start: addDays(today, -2) } });
   run('setWindow', { nodeId: items.hoseSplitter, window: { kind: 'day', date: addDays(today, -5) } });
@@ -159,5 +151,5 @@ export function seed(run: SeedRun, today: string): SeedIds {
     bikeBell: run('captureThought', { text: 'new bell for the bike' }).thought.id,
   };
 
-  return { areas, topics, items, steps, periods, lists, thoughts };
+  return { areas, topics, items, periods, lists, thoughts };
 }

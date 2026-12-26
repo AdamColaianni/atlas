@@ -42,6 +42,7 @@ export function Deadline({ value }: { value: DeadlineValue }) {
 }
 export function Row({
   row,
+  note,
   selected,
   open,
   finish,
@@ -54,6 +55,7 @@ export function Row({
   listing,
 }: {
   row: NodeRow;
+  note?: string | null;
   selected: boolean;
   open: () => void;
   finish?: () => void;
@@ -102,6 +104,7 @@ export function Row({
         <span className="tt">
           <RowLock row={row} />
           {row.title}
+          {note && <span className="entry-note">{note}</span>}
           {row.rhythm && (
             <small>
               {row.rhythm.label} · {routine?.lastDone ? 'Last done ' + routine.lastDone.day.label : 'Never done'}

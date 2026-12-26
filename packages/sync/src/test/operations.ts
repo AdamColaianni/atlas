@@ -64,7 +64,7 @@ export function randomOperation(db: AtlasDb, next: () => number, n: number, dest
     () => (inbox.length && items.length ? plain('resolveAsSame', { thoughtId: pick(inbox), nodeId: pick(items) }) : null),
     () => (inbox.length && nodes.length ? plain('resolveAsRelated', { thoughtId: pick(inbox), relatedNodeId: pick(nodes) }) : null),
     () => (thoughts.length ? typed('editThought', { thoughtId: pick(thoughts), text: `edited ${t}` }) : null),
-    () => (inbox.length ? plain('archiveThought', { thoughtId: pick(inbox) }) : null),
+    () => (inbox.length ? plain('trashThought', { thoughtId: pick(inbox) }) : null),
     () => (filed.length ? plain('returnThoughtToInbox', { thoughtId: pick(filed) }) : null),
     () => (items.length >= 2 ? plain('mergeNodes', { loserId: pick(items), survivorId: pick(items) }) : null),
     () => (items.length ? plain('promoteItem', { itemId: pick(items) }) : null),

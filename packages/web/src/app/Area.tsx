@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, type ReactNode } from 'react';
 import {
   useAreaPage,
   useDetailView,
+  useHistoryView,
   useLevelChange,
   useNavigation,
   useNodePicker,
@@ -10,6 +11,9 @@ import {
   NEW_AREA_FORM,
   Link,
   type NodeRow,
+  type LinkRows,
+  type LevelChangeView,
+  type BatchCard,
   type AreaPageData,
   type AreaPageActions,
   type TopicSection,
@@ -18,7 +22,7 @@ import {
 import { Button, Quiet, RowLock, Switch, Empty, Card } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
-import { Editor, UNCHANGED } from '../ui/overlay.js';
+import { Editor } from '../ui/overlay.js';
 import { WindowBadge, Deadline } from '../ui/row.js';
 import { useWork, useDrag, Ordered, OrderRows } from './Work.js';
 import { Picks } from './Picks.js';
@@ -26,7 +30,8 @@ import { NewPlace } from './Capture.js';
 import { Entry } from './Rows.js';
 import { useCommandWithin, useDeleteKey } from './row-focus.js';
 import { Schedule } from './Schedule.js';
-import { Links, ThoughtBlock } from './Item.js';
+import { Links, Merged, Notes, RoutineLog } from './NodeDetails.js';
+import { ThoughtBlock } from './Item.js';
 import { History } from './History.js';
 import { ItemDialog, type EditKind, type ItemProps } from './ItemDialogs.js';
 
@@ -81,32 +86,14 @@ function Change({ row, change, close }: { row: NodeRow; change: LevelChange | 'm
     </Editor>
   );
 }
-function Rename({ row, actions, close }: { row: NodeRow; actions: ItemProps['actions']; close: () => void }) {
-  const [title] = useState(row.title);
-  return (
-    <Editor
-      title={'Rename ' + row.kind}
-      submit="Save changes"
-      close={close}
-      save={async (_, changed) => (changed.title === undefined ? UNCHANGED : actions.rename(row.id, changed.title))}
-    >
-      <label>
-        Name
-        <input className="control" name="title" required defaultValue={title} />
-      </label>
-    </Editor>
-  );
-}
-function SettingsBody({ data, actions }: ItemProps) {
+function SettingsBody({ data, actions, level, cards }: ItemProps & { level: LevelChangeView; cards?: readonly BatchCard[] }) {
   const { row, privacy, waiting } = data,
     { id } = row,
-    area = row.kind === 'area',
-    level = useLevelChange(id);
+    area = row.kind === 'area';
   const { navigate, select, selected } = useNavigation(),
     action = useAction();
   const [edit, set] = useState<EditKind | null>(null),
-    [change, ask] = useState<LevelChange | 'merge' | null>(null),
-    [rename, show] = useState(false);
+    [change, ask] = useState<LevelChange | 'merge' | null>(null);
   const controls = useRef<HTMLDivElement>(null);
   const remove = () => {
     void action.run(
@@ -125,7 +112,7 @@ function SettingsBody({ data, actions }: ItemProps) {
       },
     );
   };
-  useCommandWithin(controls, 'item.rename', () => show(true));
+  useCommandWithin(controls, 'item.rename', () => set('edit'));
   useDeleteKey(controls, row, remove);
   useCommandWithin(controls, 'item.archive', archive);
   useCommandWithin(controls, 'item.promote', () => ask(level.data?.up ?? null), !!level.data?.up);
@@ -172,7 +159,7 @@ function SettingsBody({ data, actions }: ItemProps) {
         {row.isProject && waiting.canMark && <Quiet onClick={() => set('wait')}>Mark waiting…</Quiet>}
         {row.isProject && waiting.isWaiting && <Quiet onClick={() => action.run(() => actions.clearWaiting(id))}>Clear waiting</Quiet>}
         <div className="actions node-actions">
-          <Quiet onClick={() => show(true)}>Rename…</Quiet>
+          <Quiet id={'edit-' + id} onClick={() => set('edit')}>Edit details</Quiet>
           {[level.data?.up, level.data?.down].map(
             (c) =>
               c && (
@@ -197,33 +184,40 @@ function SettingsBody({ data, actions }: ItemProps) {
           {data.scheduling && (
             <Schedule data={data} actions={actions} form={data.scheduling} newPeriod={() => set('period')} focusSchedule={false} focused={() => {}} />
           )}
-          <Links data={data} actions={actions} edit={set} />
+          <Links links={data.links} owner={id} add={() => set('link')} unlink={actions.unlink} />
         </>
       )}
-      {!!data.thoughts.length && (
+      <RoutineLog data={data} />
+      <Merged data={data} />
+      {(data.thoughts.length > 0 || data.history.some((entry) => entry.wording.length || entry.formerNodeId)) && (
         <div className="topic-options">
           {data.thoughts.map((t) => (
             <ThoughtBlock key={t.id} thought={t} edit={() => set(t)} />
           ))}
-          <History entries={data.history} />
+          <History owner={id} entries={data.history} mergedFrom={data.mergedFrom} cards={cards} />
         </div>
       )}
       {change && <Change row={row} change={change} close={() => ask(null)} />}
-      {rename && <Rename row={row} actions={actions} close={() => show(false)} />}
       {edit && <ItemDialog kind={edit} data={data} actions={actions} close={() => set(null)} />}
     </>
   );
 }
-function Options({ id }: { id: string }) {
+function Options({ id, children }: { id: string; children: ReactNode }) {
   const view = useDetailView(id);
+  const level = useLevelChange(id);
+  // Resolve batch summaries alongside settings, so the section opens at its full height.
+  const history = useHistoryView();
+  const batches = view.data?.history.some((entry) => entry.batchId);
+  if (view.status === 'loading' || level.status === 'loading' || (batches && history.status === 'loading')) return children;
   return (
     <>
       <ReadStatus view={view} label="settings" />
-      {view.data && <SettingsBody data={view.data} actions={view.actions} />}
+      {batches && <ReadStatus view={history} label="batches" />}
+      {view.data ? <SettingsBody data={view.data} actions={view.actions} level={level} cards={history.data?.batches ?? []} /> : children}
     </>
   );
 }
-function useOptions(row: NodeRow) {
+function useOptions(row: NodeRow, links: LinkRows) {
   const { selected, select } = useNavigation(),
     jump = selected === row.id;
   const [open, set] = useState(jump);
@@ -244,6 +238,7 @@ function useOptions(row: NodeRow) {
       button.current?.focus();
     }
   }, [jump]);
+  const linked = <Links links={links} owner={row.id} />;
   return {
     container: { ref: container, 'data-settings': '' },
     button: (
@@ -252,7 +247,12 @@ function useOptions(row: NodeRow) {
         {label}
       </Quiet>
     ),
-    body: open && <Options id={row.id} />,
+    body: (
+      <>
+        {open && <Options id={row.id}>{row.isProject && linked}</Options>}
+        {(!open || !row.isProject) && linked}
+      </>
+    ),
   };
 }
 function Fold({ count, children, expand = false }: { count: number; children: ReactNode; expand?: boolean }) {
@@ -275,10 +275,11 @@ function Fold({ count, children, expand = false }: { count: number; children: Re
 type TopicProps = { topic: TopicSection; actions: AreaPageActions; work: ReturnType<typeof useWork> };
 function Topic({ topic: t, actions, work }: TopicProps) {
   const { row } = t,
-    options = useOptions(row),
+    options = useOptions(row, t.links),
     [all, set] = useState(false),
     items = t.archived ? t.items : t.listed;
   const limited = !all && !work.mode && items.length > 10;
+  const empty = !t.prose && !t.fields.length && !t.links.outgoing.length && !t.links.incoming.length;
   return (
     <section className="topic" aria-label={t.title}>
       <div {...options.container}>
@@ -305,12 +306,19 @@ function Topic({ topic: t, actions, work }: TopicProps) {
           </div>
           {options.button}
         </header>
+        {(t.prose || t.fields.length > 0) && (
+          <dl className="node-notes">
+            <Notes body={t.prose} fields={t.fields} />
+          </dl>
+        )}
         {options.body}
       </div>
       {items.slice(0, limited ? 10 : undefined).map((r) => (
         <Entry row={r} key={r.id} local actions={actions} selection={t.archived ? undefined : work.selection} />
       ))}
-      {!items.length && <Empty>{t.items.length ? 'See Routines above.' : 'Empty topic.'}</Empty>}
+      {!items.length && (t.items.length > 0 || empty) && (
+        <Empty>{t.items.length ? 'See Routines above.' : 'Empty topic.'}</Empty>
+      )}
       {limited && (
         <button className="more" onClick={() => set(true)}>
           Show all {items.length}
@@ -326,7 +334,7 @@ function Topic({ topic: t, actions, work }: TopicProps) {
 }
 function Page({ data, actions }: { data: AreaPageData; actions: AreaPageActions }) {
   const { area: a, topics } = data,
-    options = useOptions(a.row),
+    options = useOptions(a.row, data.links),
     { selected } = useNavigation(),
     [create, set] = useState(false);
   const work = useWork(
@@ -359,7 +367,7 @@ function Page({ data, actions }: { data: AreaPageData; actions: AreaPageActions 
               <RowLock row={a.row} />
               {a.title}
             </h1>
-            <p className="lede">{a.summary}</p>
+            {a.summary && <p className="lede area-summary">{a.summary}</p>}
           </div>
           <div className="btns area-actions">
             <span className="pill">{a.archived ? 'Archived' : a.state}</span>
@@ -371,6 +379,11 @@ function Page({ data, actions }: { data: AreaPageData; actions: AreaPageActions 
             {options.button}
           </div>
         </div>
+        {!!data.fields.length && (
+          <dl className="node-notes">
+            <Notes body={null} fields={data.fields} />
+          </dl>
+        )}
         {options.body}
       </div>
       {data.pinnedLists.map((l) => (

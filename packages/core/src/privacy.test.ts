@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { captureThought, resolveAsSame, returnThoughtToInbox, setThoughtPrivacy } from './capture.js';
 import { startBatch } from './events.js';
+import { addStep, demoteArea, demoteTopic } from './made-before.js';
 import { undoBatch, undoOperation } from './undo.js';
 import { FIXTURE_NOW, buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
-import { demoteArea, promoteTopic } from './levels.js';
+import { promoteTopic } from './levels.js';
 import { addLink } from './links.js';
 import { createList } from './lists.js';
 import { findMatches } from './matching.js';
@@ -21,7 +22,6 @@ import {
   listVisibleEventsForNode,
 } from './privacy.js';
 import { getList, getNode, getThought, listByType, listInbox, listLists, search } from './queries.js';
-import { addStep } from './steps.js';
 import { carryPeriod, clearDeadline, editPeriod, setDeadline, setWindow } from './time.js';
 import {
   archiveNode,
@@ -29,7 +29,6 @@ import {
   createArea,
   createItem,
   createTopic,
-  demoteTopic,
   editNode,
   emptyTrash,
   mergeNodes,
@@ -491,6 +490,33 @@ describe('reads leave out and do not count what is hidden', () => {
       expect(listVisibleEvents(f.db, { batchId: batch }, { viewer: 'agent' })).toEqual([]);
     }
     expect(ruleCode(() => listVisibleEventsForNode(f.db, f.items.refreshVarnish, {}, { viewer: 'agent' }))).toBe('not_found');
+  });
+
+  test('a limit on batches, or on the history of a node, counts what the agent may read, so hidden ones push none out', () => {
+    const f = buildFixture();
+    const at = (n: number): Date => new Date(FIXTURE_NOW.getTime() + n * 1000);
+    const open = [1, 2, 3].map((n) => startBatch(f.db, 'user', `Open ${n}`, at(n)).id);
+    for (let n = 0; n < 12; n++) {
+      const hidden = startBatch(f.db, 'user', 'Boat only', at(10 + n));
+      renameNode(f.db, { ...f.ctx, batchId: hidden.id }, { nodeId: f.items.fenderRopes, title: `Fenders ${n}` });
+    }
+    hideCar(f);
+    const batches = (limit: number): string[] => listVisibleBatches(f.db, { limit }, { viewer: 'agent' }).map((batch) => batch.id);
+    expect(batches(2)).toEqual([open[2], open[1]]);
+    expect(batches(5)).toEqual([...open].reverse());
+
+    // The oldest of the plumber's history: private thoughts filed there, then one change an agent may read.
+    const before = listVisibleEventsForNode(f.db, f.items.plumber, {}, { viewer: 'agent' });
+    for (let n = 0; n < 12; n++) {
+      const { thought } = captureThought(f.db, f.ctx, { text: `private ${n}`, matchLimit: 0, privacy: 'none' });
+      resolveAsSame(f.db, f.ctx, { thoughtId: thought.id, nodeId: f.items.plumber });
+    }
+    archiveNode(f.db, f.ctx, { nodeId: f.items.plumber });
+    const all = listVisibleEventsForNode(f.db, f.items.plumber, {}, { viewer: 'agent' });
+    expect(all.at(-1)?.op).toBe('node.archive');
+    expect(all.length).toBeGreaterThan(before.length);
+    expect(listVisibleEventsForNode(f.db, f.items.plumber, { limit: all.length }, { viewer: 'agent' })).toEqual(all);
+    expect(listVisibleEventsForNode(f.db, f.items.plumber, { limit: 1 }, { viewer: 'agent' })).toEqual(all.slice(0, 1));
   });
 });
 

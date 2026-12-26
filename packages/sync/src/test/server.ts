@@ -25,6 +25,7 @@ import {
   type ServerMessage,
   type SnapshotLine,
 } from '@atlas/core';
+import { asMadeBefore } from '@atlas/core/fixtures';
 import { MemoryTransport, type MemoryLink } from '../memory.js';
 
 /**
@@ -111,10 +112,10 @@ export class TestServer {
     }
   }
 
-  /** Runs an operation as the HTTP API would, and pushes its events to every live device. */
+  /** Runs an operation as an earlier version's HTTP API would, and pushes its events to every live device. */
   runDirect(name: string, input: unknown, opId?: string): string | null {
     try {
-      runOperation(this.db, { actor: 'user', now: this.now(), ...(opId !== undefined ? { opId } : {}) }, name, input);
+      asMadeBefore(() => runOperation(this.db, { actor: 'user', now: this.now(), ...(opId !== undefined ? { opId } : {}) }, name, input));
     } catch (error) {
       if (error instanceof RuleError) return error.code;
       throw error;

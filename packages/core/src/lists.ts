@@ -299,11 +299,13 @@ export function archiveList(db: AtlasDb, ctx: OperationContext, input: ListIdInp
   });
 }
 
+/** Brings back an archived list. The list of an archived period brings the period back with it (see `restorePeriod`). */
 export function restoreList(db: AtlasDb, ctx: OperationContext, input: ListIdInput): List {
   const parsed = parseInput(listIdInputSchema, input);
   return mutate(db, ctx, 'list.restore', (tx) => {
     const list = requireList(tx, parsed.listId);
     if (list.archivedAt === null) throw new RuleError('not_archived', `"${list.title}" is not archived.`);
+    if (list.periodId !== null) updateRow(tx, 'periods', { id: list.periodId }, { archived_at: null });
     return toList(updateRow(tx, 'lists', { id: list.id }, { archived_at: null }));
   });
 }

@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Link, useNavigation, usePeriodPage, usePeriodsView, type PeriodCard } from '../index.js';
 import { Button, Card } from '../ui/controls.js';
-import { ReadStatus } from '../ui/feedback.js';
+import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { PeriodEditor } from './ItemDialogs.js';
 import { Entries, useRowKeys } from './Rows.js';
 function Manage() {
   const view = usePeriodsView(),
     { data } = view,
+    restore = useAction(),
     [edit, set] = useState<string | null>(null);
   const cards: readonly PeriodCard[] = data ? [...data.current, ...data.upcoming, ...data.past, ...data.archived] : [];
   return (
@@ -20,6 +21,7 @@ function Manage() {
         </Button>
       </div>
       <ReadStatus view={view} label="periods" />
+      {restore.problem}
       {data &&
         (['current', 'upcoming', 'past', 'archived'] as const).map((group) =>
           data[group].length ? (
@@ -39,6 +41,16 @@ function Manage() {
                         <Icon name="right" />
                       </span>
                     </Link>
+                    {p.archived && (
+                      <Button
+                        id={'restore-period-' + p.id}
+                        aria-label={'Restore ' + p.title}
+                        disabled={restore.busy}
+                        onClick={() => restore.run(() => view.actions.restore(p.id))}
+                      >
+                        Restore
+                      </Button>
+                    )}
                     <Button aria-label={'Edit ' + p.title} onClick={() => set(p.id)}>
                       <Icon name="pen" />
                       Edit

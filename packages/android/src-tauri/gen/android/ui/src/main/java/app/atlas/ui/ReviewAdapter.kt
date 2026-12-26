@@ -77,7 +77,7 @@ internal fun <T> ReviewScreen(view: View<T>, retry: () -> Unit, head: @Composabl
 
 internal data class ReviewFound(val state: SearchState, /** What each result leads to, by its line's id: a node, or null for a thought that is filed nowhere. */ val nodes: Map<String, Node?>)
 internal data class ReviewTypes(val state: TypesState, val nodes: Map<String, Node>)
-internal data class ReviewChanges(val state: ChangesState, val nodes: Map<String, Node>)
+internal data class ReviewChanges(val state: ChangesState, val nodes: Map<String, Node>, val from: String)
 
 /** A topic that is a project is found among the types too, after the tasks, as on the web (`TYPE_FILTERS`). */
 private const val PROJECT = "project"
@@ -110,28 +110,63 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
     // ------------------------------------------------------------- search
 
     val query = MutableStateFlow("")
+    private val reached = MutableStateFlow(1)
     private val nothingAsked = View.Ready(ReviewFound(SearchState("", emptyList()), emptyMap()))
 
     /** The last results stay up, under their own words, while the next are looked for. */
     val found: StateFlow<View<ReviewFound>> = kept(
         query.map { it.trim() }.distinctUntilChanged().debounce { if (it.isEmpty()) 0L else SEARCH_DELAY_MS }.flatMapLatest { query ->
+            reached.value = 1
             if (query.isEmpty()) flowOf(nothingAsked)
-            else atlas.reads.watch(ReviewReads.search(query)).map { hits ->
-                viewOf(hits) {
-                    val lines = hits.data!!.mapNotNull { hit -> line(hit, query)?.let { it to hit.node?.node } }
-                    ReviewFound(SearchState(query, lines.map { it.first }), lines.associate { (line, node) -> line.id to node })
-                }
-            }
+            else results(query)
         },
         nothingAsked,
     )
 
-    private fun line(hit: ReviewReads.Hit, query: String): EntryLine? {
+    fun moreResults() {
+        val state = (found.value as? View.Ready)?.data?.state ?: return
+        if (!state.hasMore || state.query != query.value.trim()) return
+        if (state.retry) atlas.reads.retry()
+        else reached.value = state.pages + 1
+    }
+
+    // Subscribe once per page for the life of this query. Dropping and re-watching
+    // all earlier pages on each tap can evict them from the read cache.
+    private fun results(query: String): Flow<View<ReviewFound>> {
+        val words = WORD.findAll(query.lowercase()).map { it.value }.toList()
+        return channelFlow {
+            val pages = mutableListOf<ReadState<ReviewReads.SearchPage>>()
+            reached.collect { count ->
+                for (index in pages.size until count) {
+                    pages.add(ReadState())
+                    launch {
+                        val page = ReviewReads.search(query, offset = index * ReviewReads.SEARCH_SIZE)
+                        atlas.reads.watch(page).collect { read ->
+                            pages[index] = read
+                            if (read.data != null || read.error != null) send(pages.toList())
+                        }
+                    }
+                }
+            }
+        }.map { reads ->
+            val first = reads.first()
+            viewOf(first) {
+                val ready = reads.takeWhile { it.data != null }.map { it.data!! }
+                // During a refresh a hit can briefly straddle pages. Different thoughts on one node are distinct hits.
+                val lines = ready.flatMap { it.hits }.distinctBy { it.thought?.id ?: it.node?.node?.id }
+                    .mapNotNull { hit -> line(hit, words)?.let { it to hit.node?.node } }
+                val state = SearchState(query, lines.map { it.first }, first.data!!.total, ready.last().hasMore,
+                    pages = ready.size, retry = reads.getOrNull(ready.size)?.error != null)
+                ReviewFound(state, lines.associate { (line, node) -> line.id to node })
+            }
+        }
+    }
+
+    private fun line(hit: ReviewReads.Hit, words: List<String>): EntryLine? {
         val seen = hit.node
         if (hit.kind == "node") {
             val node = seen?.node ?: return null
             // Core says which node was found and not by which text, so its own test for the words is made on the name.
-            val words = WORD.findAll(query.lowercase()).map { it.value }.toList()
             val title = WORD.findAll(node.title.lowercase()).map { it.value }.toList()
             val named = words.withIndex().all { (i, word) -> if (i == words.lastIndex) title.any { it.startsWith(word) } else word in title }
             return if (named) EntryLine(node.id, node.title, "${ReviewWords.kinds[node.kind]}${node.itemType?.let { " · ${it.replace('_', ' ')}" } ?: ""} · ${ReviewWords.home(node)}", archived = seen.archived, private = node.effectivePrivacy == "none")
@@ -139,8 +174,8 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
         }
         val thought = hit.thought ?: return null
         val words = if (thought.text == ERASED) "Scrubbed" else thought.text
-        return if (seen != null) EntryLine(seen.node.id, words, "Original thought · ${seen.node.address}", archived = seen.archived, private = thought.privacy == "none" || seen.node.effectivePrivacy == "none")
-        else EntryLine(thought.id, words, "Thought · ${if (thought.status == "inbox") "Inbox" else "Unfiled"}", archived = thought.status == "archived", private = thought.privacy == "none")
+        return if (seen != null) EntryLine(seen.node.id, words, "Original thought · ${seen.node.address}", archived = seen.archived, note = thought.note, private = thought.privacy == "none" || seen.node.effectivePrivacy == "none")
+        else EntryLine(thought.id, words, "Thought · Inbox", note = thought.note, private = thought.privacy == "none")
     }
 
     // ------------------------------------------------------------ by type
@@ -164,6 +199,7 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
 
     // ------------------------------------------------------- what changed
 
+    private val weekLimit = MutableStateFlow<Pair<String, Int>?>(null)
     private val weeksBack = MutableStateFlow(0)
     private val undoing = HashSet<String>()
 
@@ -186,22 +222,35 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
         },
     )
 
+    fun showAll(total: Int) {
+        val week = (changed.value as? View.Ready)?.data ?: return
+        // One limit covers all four sections. A second tap mustn't shrink a larger request.
+        val requested = weekLimit.value?.takeIf { it.first == week.from }?.second ?: 0
+        val request = week.from to maxOf(requested, total)
+        if (request == weekLimit.value) atlas.reads.retry() else weekLimit.value = request
+    }
+
     /** Monday to Sunday. */
     private fun week(monday: LocalDate, current: Boolean): Flow<View<ReviewChanges>> {
         val from = monday.toString()
         val to = monday.plusDays(6).toString()
-        val changes = atlas.reads.watch(ReviewReads.week(from, to))
+        // Keep the existing rows, including on failure. Retry belongs to the section's own control.
+        val changes = weekLimit.map { it?.takeIf { (start, _) -> start == from }?.second }.distinctUntilChanged()
+            .flatMapLatest { limit -> atlas.reads.watch(ReviewReads.week(from, to, limit)) }
+            .runningReduce { last, next -> if (next.data == null) next.copy(data = last.data) else next }
         val batches = changes.map { read -> read.data?.agentBatches.orEmpty().map { it.id } }.distinctUntilChanged().flatMapLatest { ids ->
             if (ids.isEmpty()) flowOf(emptyMap()) else combine(ids.map { id -> linesOf(id).map { id to it } }) { it.toMap() }
         }
         return combine(atlas.rows, changes, atlas.reads.watch(ReviewReads.dropped(from, to)), batches, refusals) { rows, changes, dropped, batches, refusals ->
-            withRows(rows, changes, dropped) { context ->
+            withRows(rows, if (changes.data == null) changes else ReadState(changes.data), dropped) { context ->
                 val format = context.format
                 val week = changes.data!!
                 fun line(node: Node, date: String) = EntryLine(node.id, node.title, ReviewWords.home(node), format.date(date), private = node.effectivePrivacy == "none")
                 ReviewChanges(
                     ChangesState(
                         range = format.range(from, to),
+                        totals = week.totals,
+                        retry = changes.error != null,
                         current = current,
                         added = week.added.map { line(it.node, it.date) },
                         finished = week.finished.map { line(it.node, it.date) },
@@ -220,13 +269,14 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
                         rejected = dropped.data!!.map { if (it.title == null) "A change made here was not applied by the server." else "A change to “${it.title}” was not applied by the server." },
                     ),
                     (week.added.map { it.node } + week.finished.map { it.node } + week.slipped.map { it.node }).associateBy { it.id },
+                    from,
                 )
             }
         }
     }
 
     /** What a batch did, a line for each operation. Null until it is read; the rest of the page does not wait for it. */
-    private fun linesOf(batchId: String): Flow<List<String>?> = atlas.reads.watch(ReviewReads.inBatch(batchId)).map { it.data }.distinctUntilChanged().flatMapLatest { events ->
+    private fun linesOf(batchId: String): Flow<List<HistoryChange>?> = atlas.reads.historyPages { ItemQueries.batchHistory(batchId, it) }.map { it.data }.distinctUntilChanged().flatMapLatest { events ->
         if (events == null) return@flatMapLatest flowOf(null)
         val operations = ReviewOperation.of(events)
         val names = operations.flatMap { it.names }.distinct().chunked(ReviewReads.NODES_RUN)
@@ -259,28 +309,39 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
     private val emptying = ReviewForm(atlas)
 
     val trash: StateFlow<View<TrashState>> = kept(
-        combine(atlas.rows, atlas.reads.watch(ReviewReads.trash), asked, trashProblem) { rows, trash, asked, problem ->
-            withRows(rows, trash) { context ->
-                val all = trash.data!!
+        combine(atlas.rows, atlas.reads.watch(ReviewReads.trash), atlas.reads.watch(ReviewReads.trashedThoughts),
+            asked, trashProblem) { rows, trash, thoughts, asked, problem ->
+            withRows(rows, trash, thoughts) { context ->
+                val nodes = trash.data!!.map { (node, _, _, at) ->
+                    TrashEntry(TrashKind.Node, at, EntryLine(node.id, node.title, "${ReviewWords.kinds[node.kind]} · ${ReviewWords.home(node)}",
+                        at?.let(context.format::instant), private = node.effectivePrivacy == "none"))
+                }
+                val captures = thoughts.data!!.map {
+                    TrashEntry(TrashKind.Thought, it.trashedAt, EntryLine(it.id, if (it.text == ERASED) "Scrubbed" else it.text,
+                        "Thought", it.trashedAt?.let(context.format::instant), private = it.privacy == "none", note = it.note))
+                }
+                val all = (nodes + captures).sortedByDescending { it.trashedAt }
                 // None left of those that were asked about: there is nothing to confirm any more.
-                val listed = asked?.let { ids -> all.filter { it.node.id in ids } }.orEmpty()
-                TrashState(
-                    listed.ifEmpty { all }.map { (node, _, _, at) -> EntryLine(node.id, node.title, "${ReviewWords.kinds[node.kind]} · ${ReviewWords.home(node)}", at?.let(context.format::instant), private = node.effectivePrivacy == "none") },
-                    listed.isNotEmpty(),
-                    problem,
-                )
+                val listed = asked?.let { keys -> all.filter { it.key in keys } }.orEmpty()
+                TrashState(listed.ifEmpty { all }, listed.isNotEmpty(), problem)
             }
         },
     )
 
-    fun restore(id: String) {
+    fun restore(entry: TrashEntry) {
         trashProblem.value = null
-        change(id) { atlas.run("restoreNode", buildJsonObject { put("nodeId", id) }) }
+        val id = entry.line.id
+        change(id) {
+            when (entry.kind) {
+                TrashKind.Node -> atlas.run("restoreNode", buildJsonObject { put("nodeId", id) })
+                TrashKind.Thought -> atlas.run("returnThoughtToInbox", buildJsonObject { put("thoughtId", id) })
+            }
+        }
     }
 
     fun askToEmpty(ask: Boolean) {
         trashProblem.value = null
-        asked.value = if (ask) (trash.value as? View.Ready)?.data?.entries?.mapTo(LinkedHashSet()) { it.id } else null
+        asked.value = if (ask) (trash.value as? View.Ready)?.data?.entries?.mapTo(LinkedHashSet()) { it.key } else null
     }
 
     /** Deletes for good what the question names, and nothing else. A checklist step was never shown, so none is named. */
@@ -288,14 +349,16 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
         val state = (trash.value as? View.Ready)?.data?.takeIf { it.confirming } ?: return@go
         trashProblem.value = null
         val input = buildJsonObject {
-            put("nodeIds", JsonArray(state.entries.map { JsonPrimitive(it.id) }))
+            val (thoughts, nodes) = state.entries.partition { it.kind == TrashKind.Thought }
+            put("nodeIds", JsonArray(nodes.map { JsonPrimitive(it.line.id) }))
+            put("thoughtIds", JsonArray(thoughts.map { JsonPrimitive(it.line.id) }))
             put("stepIds", JsonArray(emptyList()))
         }
         when (val outcome = atlas.run("emptyTrash", input)) {
             is Outcome.Applied -> asked.value = null
             is Outcome.Failed -> {
                 trashProblem.value = ReviewWords.failure(outcome)
-                if (outcome.uncertain) atlas.reads.changed(setOf(ReviewReads.trash.name))
+                if (outcome.uncertain) atlas.reads.changed(setOf(ReviewReads.trash.name, ReviewReads.trashedThoughts.name))
             }
         }
     }
@@ -307,14 +370,16 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
     private val setting = ReviewForm(atlas)
 
     val settings: StateFlow<View<SettingsState>> = kept(
-        combine(atlas.rows, atlas.reads.watch(ReviewReads.preferences), atlas.reads.watch(ReviewReads.devices), settingProblem) { rows, preferences, devices, problem ->
-            withRows(rows, preferences, devices) { context ->
+        combine(atlas.rows, atlas.reads.watch(ReviewReads.preferences), atlas.reads.watch(ReviewReads.devices),
+            atlas.reads.watch(ReviewReads.aliases), settingProblem) { rows, preferences, devices, aliases, problem ->
+            withRows(rows, preferences, devices, aliases) { context ->
                 val now = preferences.data!!
                 SettingsState(
                     limit = now.limit,
                     aroundToday = now.opens == "today",
                     zone = now.timezone,
                     zones = (listOf(now.timezone, "UTC") + ZONES).distinct(),
+                    aliases = aliases.data!!,
                     devices = devices.data!!.map {
                         DeviceLine(it.name, it.kind.replaceFirstChar(Char::uppercase), if (it.thisDevice) "Now" else it.lastSeenAt?.let(context.format::instant) ?: "Never", it.thisDevice, it.revokedAt != null)
                     },
@@ -362,10 +427,10 @@ internal fun SearchDestination(atlas: Atlas, review: ReviewAdapter, query: Strin
     else if ((now as? View.Ready)?.data?.state?.query == query.trim()) settled[0] = true
     val view = asLeft(now, settled[0]) ?: return
     ReviewScreen(view, atlas.reads::retry, { Title("Search Atlas") }) { found ->
-        SearchScreen(found.state) { id ->
+        SearchScreen(found.state, more = review::moreResults, open = { id ->
             val node = found.nodes[id]
             if (node == null) atlas.show(Opened.Thought(id)) else ReviewWords.open(atlas, node, area)
-        }
+        })
     }
 }
 
@@ -381,7 +446,7 @@ internal fun TypesDestination(atlas: Atlas, review: ReviewAdapter, area: VisitAr
 internal fun ChangesDestination(atlas: Atlas, review: ReviewAdapter, area: VisitArea) {
     val view = asLeft(review.changed.current(), mine = true) ?: return
     ReviewScreen(view, atlas.reads::retry, { Title("What changed") }) { changed ->
-        ChangesScreen(changed.state, review::earlier, review::later, review::thisWeek, { id -> changed.nodes[id]?.let { ReviewWords.open(atlas, it, area) } }, review::undoBatch)
+        ChangesScreen(changed.state, review::earlier, review::later, review::thisWeek, { id -> changed.nodes[id]?.let { ReviewWords.open(atlas, it, area) } }, review::undoBatch, review::showAll)
     }
 }
 
@@ -418,5 +483,5 @@ internal fun ExtraSlot(review: ReviewAdapter) {
 @Composable
 internal fun DevicesSlot(review: ReviewAdapter) {
     val view by review.settings.collectAsStateWithLifecycle()
-    (view as? View.Ready)?.let { Devices(it.data.devices) }
+    (view as? View.Ready)?.let { Devices(it.data.devices); Shorthand(it.data.aliases) }
 }

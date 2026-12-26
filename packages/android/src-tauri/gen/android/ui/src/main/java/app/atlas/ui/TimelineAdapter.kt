@@ -222,6 +222,10 @@ internal class Planning(
         }
     }
 
+    fun restorePeriod(id: String) = change(id) {
+        atlas.run("restorePeriod", buildJsonObject { put("periodId", id) })
+    }
+
     fun archive() {
         val form = form ?: return
         val period = form.period ?: return
@@ -410,14 +414,14 @@ private fun periodsOf(context: RowContext, entries: Map<String, List<PeriodEntry
     )
 }
 
-/** A period's own list. An archived period shows no Restore: core cannot bring a period back. */
+/** A period's own list. Restore is on the period row. */
 private fun listOf(period: Period, entries: List<PeriodEntry>?, context: RowContext): ListState {
     val (finished, open) = scheduled(entries).partition { it.bucket == "finished" }
     val (left, kept) = open.partition { it.node.node.status != null }
-    fun row(entry: PeriodEntry) = context.row(entry.node.node).copy(progress = entry.progress?.words)
+    fun row(entry: PeriodEntry) = context.row(entry.node.node).copy(progress = entry.progress?.words, entryNote = entry.note)
     return ListState(period.id, period.title, listOfNotNull(
         ListGroup("Left to do", left.map(::row), "Nothing left to do."),
-        ListGroup("Finished", finished.map { context.finishedRow(it.node).copy(progress = it.progress?.words) }, "Nothing finished yet."),
+        ListGroup("Finished", finished.map { context.finishedRow(it.node).copy(progress = it.progress?.words, entryNote = it.note) }, "Nothing finished yet."),
         if (kept.isEmpty()) null else ListGroup("Lines kept as written", kept.map(::row), ""),
     ), location = "Periods", archived = period.archivedAt != null, period = true, periodSummary = context.summary(period))
 }
@@ -472,7 +476,7 @@ internal fun TimelinePages(planning: Planning, scroll: LazyListState, finish: (R
             // Coming back from a period, the list is where it was left.
             kept.SaveableStateProvider("periods") {
                 Shown("Periods", view, planning::retry) { shown ->
-                    PeriodsScreen(shown.state, planning::home, planning::create, planning::edit) { planning.go(PlanPage.Period(it)) }
+                    PeriodsScreen(shown.state, planning::home, planning::create, planning::edit, planning::restorePeriod) { planning.go(PlanPage.Period(it)) }
                 }
             }
             if (here) planning.form?.let { PeriodEditor(it.state, planning::closeForm, planning::archive, planning::save, cancel = planning::cancelForm) }

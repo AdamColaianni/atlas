@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import { captureThought, resolveAsNew, resolveAsPart, resolveAsSame } from './capture.js';
+import { captureThought, resolveAsNew, resolveAsSame } from './capture.js';
 import { markDone } from './doing.js';
 import { listEvents, selectRow, selectRows } from './events.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
 import { addLink, linkRelated } from './links.js';
 import { addListEntry, addToDoNext, createList } from './lists.js';
+import { addStep, demoteTopic, resolveAsPart } from './made-before.js';
 import { getAreaTree, getDoNext, getList, getNode, getThought, listAreas, listTrash, search } from './queries.js';
-import { addStep, removeStep, tickStep } from './steps.js';
+import { removeStep, tickStep } from './steps.js';
 import { setDeadline, setWindow } from './time.js';
 import {
   archiveNode,
@@ -14,7 +15,6 @@ import {
   createArea,
   createItem,
   createTopic,
-  demoteTopic,
   editNode,
   emptyTrash,
   mergeNodes,

@@ -1,12 +1,13 @@
 import { z } from 'zod';
+import { POSSIBLE_DUPLICATE_LABEL } from './capture.js';
 import { resolveClock } from './clock.js';
 import { DO_NEXT_LIST_ID } from './database.js';
 import { NotFoundError, RuleError } from './errors.js';
-import { getRow, listEventsForNode, parseInput, selectRow, selectRows, type AtlasDb } from './events.js';
+import { EVENT_COLUMNS, TRASHED_THOUGHT, getRow, nodesOfEvent, parseInput, readNodeEvents, selectRow, selectRows, thoughtInTrash, toEvent, type AtlasDb } from './events.js';
 import { placeholders } from './internal.js';
 import { canSeeList, filterVisibleEvents } from './privacy.js';
 import {
-  canView,
+  NODE_OF_DOC,
   canViewThought,
   creationSeq,
   dateColumns,
@@ -14,7 +15,9 @@ import {
   privacyClause,
   resolveNodeId,
   selectNodes,
+  thoughtOwnPrivacyClause,
   thoughtPrivacyClause,
+  thoughtFor,
   type ReadAt,
   toAlias,
   toAttachment,
@@ -26,6 +29,7 @@ import {
   toStep,
   toThought,
 } from './rows.js';
+import { SCRUBBED_MARK } from './scrub.js';
 import { getSetting } from './settings.js';
 import {
   dateSchema,
@@ -155,8 +159,32 @@ export interface ItemInTree {
   readonly steps: { readonly done: number; readonly total: number };
 }
 
+/** A link that starts at a node, with the node it leads to. `target` is null when it leads outside Atlas (a URL, a folder, a repo, a thread). */
+export interface OutgoingLink {
+  readonly link: Link;
+  readonly target: NodeView | null;
+}
+
+/** A link that leads to a node, with the node it starts at. */
+export interface IncomingLink {
+  readonly link: Link;
+  readonly source: NodeView;
+}
+
+/**
+ * A node's links in both directions, oldest first. A link with an end the
+ * reader may not see is left out. Two nodes linked as related have a link
+ * each way, so each appears once in both lists of the other.
+ */
+export interface NodeLinks {
+  readonly outgoing: OutgoingLink[];
+  readonly incoming: IncomingLink[];
+}
+
 export interface TopicInTree {
   readonly topic: NodeView;
+  /** The topic's own links, not those of its items (`getNode` gives an item's). */
+  readonly links: NodeLinks;
   /** Current items in order. */
   readonly items: ItemInTree[];
   /** Archived items, for the folded row at the bottom of the topic. */
@@ -165,6 +193,8 @@ export interface TopicInTree {
 
 export interface AreaTree {
   readonly area: NodeView;
+  /** The area's own links. */
+  readonly links: NodeLinks;
   readonly topics: TopicInTree[];
   /** Archived topics, for the folded row at the bottom of the area. */
   readonly archivedTopics: TopicInTree[];
@@ -195,7 +225,7 @@ export function getAreaTree(db: AtlasDb, areaId: string, options: ReadOptions = 
   const archivedTopics: TopicInTree[] = [];
   for (const node of nodes) {
     if (node.kind !== 'topic') continue;
-    const entry: TopicInTree = { topic: node, items: [], archivedItems: [] };
+    const entry: TopicInTree = { topic: node, links: linksOf(db, node.id, at), items: [], archivedItems: [] };
     byTopic.set(node.id, entry);
     (node.archivedAt === null ? topics : archivedTopics).push(entry);
   }
@@ -205,10 +235,68 @@ export function getAreaTree(db: AtlasDb, areaId: string, options: ReadOptions = 
     const topic = byTopic.get(node.parentId);
     if (topic) (node.archivedAt === null ? topic.items : topic.archivedItems).push(item);
   }
-  return { area, topics, archivedTopics };
+  return { area, links: linksOf(db, area.id, at), topics, archivedTopics };
+}
+
+/** The node another one names, or null when it is gone or the reader may not see it. Follows merges. */
+function nodeOrNull(db: AtlasDb, nodeId: string, at: ReadAt): NodeView | null {
+  try {
+    return loadNode(db, nodeId, at);
+  } catch (error) {
+    if (error instanceof NotFoundError) return null;
+    throw error;
+  }
+}
+
+/** The links of a node of any kind, both ways, as the reader may see them. */
+function linksOf(db: AtlasDb, nodeId: string, at: ReadAt): NodeLinks {
+  const order = `ORDER BY ${creationSeq('links', 'l.id')}, l.id`;
+  const pointsAtNode = (link: Link): boolean => link.toKind === 'node' || link.toKind === 'person';
+  const outgoing = selectRows(db, `SELECT l.* FROM links l WHERE l.from_node = :id ${order}`, { id: nodeId })
+    .map(toLink)
+    .map((link) => ({ link, target: pointsAtNode(link) ? nodeOrNull(db, link.toRef, at) : null }))
+    .filter(({ link, target }) => target !== null || !pointsAtNode(link));
+  const incoming = selectRows(db, `SELECT l.* FROM links l WHERE l.to_kind IN ('node', 'person') AND l.to_ref = :id ${order}`, { id: nodeId })
+    .map(toLink)
+    .flatMap((link) => {
+      const source = nodeOrNull(db, link.fromNode, at);
+      return source === null ? [] : [{ link, source }];
+    });
+  return { outgoing, incoming };
 }
 
 // ------------------------------------------------------------ node detail
+
+/** A node that was merged into the one asked for, as it was left. */
+export interface MergedNode {
+  /**
+   * The node itself: its title, type, fields, window, and deadline are the
+   * ones it had when it was merged, and are nowhere else. Its `body` was also
+   * added to the survivor's. `mergedInto` names the node it went into, which
+   * for a chain is another entry of the same list.
+   */
+  readonly node: NodeView;
+  /** When it was merged, from the log. Null when the log does not say. */
+  readonly mergedAt: string | null;
+  /**
+   * Its entries the merge dropped, since the node it went into was on those
+   * lists already: each with the note typed on it. One with no note is left out.
+   */
+  readonly droppedEntries: { readonly list: List; readonly entry: ListEntry }[];
+  /**
+   * Its links, either way, the merge dropped, since the node it went into had
+   * the same link or was the other end: each with its label. One with no
+   * label is left out. `other` is the node at the other end now, or null when
+   * the link led outside Atlas or that node is gone.
+   */
+  readonly droppedLinks: { readonly link: Link; readonly other: NodeView | null }[];
+}
+
+/** An event in a node's history. */
+export type NodeHistoryEvent = AtlasEvent & {
+  /** The node merged into this one that the event belonged to. Absent for the node's own. */
+  readonly formerNodeId?: string;
+};
 
 export interface NodeDetail {
   readonly node: NodeView;
@@ -219,19 +307,105 @@ export interface NodeDetail {
   readonly steps: Step[];
   /** Direct children: a topic's items or an area's topics. */
   readonly children: NodeView[];
-  readonly links: {
-    readonly outgoing: { readonly link: Link; readonly target: NodeView | null }[];
-    readonly incoming: { readonly link: Link; readonly source: NodeView }[];
-  };
+  readonly links: NodeLinks;
   /** Lists this node is on. */
   readonly lists: { readonly list: List; readonly entry: ListEntry }[];
   readonly period: Period | null;
   /** For a relative window: the node it counts back from, when the reader may see it. */
   readonly anchor: NodeView | null;
-  /** Newest first. */
+  /** Every time it was done as a routine, newest first, whatever type the item has now. */
   readonly routineLog: RoutineLogEntry[];
   readonly attachments: Attachment[];
-  readonly history: AtlasEvent[];
+  /**
+   * The nodes merged into this one, directly or through another, latest
+   * merge first. One the reader may not see is left out, with every node that
+   * came in through it.
+   */
+  readonly mergedFrom: MergedNode[];
+  /**
+   * Everything recorded about the node and about every node in `mergedFrom`,
+   * oldest first (`listEventsForNode`, with no limit). `formerNodeId` marks
+   * what belonged to a merged one.
+   */
+  readonly history: NodeHistoryEvent[];
+}
+
+/** The event that merged a node into the one it is merged into now. A merge can be undone and made again: the latest counts. */
+function mergeOf(db: AtlasDb, node: NodeView): { at: string; opId: string } | null {
+  const row = selectRow(
+    db,
+    `SELECT at, op_id FROM events
+     WHERE entity = 'nodes' AND entity_id = :id AND json_extract(after, '$.merged_into') = :into
+       AND json_extract(before, '$.merged_into') IS NOT json_extract(after, '$.merged_into')
+     ORDER BY seq DESC LIMIT 1`,
+    { id: node.id, into: node.mergedInto },
+  );
+  return row === undefined ? null : { at: String(row['at']), opId: String(row['op_id']) };
+}
+
+/** What a merge dropped of the merged node's that holds typed text, read from the events the merge wrote. */
+function droppedBy(db: AtlasDb, node: NodeView, opId: string, at: ReadAt, viewer: ReadOptions['viewer']): Pick<MergedNode, 'droppedEntries' | 'droppedLinks'> {
+  const events = filterVisibleEvents(
+    db,
+    viewer,
+    selectRows(
+      db,
+      `SELECT ${EVENT_COLUMNS} FROM events e
+       WHERE e.op_id = :op AND e.after IS NULL
+         AND ((e.entity = 'list_entries' AND json_extract(e.before, '$.node_id') = :id)
+           OR (e.entity = 'links' AND (json_extract(e.before, '$.from_node') = :id
+                OR (json_extract(e.before, '$.to_kind') IN ('node', 'person') AND json_extract(e.before, '$.to_ref') = :id))))
+       ORDER BY e.seq`,
+      { op: opId, id: node.id },
+    ).map(toEvent),
+  );
+  const droppedEntries: { list: List; entry: ListEntry }[] = [];
+  const droppedLinks: { link: Link; other: NodeView | null }[] = [];
+  for (const { entity, before } of events) {
+    if (before === null) continue;
+    if (entity === 'list_entries') {
+      const entry = toListEntry(before);
+      const list = getRow(db, 'lists', { id: entry.listId });
+      if (list !== undefined && entry.note !== null && entry.note !== SCRUBBED_MARK) droppedEntries.push({ list: toList(list), entry });
+      continue;
+    }
+    const link = toLink(before);
+    // The mark sync puts on a pair is not something typed, and merging the pair is what settles it.
+    if (link.label === null || link.label === SCRUBBED_MARK || link.label === POSSIBLE_DUPLICATE_LABEL) continue;
+    const otherId = link.fromNode !== node.id ? link.fromNode : link.toKind === 'node' || link.toKind === 'person' ? link.toRef : null;
+    droppedLinks.push({ link, other: otherId === null ? null : nodeOrNull(db, otherId, at) });
+  }
+  return { droppedEntries, droppedLinks };
+}
+
+function mergedInto(db: AtlasDb, nodeId: string, at: ReadAt, viewer: ReadOptions['viewer']): MergedNode[] {
+  const found: MergedNode[] = [];
+  const seen = new Set([nodeId]);
+  for (let next = [nodeId]; next.length > 0; ) {
+    // `selectNodes` leaves out what the reader may not see, and nothing is followed past it.
+    const direct = next.flatMap((id) => selectNodes(db, 'v.merged_into = :id', { id }, at)).filter((node) => !seen.has(node.id));
+    for (const node of direct) {
+      seen.add(node.id);
+      const merge = mergeOf(db, node);
+      const dropped = merge === null ? { droppedEntries: [], droppedLinks: [] } : droppedBy(db, node, merge.opId, at, viewer);
+      found.push({ node, mergedAt: merge?.at ?? null, ...dropped });
+    }
+    next = direct.map((node) => node.id);
+  }
+  return found.sort((a, b) => (b.mergedAt ?? '').localeCompare(a.mergedAt ?? '') || a.node.id.localeCompare(b.node.id));
+}
+
+/**
+ * The history of a node with that of the nodes merged into it. An event that
+ * belonged to one of those and not to the node itself (before or after it)
+ * says which: of two, the one it went to.
+ */
+function historyOf(db: AtlasDb, nodeId: string, former: readonly string[]): NodeHistoryEvent[] {
+  return readNodeEvents(db, [nodeId, ...former]).map((event) => {
+    const nodes = nodesOfEvent(event);
+    const formerNodeId = nodes.includes(nodeId) ? undefined : nodes.find((id) => former.includes(id));
+    return formerNodeId === undefined ? event : { ...event, formerNodeId };
+  });
 }
 
 /** One node with everything that hangs off it. Follows merges. */
@@ -241,29 +415,6 @@ export function getNode(db: AtlasDb, nodeId: string, options: ReadOptions = {}):
   // Hidden is refused as missing.
   const node = loadNode(db, askedFor, at);
   const id = { id: node.id };
-  const tryLoad = (otherId: string): NodeView | null => {
-    try {
-      return loadNode(db, otherId, at);
-    } catch (error) {
-      if (error instanceof NotFoundError) return null;
-      throw error;
-    }
-  };
-
-  const outgoing = selectRows(db, `SELECT l.* FROM links l WHERE l.from_node = :id ORDER BY ${creationSeq('links', 'l.id')}, l.id`, id)
-    .map(toLink)
-    .map((link) => ({ link, target: link.toKind === 'node' || link.toKind === 'person' ? tryLoad(link.toRef) : null }))
-    .filter((entry) => !(entry.target === null && (entry.link.toKind === 'node' || entry.link.toKind === 'person')));
-  const incoming = selectRows(
-    db,
-    `SELECT l.* FROM links l WHERE l.to_kind IN ('node', 'person') AND l.to_ref = :id ORDER BY ${creationSeq('links', 'l.id')}, l.id`,
-    id,
-  )
-    .map(toLink)
-    .flatMap((link) => {
-      const source = tryLoad(link.fromNode);
-      return source === null ? [] : [{ link, source }];
-    });
   const lists = selectRows(
     db,
     `SELECT e.* FROM list_entries e JOIN lists l ON l.id = e.list_id WHERE e.node_id = :id ORDER BY l.title, l.id`,
@@ -275,6 +426,7 @@ export function getNode(db: AtlasDb, nodeId: string, options: ReadOptions = {}):
     return canSeeList(db, clean.viewer, list) ? [{ list: toList(list), entry }] : [];
   });
   const period = node.periodId === null ? undefined : getRow(db, 'periods', { id: node.periodId });
+  const mergedFrom = mergedInto(db, node.id, at, clean.viewer);
 
   return {
     node,
@@ -284,27 +436,29 @@ export function getNode(db: AtlasDb, nodeId: string, options: ReadOptions = {}):
       `SELECT t.* FROM thoughts t LEFT JOIN node_view v ON v.id = t.node_id
        WHERE t.node_id = :id AND ${thoughtPrivacyClause(clean.viewer)} ORDER BY t.captured_at, ${creationSeq('thoughts', 't.id')}, t.id`,
       id,
-    ).map(toThought),
+    ).map((row) => thoughtFor(row, clean.viewer)),
     steps: selectRows(
       db,
       `SELECT * FROM steps WHERE item_id = :id AND removed_at IS NULL ORDER BY position, id`,
       id,
     ).map(toStep),
     children: selectNodes(db, `v.parent_id = :id AND ${LIVE} AND ${privacyClause(clean.viewer)}`, id, at),
-    links: { outgoing, incoming },
+    links: linksOf(db, node.id, at),
     lists,
     period: period ? toPeriod(period) : null,
-    anchor: node.relativeTo === null ? null : tryLoad(node.relativeTo),
+    anchor: node.relativeTo === null ? null : nodeOrNull(db, node.relativeTo, at),
     routineLog: selectRows(
       db,
-      `SELECT r.* FROM routine_log r WHERE r.item_id = :id ORDER BY r.done_at DESC, ${creationSeq('routine_log', 'r.id')} DESC, r.id DESC LIMIT 100`,
+      `SELECT r.* FROM routine_log r WHERE r.item_id = :id ORDER BY r.done_at DESC, ${creationSeq('routine_log', 'r.id')} DESC, r.id DESC`,
       id,
     ).map(toRoutineLogEntry),
     // An attachment that also names a thought hidden from the reader is left out with it.
     attachments: selectRows(db, `SELECT a.* FROM attachments a WHERE a.node_id = :id ORDER BY ${creationSeq('attachments', 'a.id')}, a.id`, id)
       .map(toAttachment)
       .filter((file) => file.thoughtId === null || thoughtVisibleTo(db, file.thoughtId, clean.viewer)),
-    history: filterVisibleEvents(db, clean.viewer, listEventsForNode(db, node.id)),
+    mergedFrom,
+    // Only what the reader may see of the merged nodes is asked for, and each event is judged like any other.
+    history: filterVisibleEvents(db, clean.viewer, historyOf(db, node.id, mergedFrom.map((entry) => entry.node.id))),
   };
 }
 
@@ -327,7 +481,7 @@ export function listInbox(db: AtlasDb, options: ReadOptions = {}): Thought[] {
     `SELECT t.* FROM thoughts t LEFT JOIN node_view v ON v.id = t.node_id
      WHERE t.status = 'inbox' AND ${thoughtPrivacyClause(clean.viewer)}
      ORDER BY t.captured_at, ${creationSeq('thoughts', 't.id')}, t.id`,
-  ).map(toThought);
+  ).map((row) => thoughtFor(row, clean.viewer));
 }
 
 // ---------------------------------------------------------------- do next
@@ -784,6 +938,8 @@ export function listByType(db: AtlasDb, input: ListByTypeInput, options: ReadOpt
 export const searchInputSchema = z.object({
   query: z.string().max(1000),
   limit: z.number().int().min(1).max(200).default(30),
+  /** How many of the best hits to pass over first. */
+  offset: z.number().int().min(0).default(0),
   includeTrashed: z.boolean().default(false),
 });
 export type SearchInput = z.input<typeof searchInputSchema>;
@@ -798,45 +954,83 @@ export type SearchHit =
       readonly snippet: string;
     };
 
+/** One page of a search, and how much there is in all. */
+export interface SearchPage {
+  /** Best first: the hits from `offset` on, at most `limit`. */
+  readonly hits: SearchHit[];
+  /** How many hits there are in all. Like the hits, only what the reader may see. */
+  readonly total: number;
+  /** There are hits after the last one here: ask again with `offset` past it. */
+  readonly hasMore: boolean;
+}
+
+/** The full-text query for what was typed, or null when it holds no word. */
+function searchQuery(typed: string): string | null {
+  const words = typed.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (words.length === 0) return null;
+  return words.map((word, index) => `"${word}"${index === words.length - 1 ? '*' : ''}`).join(' ');
+}
+
+/**
+ * SQL test, on `search_docs` as `d`, for the documents a search gives. It
+ * belongs in the query itself: tested after the limit, enough hidden or
+ * trashed matches would push visible ones out. A thought passes by itself and
+ * by the node it is filed under; one in the Inbox has no node.
+ */
+function searchable(viewer: ReadOptions['viewer'], includeTrashed: boolean): string {
+  return `(d.kind = 'node' OR EXISTS (
+      SELECT 1 FROM thoughts t WHERE t.id = d.ref_id AND ${thoughtOwnPrivacyClause(viewer)}
+        AND ${includeTrashed ? '1' : `t.status <> '${TRASHED_THOUGHT}'`}))
+    AND (${NODE_OF_DOC} IS NULL OR EXISTS (
+      SELECT 1 FROM node_view v WHERE v.id = ${NODE_OF_DOC} AND ${privacyClause(viewer)}
+        AND ${includeTrashed ? '1' : 'v.is_trashed = 0'} AND (d.kind = 'thought' OR v.merged_into IS NULL)))`;
+}
+
 /**
  * Full-text search over node titles, node bodies, and thought text. Every
  * word must appear; the last word may be a prefix. Finished and archived
- * things are included, since search is where they stay findable.
+ * things are included, since search is where they stay findable. What is in
+ * the trash, a thought included, is left out unless asked for. `offset`
+ * reaches the hits past the first `limit`; `searchPage` also says whether
+ * there are any.
  */
 export function search(db: AtlasDb, input: SearchInput, options: ReadOptions = {}): SearchHit[] {
   const parsed = parseInput(searchInputSchema, input);
   const { at, options: clean } = reading(db, options);
-  const words = parsed.query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (words.length === 0) return [];
-  const query = words.map((word, index) => `"${word}"${index === words.length - 1 ? '*' : ''}`).join(' ');
-  const rows = selectRows(
+  const query = searchQuery(parsed.query);
+  if (query === null) return [];
+  return selectRows(
     db,
     `SELECT d.kind AS kind, d.ref_id AS ref_id, snippet(search, -1, '[', ']', '…', 12) AS snippet
      FROM search JOIN search_docs d ON d.doc_id = search.rowid
-     WHERE search MATCH :query ORDER BY bm25(search, 4.0, 1.0), d.kind, d.ref_id LIMIT :limit`,
-    { query, limit: parsed.limit * 3 },
-  );
-  const usable = (node: NodeView): boolean =>
-    canView(node, clean.viewer) && node.mergedInto === null && (parsed.includeTrashed || !node.isTrashed);
-  const hits: SearchHit[] = [];
-  for (const row of rows) {
-    if (hits.length >= parsed.limit) break;
+     WHERE search MATCH :query AND ${searchable(clean.viewer, parsed.includeTrashed)}
+     ORDER BY bm25(search, 4.0, 1.0), d.kind, d.ref_id LIMIT :limit OFFSET :offset`,
+    { query, limit: parsed.limit, offset: parsed.offset },
+  ).flatMap((row): SearchHit[] => {
     const snippet = String(row['snippet']);
     const refId = String(row['ref_id']);
-    if (row['kind'] === 'node') {
-      const [node] = selectNodes(db, `v.id = :id`, { id: refId }, at);
-      if (node && usable(node)) hits.push({ kind: 'node', node, snippet });
-    } else {
-      const thoughtRow = getRow(db, 'thoughts', { id: refId });
-      if (!thoughtRow) continue;
-      const thought = toThought(thoughtRow);
-      if (!canViewThought(db, thought, clean.viewer)) continue;
-      const node = thought.nodeId === null ? null : loadNode(db, thought.nodeId, at);
-      if (node !== null && !usable(node)) continue;
-      hits.push({ kind: 'thought', thought, node, snippet });
-    }
-  }
-  return hits;
+    if (row['kind'] === 'node') return selectNodes(db, `v.id = :id`, { id: refId }, at).map((node) => ({ kind: 'node', node, snippet }));
+    const thoughtRow = getRow(db, 'thoughts', { id: refId });
+    if (!thoughtRow) return [];
+    const thought = thoughtFor(thoughtRow, clean.viewer);
+    return [{ kind: 'thought', thought, node: thought.nodeId === null ? null : loadNode(db, thought.nodeId, at), snippet }];
+  });
+}
+
+/** `search`, with how many hits there are in all and whether any come after these. */
+export function searchPage(db: AtlasDb, input: SearchInput, options: ReadOptions = {}): SearchPage {
+  const parsed = parseInput(searchInputSchema, input);
+  const query = searchQuery(parsed.query);
+  if (query === null) return { hits: [], total: 0, hasMore: false };
+  const row = selectRow(
+    db,
+    `SELECT count(*) AS n FROM search JOIN search_docs d ON d.doc_id = search.rowid
+     WHERE search MATCH :query AND ${searchable(reading(db, options).options.viewer, parsed.includeTrashed)}`,
+    { query },
+  );
+  const total = Number(row?.['n'] ?? 0);
+  const hits = search(db, parsed, options);
+  return { hits, total, hasMore: parsed.offset + hits.length < total };
 }
 
 // ------------------------------------------------------------------ small
@@ -855,8 +1049,8 @@ export interface TrashContents {
 export type TrashedNode = NodeView & { readonly under: TrashContents };
 
 /**
- * What is in the trash: nodes trashed themselves, most recently trashed
- * first, not what sits under them. Each carries a count of what sits under
+ * The nodes in the trash: those trashed themselves, most recently trashed
+ * first, not what sits under them. `listTrashedThoughts` gives the thoughts. Each carries a count of what sits under
  * it. The counts hold only what the reader may see, so they tell an agent of
  * nothing hidden: a hidden item under a visible trashed topic is not counted.
  */
@@ -879,6 +1073,34 @@ export function listTrash(db: AtlasDb, options: ReadOptions = {}): TrashedNode[]
       },
     };
   });
+}
+
+/** A thought in the trash, with when it was put there. */
+export type TrashedThought = Thought & { readonly trashedAt: string };
+
+/**
+ * The thoughts in the trash themselves, most recently trashed first. Each
+ * can go back to the Inbox (`returnThoughtToInbox`) or be deleted for good
+ * (`emptyTrash` with `thoughtIds`). A thought filed under a trashed node is
+ * not listed: it goes, or comes back, with the node. Only its own privacy can
+ * hide a trashed thought from an agent, as in the Inbox.
+ *
+ * `trashedAt` is the time of the last change that put the thought in the
+ * trash, read from the log.
+ */
+export function listTrashedThoughts(db: AtlasDb, options: ReadOptions = {}): TrashedThought[] {
+  const { options: clean } = reading(db, options);
+  return selectRows(
+    db,
+    `SELECT t.*, COALESCE((
+         SELECT e.at FROM events e
+         WHERE e.entity = 'thoughts' AND e.entity_id = t.id AND e.after IS NOT NULL AND ${thoughtInTrash('e.after')}
+           AND (e.before IS NULL OR NOT ${thoughtInTrash('e.before')})
+         ORDER BY e.seq DESC LIMIT 1), t.captured_at) AS trashed_at
+     FROM thoughts t LEFT JOIN node_view v ON v.id = t.node_id
+     WHERE t.status = '${TRASHED_THOUGHT}' AND ${thoughtPrivacyClause(clean.viewer)}
+     ORDER BY trashed_at DESC, t.id`,
+  ).map((row) => ({ ...thoughtFor(row, clean.viewer), trashedAt: String(row['trashed_at']) }));
 }
 
 /** A removed checklist step, with the item it belongs to. */
@@ -974,7 +1196,7 @@ export function getThought(db: AtlasDb, thoughtId: string, options: ReadOptions 
   const { options: clean } = reading(db, options);
   const row = getRow(db, 'thoughts', { id: parseInput(idSchema, thoughtId) });
   if (!row) throw new NotFoundError('thought', thoughtId);
-  const thought = toThought(row);
+  const thought = thoughtFor(row, clean.viewer);
   if (!canViewThought(db, thought, clean.viewer)) throw new NotFoundError('thought', thoughtId);
   return thought;
 }

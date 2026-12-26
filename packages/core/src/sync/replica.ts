@@ -31,6 +31,7 @@ import {
 } from '../scrub.js';
 import { contextViewer } from '../rows.js';
 import { staleAnswerFor } from '../sync-policy.js';
+import { asReplay, QUEUE_REPLAY } from '../sync-replay.js';
 import { statement } from '../statements.js';
 import { actorSchema, idSchema, type AtlasEvent, type OperationContext, type Row } from '../types.js';
 import { draftDropped, finishDropped, stillRecorded, type DroppedDraft } from './dropped.js';
@@ -523,7 +524,8 @@ export const REPLAY_FAULT = 'replay_fault';
  * fail every later rebase: the client can drop it (`rebase` with its id in
  * `answered`) or take a snapshot. An operation some of whose events the
  * server has already sent (a scrub whose commit was split) is not run again:
- * the rest of its events are on their way. Nor is one whose text is aimed at
+ * the rest of its events are on their way. One queued before checklist steps
+ * and attachments were withdrawn still runs (`QUEUE_REPLAY`). Not run is one whose text is aimed at
  * a place scrubbed since on another device (`staleHere`).
  */
 function replayPending(db: AtlasDb, deviceId: string, changed: Changes): { failing: LocalFailure[]; erased: boolean } {
@@ -538,7 +540,7 @@ function replayPending(db: AtlasDb, deviceId: string, changed: Changes): { faili
       continue;
     }
     try {
-      runOperation(db, contextFor(op, deviceId), op.name, op.input);
+      asReplay(QUEUE_REPLAY, () => runOperation(db, contextFor(op, deviceId), op.name, op.input));
       if (op.name === 'scrubThought') noteErased(db, op.opId);
       if (op.name === 'scrubThought' || op.name === 'emptyTrash') erased = true;
     } catch (error) {

@@ -2,7 +2,7 @@ import { closeDatabase, createDevice, exportSnapshot, openDatabase, type AtlasDb
 import { SyncHub, type SyncHubOptions } from '@atlas/server';
 import { SyncClient } from '../client.js';
 import { ProtocolError, parseServerFrame, type Connection, type ConnectionHandlers, type Transport } from '../transport.js';
-import { FakeTimers } from './harness.js';
+import { FakeTimers, asEarlierVersion } from './harness.js';
 import { START, syncedState } from './server.js';
 
 /**
@@ -118,7 +118,7 @@ export function hubWorld(options: SyncHubOptions = {}): HubWorld {
         transport,
         timers,
         fetches: 0,
-        engine: new SyncClient({
+        engine: asEarlierVersion(new SyncClient({
           db,
           transport,
           timers,
@@ -128,7 +128,7 @@ export function hubWorld(options: SyncHubOptions = {}): HubWorld {
             made.fetches++;
             return JSON.parse(JSON.stringify(exportSnapshot(server))) as unknown[];
           },
-        }),
+        })),
       };
       devices.push(made);
       return made;

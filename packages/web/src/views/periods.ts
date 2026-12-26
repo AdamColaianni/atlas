@@ -98,6 +98,8 @@ export interface PeriodActions {
   edit(periodId: string, changes: Partial<PeriodForm>): Promise<RunOutcome<'editPeriod'>>;
   /** Takes it out of the window choices. Its list and its place on the timeline stay. */
   archive(periodId: string): Promise<RunOutcome<'archivePeriod'>>;
+  /** Brings an archived period back, with its list unless that was archived by itself before. */
+  restore(periodId: string): Promise<RunOutcome<'restorePeriod'>>;
 }
 
 /**
@@ -155,6 +157,7 @@ export function usePeriodActions(): PeriodActions {
           ...(changes.endDate !== undefined ? { endDate: changes.endDate } : {}),
         }),
       archive: (periodId) => run('archivePeriod', { periodId }),
+      restore: (periodId) => run('restorePeriod', { periodId }),
     }),
     [run, runBatchWith, runtime],
   );

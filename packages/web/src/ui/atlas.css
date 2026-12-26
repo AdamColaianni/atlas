@@ -2328,3 +2328,125 @@ button:disabled {
 .notice {
   scroll-margin-block: 12px;
 }
+
+/* Text kept with a node, a thought or a list entry. */
+.area-summary,
+.node-notes dd,
+.entry-note,
+.server-note,
+.shorthand,
+.wording > div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.node-notes,
+#detail .merged .node-notes {
+  display: grid;
+  grid-template-columns: fit-content(32%) minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+[data-settings] > .node-notes,
+[data-settings] > .links,
+[data-settings] > .merged,
+[data-settings] > .routine-log {
+  margin-bottom: 16px;
+}
+.topic [data-settings] > :is(.node-notes, .links, .merged, .routine-log) {
+  margin: 0;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+}
+.topic-options:has(.history) {
+  display: block;
+}
+.history .former {
+  white-space: pre-wrap;
+  color: var(--mute);
+  font-size: 13px;
+  font-weight: 600;
+}
+.merged article {
+  padding-top: 8px;
+  margin-top: 8px;
+}
+.merged article .meta + .meta,
+.merged article dl + .meta {
+  margin-top: 8px;
+}
+.merged article + article {
+  border-top: 1px solid var(--line);
+}
+.merged article .node-notes,
+#detail .merged article .node-notes {
+  margin-top: 8px;
+}
+.entry-note,
+.server-note {
+  display: block;
+  margin-top: 3px;
+  font-size: 15px;
+  color: var(--ink);
+  font-weight: 400;
+}
+.done .tt .entry-note {
+  display: inline-block;
+  width: 100%;
+}
+.server-note {
+  border-left: 2px solid var(--edge);
+  padding-left: 10px;
+  margin-top: 6px;
+}
+.server-note b,
+.wording > div > div > span {
+  color: var(--mute);
+  font-size: 13px;
+  font-weight: 600;
+  margin-right: 4px;
+}
+.link-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  min-height: var(--hit);
+}
+.link-target > * {
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+.link-target > .meta {
+  flex: none;
+}
+#detail .link-target .sectionlink {
+  font-size: 15px;
+}
+.routine-log ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 4px 12px;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.lineup.shorthand {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+}
+.wording > div {
+  margin-top: 6px;
+  font-size: 15px;
+}
+@container (max-width: 480px) {
+  .period-row.archived {
+    flex-wrap: wrap;
+  }
+  .period-row.archived a {
+    flex-basis: 100%;
+  }
+}

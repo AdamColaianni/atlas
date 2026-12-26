@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import { captureThought, resolveAsSame } from './capture.js';
 import { listEvents } from './events.js';
+import { addStep, demoteArea } from './made-before.js';
 import { undoOperation } from './undo.js';
 import { buildFixture, ruleCode } from './fixtures.js';
-import { demoteArea, promoteTopic } from './levels.js';
+import { promoteTopic } from './levels.js';
 import { addListEntry, createList } from './lists.js';
 import { addLink } from './links.js';
 import { getAreaTree, getList, getNode, listAreas } from './queries.js';
-import { addStep, tickStep } from './steps.js';
+import { tickStep } from './steps.js';
 import { setWindow } from './time.js';
 import { archiveNode, createArea, createItem, createTopic, editNode, renameNode, setProject } from './tree.js';
 

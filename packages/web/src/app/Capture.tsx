@@ -13,6 +13,7 @@ import { Button, RowLock } from '../ui/controls.js';
 import { Problem, ReadStatus, Toast } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Dialog, Editor } from '../ui/overlay.js';
+import { ServerNote } from './NodeDetails.js';
 
 type BodyProps = { data: CaptureData; actions: CaptureActions };
 export function NewPlace({
@@ -161,7 +162,10 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
     <>
       <div className="th" ref={field} tabIndex={-1}>
         <Icon name="pen" />
-        <span>{data.text}</span>
+        <span>
+          {data.text}
+          {data.thought && <ServerNote thought={data.thought} />}
+        </span>
       </div>
       {matchesRead.error ? (
         <ReadStatus view={matchesRead} label="matches" />
@@ -319,7 +323,8 @@ export function Capture({ placed }: { placed?: (id: string) => void }) {
   return (
     <>
       <Toast notice={notice} />
-      {data?.open && (
+      {/* Open an Inbox thought with its words and note together, before showing any controls below them. */}
+      {data?.open && (data.text !== '' || data.againRead.status !== 'idle') && (
         <Dialog
           withClose
           title={data.againRead.status !== 'idle' ? 'Do it again?' : data.matches.length ? 'Is this the same thing?' : 'New thought'}

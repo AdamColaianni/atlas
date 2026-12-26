@@ -201,7 +201,7 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 |---|---|---|
 | `GET /areas` | `listAreas` | Every area in order, with counts, archived ones included. A client groups them as archived (`archivedAt` set), else current or reference by `areaState`. |
 | `POST /areas` | `createArea` | Create an area. |
-| `GET /areas/:id/tree` | `getAreaTree` | One area with its topics and their items. |
+| `GET /areas/:id/tree` | `getAreaTree` | One area with its topics and their items, and the links of the area and of each topic, both ways. |
 | `PUT /areas/:id/state` | `setAreaState` | Move an area between current and reference. Does not archive or restore it. |
 | `POST /areas/:id/demote` | `demoteArea` | Turn an area into a topic of another area. |
 
@@ -212,7 +212,7 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 | `POST /topics` | `createTopic` | Create a topic in an area. |
 | `PUT /topics/:id/project` | `setProject` | Make a topic a project, or stop it being one. |
 | `POST /topics/:id/promote` | `promoteTopic` | Turn a topic into an area. All its items move, unchanged, into one new topic named "General". |
-| `POST /topics/:id/demote` | `demoteTopic` | Turn a topic into an item; its items become steps. |
+| `POST /topics/:id/demote` | `demoteTopic` | Turn an empty topic into an item. Refused (`not_simple`) while it holds any item. |
 
 ### Items
 
@@ -221,26 +221,15 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 | `GET /items` | `listByType` | Every item of one type, across the whole tree. |
 | `POST /items` | `createItem` | Create an item in a topic. |
 | `PUT /items/:id/type` | `changeItemType` | Change an item's type. |
-| `POST /items/:id/promote` | `promoteItem` | Turn an item into a topic; its steps become items. |
+| `POST /items/:id/promote` | `promoteItem` | Turn an item into a topic; any steps it was given before become items. |
 | `POST /items/:id/again` | `doAgain` | Do a finished item again: a new open occurrence linked to it. |
 | `POST /items/:id/routine-log` | `logRoutine` | Record that a routine was done once. |
-
-### Steps
-
-| Route | Core function | What it does |
-|---|---|---|
-| `POST /items/:id/steps` | `addStep` | Add a checklist step to an item. |
-| `PATCH /steps/:id` | `editStep` | Change a step's wording. |
-| `POST /steps/:id/tick` | `tickStep` | Tick or untick a step. |
-| `POST /steps/:id/reorder` | `reorderStep` | Move a step within its item. |
-| `DELETE /steps/:id` | `removeStep` | Remove a step. It is kept until the trash is emptied. |
-| `POST /steps/:id/restore` | `restoreStep` | Bring back a removed step. |
 
 ### Nodes
 
 | Route | Core function | What it does |
 |---|---|---|
-| `GET /nodes/:id` | `getNode` | One node with its thoughts, steps, links, lists, and history. |
+| `GET /nodes/:id` | `getNode` | One node with its thoughts, links both ways, lists, routine log, what was merged into it, and history, and any checklist steps and attachments made before those were withdrawn. No route makes or changes one. |
 | `POST /nodes/lookup` | `getNodes` | Several nodes by id, as a map from each id asked for to its node. Merged ids lead to the survivor; missing, hidden, and trashed ids are left out. |
 | `PATCH /nodes/:id` | `editNode` | Edit a node's body, fields, default type, area kind, or privacy. |
 | `PUT /nodes/:id/title` | `renameNode` | Rename a node. |
@@ -273,8 +262,9 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 
 | Route | Core function | What it does |
 |---|---|---|
-| `GET /trash` | `listTrash` | What is in the trash. |
-| `POST /trash/empty` | `emptyTrash` | Remove everything in the trash for good. The one operation that deletes. Not open to agents. |
+| `GET /trash` | `listTrash` | The areas, topics, and items in the trash. |
+| `GET /trash/thoughts` | `listTrashedThoughts` | The thoughts in the trash themselves, most recently trashed first, each with `trashedAt`. One filed under a trashed node goes with the node and is not listed. |
+| `POST /trash/empty` | `emptyTrash` | Remove what the body names in `nodeIds`, `stepIds`, and `thoughtIds`, and is still in the trash, for good. A node takes everything under it along, the thoughts filed there included. Nothing else goes. A request with none of the three lists is refused with 400 `invalid_input` and deletes nothing. The one operation that deletes. Not open to agents. |
 
 ### Thoughts
 
@@ -288,19 +278,13 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 | `PATCH /thoughts/:id` | `editThought` | Change a thought's wording. The earlier wording stays in history. |
 | `PUT /thoughts/:id/privacy` | `setThoughtPrivacy` | Set a thought's own privacy. Null takes its node's. Only a user may. |
 | `POST /thoughts/:id/resolve/same` | `resolveAsSame` | The thought repeats an existing node: attach it and count the repeat. |
-| `POST /thoughts/:id/resolve/part` | `resolveAsPart` | The thought belongs inside an existing node, as a step or a note. |
+| `POST /thoughts/:id/resolve/part` | `resolveAsPart` | The thought belongs inside an existing node: its text is added to the node's notes. |
 | `POST /thoughts/:id/resolve/related` | `resolveAsRelated` | The thought is its own item, related to an existing node. |
 | `POST /thoughts/:id/resolve/new` | `resolveAsNew` | The thought is something new: an item, a topic, or an area. |
-| `POST /thoughts/:id/archive` | `archiveThought` | Resolve a thought as archived. It stays in search. |
-| `POST /thoughts/:id/return` | `returnThoughtToInbox` | Put a resolved or archived thought back in the Inbox. |
+| `POST /thoughts/:id/trash` | `trashThought` | Move a thought from the Inbox to the trash. Returning it to the Inbox restores it. |
+| `POST /thoughts/:id/return` | `returnThoughtToInbox` | Put a resolved or trashed thought back in the Inbox. |
 | `GET /thoughts/:id/scrub-targets` | `findScrubTargets` | The node titles, node bodies, and step titles that also hold the thought's text, each with the text there now and whether it matches exactly. The user only. |
 | `POST /thoughts/:id/scrub` | `scrubThought` | Scrub a secret: the thought's text, and each place listed in `also` (from scrub-targets), becomes `[scrubbed]`, in the rows and in every stored event. Cannot be undone. The user only. |
-
-### Attachments
-
-| Route | Core function | What it does |
-|---|---|---|
-| `POST /attachments` | `addAttachment` | Record a file that belongs to a thought or a node. The bytes are stored by the caller. |
 
 ### Time
 
@@ -324,6 +308,7 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 | `POST /periods` | `createPeriod` | Create a period and the list that goes with it. |
 | `PATCH /periods/:id` | `editPeriod` | Rename a period or move its dates. Everything scheduled to it moves too. |
 | `POST /periods/:id/archive` | `archivePeriod` | Archive a period and its list. |
+| `POST /periods/:id/restore` | `restorePeriod` | Bring back an archived period, and its list when the two were archived together. |
 | `POST /periods/:id/carry` | `carryPeriod` | Move a period's unfinished nodes to another period. |
 
 ### Do next
@@ -344,7 +329,7 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 | `PUT /lists/:id/title` | `renameList` | Rename a list. |
 | `PUT /lists/:id/pin` | `pinList` | Pin a list inside an area, or make it global with a null area. A new title sent with it is saved only if the pin is. |
 | `POST /lists/:id/archive` | `archiveList` | Archive a list. |
-| `POST /lists/:id/restore` | `restoreList` | Bring back an archived list. |
+| `POST /lists/:id/restore` | `restoreList` | Bring back an archived list. The list of an archived period brings the period back too. |
 | `POST /lists/:id/entries` | `addListEntry` | Add a node to a list. |
 | `DELETE /lists/:id/entries/:nodeId` | `removeListEntry` | Take a node off a list. |
 | `POST /lists/:id/entries/:nodeId/reorder` | `reorderListEntry` | Move an entry within its list. |
@@ -369,7 +354,7 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 
 | Route | Core function | What it does |
 |---|---|---|
-| `GET /search` | `search` | Full-text search over node titles, node bodies, and thought text. |
+| `GET /search` | `search` | Full-text search over node titles, node bodies, and thought text. `limit` (30, at most 200) and `offset` page through the hits. |
 
 ### Warnings
 

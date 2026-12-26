@@ -8,10 +8,13 @@ import { ulid } from './ids.js';
 import { promoteTopic } from './levels.js';
 import { addLink, linkRelated } from './links.js';
 import { addToDoNext, createList } from './lists.js';
-import { addStep } from './steps.js';
+import { addStep } from './made-before.js';
 import { createPeriod, setDeadline, setWindow } from './time.js';
 import { createArea, createItem, createTopic, editNode, renameNode, trashNode } from './tree.js';
 import type { ItemType, OperationContext } from './types.js';
+
+/** For other packages' tests: what an earlier version of Atlas made, which nothing makes any more. */
+export { addAttachment, addStep, asMadeBefore } from './made-before.js';
 
 /**
  * A small made-up dataset for tests: a person who helps run a

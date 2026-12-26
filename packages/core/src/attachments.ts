@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { insertRow, mutate, parseInput, type AtlasDb } from './events.js';
 import { requireThought } from './privacy.js';
 import { requireNode, toAttachment } from './rows.js';
-import { editable } from './sync-replay.js';
+import { editable, refuseWithdrawn } from './sync-replay.js';
 import { idSchema, type Attachment, type OperationContext } from './types.js';
 
 /**
- * Records a file that belongs to a thought or a node. Only the record lives
- * here; the caller stores the bytes in the folder beside the database.
+ * Records a file that belongs to a thought or a node. Only the record ever
+ * lived here. The feature was withdrawn: a new record is refused, the ones
+ * made before stay, and an operation that made one before still replays.
  */
 
 export const addAttachmentInputSchema = z
@@ -29,6 +30,7 @@ export type AddAttachmentInput = z.input<typeof addAttachmentInputSchema>;
 export function addAttachment(db: AtlasDb, ctx: OperationContext, input: AddAttachmentInput): Attachment {
   const parsed = parseInput(addAttachmentInputSchema, input);
   return mutate(db, ctx, 'attachment.add', (tx) => {
+    refuseWithdrawn('attachment');
     const nodeId = parsed.nodeId === undefined ? null : requireNode(tx.db, parsed.nodeId, tx, editable()).id;
     if (parsed.thoughtId !== undefined) requireThought(tx, parsed.thoughtId);
     return toAttachment(

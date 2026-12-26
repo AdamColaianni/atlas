@@ -9,8 +9,8 @@ import {
   type SecondResolution,
 } from './capture.js';
 import { RuleError, type RuleErrorCode } from './errors.js';
-import { getRow, mutate, parseInput, selectRow, updateRow, type AtlasDb, type Tx } from './events.js';
-import { isOperationName, operationRefs, operations, runOperation, type OperationName } from './operations.js';
+import { TRASHED_THOUGHT, getRow, mutate, parseInput, selectRow, updateRow, type AtlasDb, type Tx } from './events.js';
+import { currentOperationName, isOperationName, operationRefs, operations, runOperation, type OperationName } from './operations.js';
 import type { VisibilityRefs } from './privacy.js';
 import { canViewThought, contextViewer, isUserActor, refuseUnsafeFieldKeys } from './rows.js';
 import { scrubbedUnseen, type ScrubbedPlace } from './scrub.js';
@@ -32,13 +32,14 @@ import { contextSchema, type ItemType, type OperationContext, type Privacy, type
  * as a replay from a device (`sync-replay.ts`): on that path an edit reaches
  * the trash (U1), Do next takes an addition over its limit (R7), a missing
  * neighbor to place next to falls back to the end (U8), a carry or a new list
- * takes what is still there (2.10, U12), and a new node under something
- * archived is refused so it can go to the Inbox (U2). When core still refuses
- * it, the policy looks up the rule for that operation and what happened to
- * its target, in the table `RULES` below, which follows section 2 of the
- * document: a redirect (a changed form of the operation), the typed text to
- * the Inbox with a note, or a drop. A refusal no rule names falls to the
- * safe default: typed text to the Inbox, the rest dropped.
+ * takes what is still there (2.10, U12), a thought in the trash is filed and
+ * leaves it (R5), and a new node under something archived is refused so it
+ * can go to the Inbox (U2). When core still refuses it, the policy looks up
+ * the rule for that operation and what happened to its target, in the table
+ * `RULES` below, which follows section 2 of the document: a redirect (a
+ * changed form of the operation), the typed text to the Inbox with a note, or
+ * a drop. A refusal no rule names falls to the safe default: typed text to the
+ * Inbox, the rest dropped.
  *
  * Every write for one operation runs in one transaction under the
  * operation's own id, so the device can match it, and the plain attempt that
@@ -195,9 +196,17 @@ function becameItem(db: AtlasDb, id: string): boolean {
   return stepState(db, id).kind === 'node';
 }
 
-/** A resolution that meets a thought the other device resolved first. */
+/** A trashing that meets a thought the other device filed or trashed first. */
 function resolvedFirst(c: Conflict<OperationName>, thoughtId: string): boolean {
   return c.error.code === 'thought_resolved' && thoughtStatus(c.db, thoughtId) !== 'inbox';
+}
+
+/**
+ * A filing that meets a thought the other device filed first. One in the trash
+ * was not filed: core files it on this path and takes it out (R5).
+ */
+function filedFirst(c: Conflict<OperationName>, thoughtId: string): boolean {
+  return resolvedFirst(c, thoughtId) && thoughtStatus(c.db, thoughtId) !== TRASHED_THOUGHT;
 }
 
 /** U3: a new or moved item aimed at a topic that became an area goes to its General topic, when there is one. */
@@ -305,7 +314,7 @@ const RULES: Rules = {
   resolveAsSame: {
     aim: (input) => ({ what: 'Same as', target: node(input.nodeId), thoughtId: input.thoughtId }),
     // U6: one thought is one repeat, already counted where the first resolution put it.
-    already: (c) => resolvedFirst(c, c.input.thoughtId),
+    already: (c) => filedFirst(c, c.input.thoughtId),
     refused: (c) => (becameStep(c.db, c.input.nodeId) ? fileUnderStep(c.input.thoughtId, c.input.nodeId) : undefined),
   },
   resolveAsPart: {
@@ -313,7 +322,7 @@ const RULES: Rules = {
     refused: (c) => {
       const { input } = c;
       // U6: a second resolution as part keeps its step or note, and leaves the thought as the first left it.
-      if (resolvedFirst(c, input.thoughtId)) return { kind: 'custom', op: 'thought.resolve.part', run: (tx) => partAgainIn(tx, input) };
+      if (filedFirst(c, input.thoughtId)) return { kind: 'custom', op: 'thought.resolve.part', run: (tx) => partAgainIn(tx, input) };
       if (becameStep(c.db, input.nodeId)) return fileUnderStep(input.thoughtId, input.nodeId, input.title !== undefined ? c.kept() : undefined);
       // U4: a step for an item that became a topic is a new item in that topic, as its old steps became.
       const now = current(c.db, input.nodeId);
@@ -336,7 +345,7 @@ const RULES: Rules = {
     refused: (c) => {
       const { input } = c;
       // R5: the first resolution stands; the item this one made is kept and marked as a possible duplicate.
-      if (resolvedFirst(c, input.thoughtId)) return second({ name: 'resolveAsRelated', input });
+      if (filedFirst(c, input.thoughtId)) return second({ name: 'resolveAsRelated', input });
       const topicId = input.topicId ?? current(c.db, input.relatedNodeId)?.topicId ?? input.relatedNodeId;
       if (input.topicId !== undefined || c.error.code === 'bad_parent') {
         return intoGeneral(c, topicId, (generalId) => redirect('resolveAsRelated', { ...input, topicId: generalId }));
@@ -355,7 +364,7 @@ const RULES: Rules = {
     },
     refused: (c) => {
       const { input } = c;
-      if (resolvedFirst(c, input.thoughtId)) return second({ name: 'resolveAsNew', input });
+      if (filedFirst(c, input.thoughtId)) return second({ name: 'resolveAsNew', input });
       // U3: an item aimed at a topic that became an area goes to its General topic.
       const as = input.as;
       if (as.kind === 'item') return intoGeneral(c, as.topicId, (generalId) => redirect('resolveAsNew', { ...input, as: { ...as, topicId: generalId } }));
@@ -363,8 +372,8 @@ const RULES: Rules = {
       return undefined;
     },
   },
-  archiveThought: {
-    aim: (input) => ({ what: 'Archive a thought', target: { thought: input.thoughtId } }),
+  trashThought: {
+    aim: (input) => ({ what: 'Move a thought to the trash', target: { thought: input.thoughtId } }),
     already: (c) => resolvedFirst(c, c.input.thoughtId),
   },
   setThoughtPrivacy: { aim: (input) => ({ what: 'Privacy for a thought', target: { thought: input.thoughtId } }) },
@@ -381,7 +390,7 @@ const RULES: Rules = {
     }),
     refused: (c) => {
       const { input } = c;
-      if (input.thoughtId !== undefined && resolvedFirst(c, input.thoughtId)) return second({ name: 'doAgain', input });
+      if (input.thoughtId !== undefined && filedFirst(c, input.thoughtId)) return second({ name: 'doAgain', input });
       return undefined;
     },
   },
@@ -566,6 +575,10 @@ const RULES: Rules = {
   archivePeriod: {
     aim: (input) => ({ what: 'Archive the period', target: { period: input.periodId } }),
     already: (c) => getRow(c.db, 'periods', { id: c.input.periodId })?.['archived_at'] != null,
+  },
+  restorePeriod: {
+    aim: (input) => ({ what: 'Restore the period', target: { period: input.periodId } }),
+    already: (c) => c.error.code === 'not_archived' && getRow(c.db, 'periods', { id: c.input.periodId })?.['archived_at'] === null,
   },
   carryPeriod: { aim: (input) => ({ what: 'Carry', target: { period: input.fromPeriodId } }) },
   resolveSlip: {
@@ -769,7 +782,9 @@ export function hasAlreadyRule(name: OperationName): boolean {
  * `invalid_input`), and an operation id already applied
  * (`duplicate_operation`), which the server answers from its own record.
  */
-export function applyForSync(db: AtlasDb, ctx: OperationContext, name: string, input: unknown): SyncResult {
+export function applyForSync(db: AtlasDb, ctx: OperationContext, sentAs: string, input: unknown): SyncResult {
+  // A device may still hold a change it queued under an operation's earlier name.
+  const name = currentOperationName(sentAs);
   if (!isOperationName(name)) {
     throw new RuleError('invalid_input', `There is no operation named "${name}".`, { name });
   }
@@ -1072,18 +1087,21 @@ function morePrivate(db: AtlasDb, ids: readonly string[]): string | null {
  * The safe default (R3, SD): the typed text goes to the Inbox with a
  * note saying what it was meant to be, where it was aimed as the device knew
  * it, and what happened to that place. A resolution's thought is already in
- * the Inbox, so it keeps the note instead. An operation with no typed text
- * is dropped, unless it carries a change of its own (`also`).
+ * the Inbox, or goes back there from the trash, so it keeps the note instead.
+ * An operation with no typed text is dropped, unless it carries a change of
+ * its own (`also`).
  */
 function toInbox(sent: Sent<OperationName>, code: string, also?: Also): SyncResult {
   const { db, aim } = sent;
   const thoughtId = aim.thoughtId;
-  if (thoughtId !== undefined && thoughtId !== '' && thoughtStatus(db, thoughtId) === 'inbox') {
+  const status = thoughtId === undefined || thoughtId === '' ? null : thoughtStatus(db, thoughtId);
+  if (thoughtId !== undefined && (status === 'inbox' || status === TRASHED_THOUGHT)) {
     const kept = keptNote(sent, code, true);
     const existing = getRow(db, 'thoughts', { id: thoughtId })?.['note_about'];
     const about = typeof existing === 'string' ? morePrivate(db, kept.about === null ? [existing] : [existing, kept.about]) : kept.about;
     const thought = write(sent, 'thought.note', (tx) => {
       also?.run(tx);
+      if (status === TRASHED_THOUGHT) updateRow(tx, 'thoughts', { id: thoughtId }, { status: 'inbox', resolution: null });
       return noteThoughtIn(tx, thoughtId, { ...kept, about });
     });
     return { outcome: 'redirected', code, result: thought };

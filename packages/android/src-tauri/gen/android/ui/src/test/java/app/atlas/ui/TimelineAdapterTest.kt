@@ -95,6 +95,14 @@ class TimelineAdapterTest {
         until("it is renamed") { planning.form == null }
         assertEquals(end.toString(), periods("Fall 2027").single().endDate)
         assertTrue("startDate" !in engine.runs.last())
+
+        val id = periods("Fall 2027").single().id
+        planning.edit(id)
+        planning.archive()
+        until("it is archived") { (planning.periods.value as View.Ready).data.periods[id]?.archivedAt != null }
+        planning.restorePeriod(id)
+        until("it is restored") { (planning.periods.value as View.Ready).data.periods.getValue(id).archivedAt == null }
+        assertTrue(engine.runs.any { "restorePeriod" in it })
     }
 
     @Test

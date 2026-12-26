@@ -19,7 +19,7 @@ Area                     Puppet theater
 - **Area**: a part of the user's life they stay responsible for.
 - **Topic**: one subject inside an area; it can be a project. Topics are ordered, and an area cannot be a flat pile; every item sits under a topic.
 - **Item**: one specific thing, of one type.
-- **No deeper.** A checklist inside an item is part of that item, not a fourth level. An item that outgrows its checklist is promoted to a topic.
+- **No deeper.** An item holds notes and links, not more items. An item that outgrows its notes is promoted to a topic.
 - **Order matters.** Topics are ordered within an area and items within a topic, by hand, and the order is kept.
 - **Every node has an address**, for example `Puppet theater › On the workbench › Mend the marionette for Lampfest`. Anything can point at any node: a Do next entry, a list, a scheduled window, another item.
 - **Promote and demote.** An item can become a topic, and a topic can become an area, keeping its history. The reverse works too. When a topic becomes an area, all its items move, unchanged, into one new topic named "General".
@@ -31,8 +31,8 @@ Area                     Puppet theater
 2. **A new item** under an existing topic.
 3. **A new topic** in an existing area.
 4. **A new area.**
-5. **A part of an existing item**: a checklist line, or words added to its notes.
-6. **Archived.**
+5. **A part of an existing item**: words added to its notes.
+6. **Nothing.** It is moved from the Inbox to the trash.
 
 ### Tree and types together
 
@@ -57,12 +57,12 @@ Examples: Puppet theater, Boat, House, Garden, Cookbook, People.
 
 One capture, as typed or sent: the text, the time, and the device. Its wording can be edited later; every earlier wording stays in its history.
 
-Every thought gets **resolved** into one of:
+Every thought is either **resolved** into one of the first three, or moved to the trash:
 
 1. **Same as an existing item** → a repeat recorded on that item.
-2. **Part of an existing item** → added to that item's checklist or notes.
+2. **Part of an existing item** → added to that item's notes.
 3. **A new item** → typed and placed in an area, on its own or linked to a related item.
-4. **Archived** → kept, out of sight.
+4. **None of these** → moved to the trash, and back to the Inbox if it is restored.
 
 ## Item
 
@@ -91,9 +91,8 @@ A record that the same thought came back. The app pulls up the existing node and
 
 A project is a topic marked as one. It has a state, a window, and a deadline as a task does, and its items are its steps, findings, people, and links. Promoting a task to a topic makes a project, with its history and its original thoughts.
 
-## Checklist and list
+## List
 
-- A **checklist** belongs to an item. Its lines are steps, not nodes of the tree.
 - A **list** is a view that gathers nodes from anywhere: Do next, "Summer tour 2025", "Everything waiting on Maria".
 - **A list entry is a pointer, never a copy.** It can point at an item, a topic, or a whole area, and it shows the address, so every to-do leads to where the real thing lives. "Raised beds" on Do next opens that topic with all its items.
 - **Lists have their own spot.** A list can be global (Do next, a period's list) or pinned inside an area (the puppet theater's mending list).
@@ -106,12 +105,12 @@ A task, a routine, or a project topic is open, waiting (on a person or an event)
 
 ## Provenance
 
-Every item shows the thoughts that formed it.
+Every item shows the thoughts that formed it. A thought that becomes none of these can be moved from the Inbox to the trash.
 
 ## Archive and delete
 
-- **Archive hides and keeps.** It is the normal way to remove something from view, and it applies to items, projects, and whole areas.
-- **Delete moves to the trash.** Emptying the trash is a separate, deliberate act. It removes the rows for good, with the thoughts filed under them, and their text leaves the history too. It cannot be undone.
+- **Archive hides and keeps.** It is the normal way to remove something from view, and it applies to items, projects, and whole areas. A thought is never archived.
+- **Delete moves to the trash.** It applies to thoughts in the Inbox too, and restoring one puts it back there. Emptying the trash is a separate, deliberate act. It removes the rows for good, with the thoughts filed under them, and their text leaves the history too. It cannot be undone.
 - **Everything else can be undone.** Every change is an event in a log, which holds the row before and after.
 - **Scrub removes a secret.** If a password or key is captured by mistake, the user can scrub it: the text in the thought and in its history is replaced with a "scrubbed" mark, and the log records that a scrub happened. Other places that hold the same text can be chosen with it. Only the user can scrub, never an agent. See [sync.md](sync.md).
 

@@ -509,6 +509,7 @@ export const OPERATION_LABELS: Readonly<Record<string, string>> = {
   'period.carry': 'Carried a period forward',
   'period.create': 'Made a period',
   'period.edit': 'Changed a period',
+  'period.restore': 'Restored a period',
   'routine.log': 'Did the routine',
   'setting.set': 'Changed a setting',
   'slip.resolve.archive': 'Slipped: archived',
@@ -527,12 +528,14 @@ export const OPERATION_LABELS: Readonly<Record<string, string>> = {
   'thought.privacy': 'Changed a thought\'s privacy',
   'thought.reopen': 'Sent a thought back to the Inbox',
   'thought.resolve.again': 'Counted a repeat',
+  // Written before thoughts could be trashed. Such a thought is in the trash.
   'thought.resolve.archived': 'Archived a thought',
   'thought.resolve.new': 'Placed a thought as new',
   'thought.resolve.part': 'Filed a thought as part of this',
   'thought.resolve.related': 'Placed a thought as related',
   'thought.resolve.same': 'Counted a repeat',
   'thought.scrub': 'Scrubbed text',
+  'thought.trash': 'Moved a thought to the trash',
   'topic.project': 'Changed whether it is a project',
   'topic.promote': 'Made the topic an area',
   'trash.empty': 'Emptied the trash',
@@ -549,6 +552,23 @@ export interface HistoryChange {
   readonly fields: readonly { readonly name: string; readonly before: unknown; readonly after: unknown }[];
 }
 
+/**
+ * One text an operation reworded, with what it said before. The log no longer
+ * holds text that was erased as a secret: where it was, `before` or `after`
+ * is the scrubbed mark, and an erased field has no entry.
+ */
+export interface WordingChange {
+  readonly entity: string;
+  readonly entityId: string;
+  /** What it is the text of. For `field`, `field` names which. */
+  readonly what: 'title' | 'notes' | 'field' | 'thought' | 'link' | 'entryNote';
+  /** The key in the node's fields (`url`, `birthday`), for `what: 'field'`. Else null. */
+  readonly field: string | null;
+  /** Null when there was no text, or there is none now. */
+  readonly before: string | null;
+  readonly after: string | null;
+}
+
 /** One operation in history: everything one call changed. */
 export interface HistoryEntry {
   readonly opId: string;
@@ -560,6 +580,10 @@ export interface HistoryEntry {
   readonly device: DeviceRef | null;
   readonly batchId: string | null;
   readonly changes: readonly HistoryChange[];
+  /** The earlier and the later wording of each text it changed: a rename, edited notes or fields, a reworded thought. Empty when it changed none. */
+  readonly wording: readonly WordingChange[];
+  /** In a node's history: the id of the node merged into it that this happened to. Null for the node's own history and everywhere else. */
+  readonly formerNodeId: string | null;
 }
 
 /** Columns that change with every write and say nothing. */
@@ -580,6 +604,50 @@ function changeOf(event: AtlasEvent): HistoryChange {
   };
 }
 
+/** The columns that hold what someone wrote, by table. A node's `fields` are taken apart by key. */
+const TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, WordingChange['what']>>>> = {
+  nodes: { title: 'title', body: 'notes' },
+  thoughts: { text: 'thought' },
+  lists: { title: 'title' },
+  periods: { title: 'title' },
+  links: { label: 'link' },
+  list_entries: { note: 'entryNote' },
+};
+
+/** What core keeps in `fields` for itself when a node changes level: ids and old states, never something written. */
+export const LEVEL_FIELDS: ReadonlySet<string> = new Set(['wasTopic', 'wasArea', 'promotedFromTopic', 'promotedFromType']);
+
+const wordsOf = (value: unknown): string | null =>
+  value === null || value === undefined || value === '' ? null : typeof value === 'string' ? value : JSON.stringify(value);
+
+/** A node's stored `fields`, which the log holds as text. */
+function storedFields(value: unknown): Readonly<Record<string, unknown>> {
+  if (typeof value !== 'string') return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Only what was reworded: a row that was made or removed has no earlier wording to compare. */
+function wordingOf(change: HistoryChange): WordingChange[] {
+  if (change.kind !== 'changed') return [];
+  const { entity, entityId } = change;
+  return change.fields.flatMap(({ name, before, after }): WordingChange[] => {
+    if (entity === 'nodes' && name === 'fields') {
+      const was = storedFields(before);
+      const is = storedFields(after);
+      return [...new Set([...Object.keys(was), ...Object.keys(is)])]
+        .filter((key) => !LEVEL_FIELDS.has(key) && JSON.stringify(was[key]) !== JSON.stringify(is[key]))
+        .map((key) => ({ entity, entityId, what: 'field', field: key, before: wordsOf(was[key]), after: wordsOf(is[key]) }));
+    }
+    const what = TEXT_COLUMNS[entity]?.[name];
+    return what === undefined ? [] : [{ entity, entityId, what, field: null, before: wordsOf(before), after: wordsOf(after) }];
+  });
+}
+
 /** Events grouped into the operations that wrote them, in the order given. */
 export function historyOf(events: readonly AtlasEvent[], context: RowContext): HistoryEntry[] {
   const byOp = new Map<string, { first: AtlasEvent; changes: HistoryChange[] }>();
@@ -597,6 +665,8 @@ export function historyOf(events: readonly AtlasEvent[], context: RowContext): H
     device: first.device,
     batchId: first.batchId,
     changes,
+    wording: changes.flatMap(wordingOf),
+    formerNodeId: (first as { formerNodeId?: string }).formerNodeId ?? null,
   }));
 }
 

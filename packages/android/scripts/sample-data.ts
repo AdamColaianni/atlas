@@ -40,8 +40,6 @@ export interface ItemSpec {
   readonly done?: number;
   /** Who or what it waits on. */
   readonly waiting?: string;
-  /** Its checklist. One that starts with "x " is ticked. */
-  readonly steps?: readonly string[];
   /** The words of each time the thought came back. */
   readonly again?: readonly string[];
   /** A routine's log: this many times, so many days apart, the last one so many days ago. */
@@ -91,7 +89,7 @@ export const AREAS: readonly AreaSpec[] = [
         items: [
           ['Measure the strip along the south fence', { done: 24, as: 'measure south fence strip' }],
           ['Order the larch boards', { key: 'larch', waiting: 'the sawmill to say when they cut larch again', again: ['larch boards??', 'did I ever order the boards for the beds'] }],
-          ['Build the two bed frames', { key: 'frames', made: 58, steps: ['x Cut the boards to length', 'x Drill the corner posts', 'Screw the frames together', 'Level the ground', 'Line them with cardboard'], when: { month: 3 }, body: 'Corner posts go 30 cm into the ground. Pre-drill everything: larch splits.' }],
+          ['Build the two bed frames', { key: 'frames', made: 58, when: { month: 3 }, body: 'Corner posts go 30 cm into the ground. Pre-drill everything: larch splits.' }],
           ['Fill the beds with topsoil and last year’s compost', { when: { month: 4 } }],
           'Lay wood chips on the path between the beds',
           ['Decide what goes in which bed this year, so nothing follows itself', { due: 45 }],
@@ -129,7 +127,7 @@ export const AREAS: readonly AreaSpec[] = [
         items: [
           ['Pick up the windfalls', { done: 66 }],
           ['Tie the young tree to its stake again', { done: 15 }],
-          ['Prune the apple trees', { key: 'prune', when: { week: 0 }, due: 20, steps: ['x Sharpen the pruning saw', 'The old tree', 'The young tree', 'Burn or shred the cuttings'], body: 'Take out what is dead, what crosses, and what points inwards, and then stop. Last year I took too much.' }],
+          ['Prune the apple trees', { key: 'prune', when: { week: 0 }, due: 20, body: 'Take out what is dead, what crosses, and what points inwards, and then stop. Last year I took too much.' }],
           ['The old tree is a Belle de Boskoop, the young one was sold without a name', { type: 'fact' }],
           ['Renew the grease bands', { when: { period: 'before' }, done: 55 }],
           ['Ask Desmond for a cutting of his plum', { people: ['desmond'], when: { month: 1 } }],
@@ -174,7 +172,7 @@ export const AREAS: readonly AreaSpec[] = [
       {
         title: 'Pond', type: 'task',
         items: [
-          ['Find where the pond leaks', { when: { month: 4 }, steps: ['Let it settle and mark the level', 'Check the edge by the pump first', 'Patch it'] }],
+          ['Find where the pond leaks', { when: { month: 4 } }],
           ['Rake out the leaves', { done: 13 }],
           ['Frogs were back on the second warm night of the year', { type: 'keepsake', fields: { saidOn: -290 } }],
         ],
@@ -226,7 +224,7 @@ export const AREAS: readonly AreaSpec[] = [
           ['Draw the wall with the pipes and cables on it', { done: 16 }],
           ['Buy the brackets', { done: 7 }],
           ['Sand and oil the boards', { key: 'sand', was: 'Sand boards', done: 0, made: 20 }],
-          ['Find the studs and mark them', { key: 'studs', steps: ['Borrow the stud finder', 'Mark both edges in pencil'] }],
+          ['Find the studs and mark them', { key: 'studs' }],
           ['Hang the lower three shelves', { was: 'Hang the shelves', when: { day: 2 } }],
           ['Hang the upper two', { when: { day: 16 } }],
           'Fill the old screw holes',
@@ -330,11 +328,11 @@ export const AREAS: readonly AreaSpec[] = [
         title: 'Maintenance', type: 'task',
         items: [
           ['Grease the seat post', { done: 45 }],
-          ['Replace the gear cable', { when: { week: 2 }, steps: ['Cut the housing', 'Thread the cable', 'Index the gears'] }],
+          ['Replace the gear cable', { when: { week: 2 } }],
           ['Put the mudguards back on', { done: 90 }],
           ['New bar tape', { archived: 34 }],
           ['Clean and oil the chain', { type: 'routine', key: 'chain', fields: { rhythm: 'every-two-weeks' }, log: { times: 11, every: 15, last: 8 } }],
-          ['Replace the rear tyre', { key: 'tyre', when: { month: 0 }, due: 6, again: ['rear tyre is worn', 'new back tyre for the bike'], steps: ['x Order the tyre', 'Fit it', 'Pump it up again the next day'] }],
+          ['Replace the rear tyre', { key: 'tyre', when: { month: 0 }, due: 6, again: ['rear tyre is worn', 'new back tyre for the bike'] }],
           ['Fix the squeaky brake', { waiting: 'the workshop to have the pads in', again: ['brake squeaks', 'squeaky brake', 'brake is embarrassing now'] }],
           ['True the front wheel', { when: 'someday' }],
           ['Patch the inner tube', { done: 37 }],
@@ -368,7 +366,7 @@ export const AREAS: readonly AreaSpec[] = [
           ['River loop, out on the left bank and back on the right', { body: 'About 46 km, flat, one steep bit at the weir. Café at the halfway point is closed on Mondays.' }],
           ['Three reservoirs in one day', { when: 'someday' }],
           ['Spring audax, 200 km', { type: 'date', key: 'audax', fields: { date: 108 } }],
-          ['Train for the audax', { type: 'task', when: { before: 'audax', days: 56 }, steps: ['60 km', '100 km', '140 km with hills', 'A night ride'] }],
+          ['Train for the audax', { type: 'task', when: { before: 'audax', days: 56 } }],
         ],
       },
       {
@@ -467,8 +465,8 @@ export const AREAS: readonly AreaSpec[] = [
         body: 'Did tide mills run by the clock or by the moon? Twenty pages. The mill books give the hours; the tide tables can be worked out backwards.',
         items: [
           ['Choose the three mills', { done: 44 }],
-          ['Photograph the mill books in the archive', { done: 21, steps: ['x First book', 'x Second book', 'x Third book, the damaged one'] }],
-          ['Type up the hours from the second mill book', { key: 'hours', when: { week: 0 }, steps: ['x January to April', 'x May to August', 'September to December', 'Check twenty lines at random'] }],
+          ['Photograph the mill books in the archive', { done: 21 }],
+          ['Type up the hours from the second mill book', { key: 'hours', when: { week: 0 } }],
           ['Work out the tides for those dates', { when: { week: 1 }, links: [{ kind: 'thread', to: 'tide-tables-backwards', label: 'how the tables were worked out' }] }],
           ['Draw the one chart that says it all', { when: { week: 2 }, body: 'Hours worked across, height of the tide up, one dot for each day. If the dots make a band, the moon wins.' }],
           ['Write the first draft', { key: 'draft', was: 'Write the paper', when: { week: 3 }, due: 24 }],
@@ -489,7 +487,7 @@ export const AREAS: readonly AreaSpec[] = [
           ['Hand in exercise sheet 5', { done: 22 }],
           ['Read the chapter on confidence intervals again, slowly', { when: { day: -3 }, slips: 3, again: ['confidence intervals', 'still do not get confidence intervals'], key: 'intervals' }],
           ['Oral exam', { type: 'date', key: 'hearing', fields: { date: 50 } }],
-          ['Go over old exam questions', { when: { before: 'hearing', days: 21 }, steps: ['Set A', 'Set B', 'Set C against the clock'] }],
+          ['Go over old exam questions', { when: { before: 'hearing', days: 21 } }],
           ['A p-value is not the chance that the hypothesis is true', { type: 'fact', body: 'It is the chance of data at least this odd if the hypothesis were true. Written here because I get it wrong every single time.' }],
         ],
       },
@@ -533,7 +531,7 @@ export const AREAS: readonly AreaSpec[] = [
         items: [
           ['Book the hut', { done: 50 }],
           ['Ask Wren about the second stove', { waiting: 'Wren to look in the cellar', people: ['wren'] }],
-          ['Pack for the hut', { when: { before: 'hutDate', days: 5 }, steps: ['Sleeping bags', 'Lamp and spare batteries', 'Coffee', 'Matches, dry', 'Cards'] }],
+          ['Pack for the hut', { when: { before: 'hutDate', days: 5 } }],
           ['Walk to the hut', { type: 'date', key: 'hutDate', fields: { date: 23 } }],
           ['Buy the train tickets', { key: 'tickets', due: 5, when: { week: 0 }, people: ['wren', 'ilse'] }],
           ['Cook the big pot of beans the evening we arrive', { when: { period: 'weekendA' } }],
@@ -721,7 +719,7 @@ export const AREAS: readonly AreaSpec[] = [
         title: 'To make', type: 'task',
         items: [
           ['Print the calendar with everybody’s photographs', { done: 9 }],
-          ['Bind the notebook', { when: { month: 1 }, steps: ['x Fold the sheets', 'Sew them', 'Cover'] }],
+          ['Bind the notebook', { when: { month: 1 } }],
           ['Jam labels with little drawings', { done: 40 }],
           ['Knit the second glove', { when: { month: -1 }, slips: 3 }],
         ],

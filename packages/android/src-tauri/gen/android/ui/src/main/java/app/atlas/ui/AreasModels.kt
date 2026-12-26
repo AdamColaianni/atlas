@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.add
@@ -21,6 +22,7 @@ data class AreaNode(
     val privacy: String? = null,
     val effectivePrivacy: String = "any",
     val archivedAt: String? = null,
+    val fields: JsonObject = JsonObject(emptyMap()),
 )
 
 /** Core's own counts. Archived topics and items are left out, and `open` counts waiting things too. */
@@ -34,10 +36,10 @@ data class AreaListed(val area: AreaNode, val counts: AreaCounts)
 data class AreaItem(val node: Node)
 
 @Serializable
-data class AreaTopic(val topic: Node, val items: List<AreaItem>, val archivedItems: List<AreaItem>)
+data class AreaTopic(val topic: Node, val items: List<AreaItem>, val archivedItems: List<AreaItem>, val links: NodeLinks = NodeLinks())
 
 @Serializable
-data class WholeArea(val area: AreaNode, val topics: List<AreaTopic>, val archivedTopics: List<AreaTopic>)
+data class WholeArea(val area: AreaNode, val topics: List<AreaTopic>, val archivedTopics: List<AreaTopic>, val links: NodeLinks = NodeLinks())
 
 @Serializable
 data class StoredLink(val id: String, val fromNode: String, val toKind: String, val toRef: String, val label: String? = null)
@@ -46,7 +48,7 @@ data class StoredLink(val id: String, val fromNode: String, val toKind: String, 
 data class LinkOut(val link: StoredLink, val target: Node? = null)
 
 @Serializable
-data class LinkIn(val link: StoredLink)
+data class LinkIn(val link: StoredLink, val source: Node)
 
 @Serializable
 data class NodeLinks(val outgoing: List<LinkOut> = emptyList(), val incoming: List<LinkIn> = emptyList())
@@ -56,7 +58,10 @@ data class WithLinks(val links: NodeLinks, /** What its window counts back from.
 
 /** What an area's or a topic's settings show of where it came from and what became of it. */
 @Serializable
-data class NodeSources(val thoughts: List<Thought>, val history: List<ItemEvent>)
+data class NodeSources(
+    val thoughts: List<Thought>, val history: List<ItemEvent>, val mergedFrom: List<MergedNode> = emptyList(),
+    val routineLog: List<RoutineLogEntry> = emptyList(),
+)
 
 object AreaQueries {
     val areas = Query("listAreas", null, ListSerializer(AreaListed.serializer()))

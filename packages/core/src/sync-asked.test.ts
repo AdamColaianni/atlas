@@ -1,17 +1,18 @@
 import { describe, expect, test } from 'vitest';
 import { addAlias, removeAlias } from './aliases.js';
-import { archiveThought, captureThought, editThought, resolveAsNew, resolveAsSame, setThoughtPrivacy } from './capture.js';
+import { trashThought, captureThought, editThought, resolveAsNew, resolveAsSame, setThoughtPrivacy } from './capture.js';
 import { DO_NEXT_LIST_ID } from './database.js';
 import { markDone, setWaiting } from './doing.js';
 import { startBatch } from './events.js';
 import { buildFixture, FIXTURE_TODAY, UNKNOWN_ID, type Fixture } from './fixtures.js';
 import { ulid } from './ids.js';
-import { demoteArea, promoteTopic } from './levels.js';
+import { promoteTopic } from './levels.js';
 import { addLink, linkRelated, removeLink } from './links.js';
 import { addListEntry, addToDoNext, archiveList, createList } from './lists.js';
+import { addStep, demoteArea, demoteTopic } from './made-before.js';
 import { operationNames, operations, type OperationInput, type OperationName } from './operations.js';
 import { setSetting } from './settings.js';
-import { addStep, editStep, removeStep, tickStep } from './steps.js';
+import { editStep, removeStep, tickStep } from './steps.js';
 import { asAskedOf } from './sync-asked.js';
 import { alreadyAsAsked, hasAlreadyRule } from './sync-policy.js';
 import { archivePeriod, editPeriod, setDeadline, setWindow } from './time.js';
@@ -20,7 +21,6 @@ import {
   changeItemType,
   createItem,
   createTopic,
-  demoteTopic,
   editNode,
   emptyTrash,
   mergeNodes,
@@ -78,16 +78,24 @@ const CASES: Decided = {
       resolveAsSame(f.db, f.ctx, { thoughtId, nodeId: f.items.refreshVarnish });
       return { thoughtId, nodeId: f.items.refreshVarnish };
     }],
-    not: [(f) => ({ thoughtId: thoughtIn(f), nodeId: f.items.refreshVarnish })],
+    not: [
+      (f) => ({ thoughtId: thoughtIn(f), nodeId: f.items.refreshVarnish }),
+      // In the trash it was filed nowhere, so nothing was counted.
+      (f) => {
+        const thoughtId = thoughtIn(f);
+        trashThought(f.db, f.ctx, { thoughtId });
+        return { thoughtId, nodeId: f.items.refreshVarnish };
+      },
+    ],
   },
   resolveAsPart: 'never',
   resolveAsRelated: 'never',
   resolveAsNew: 'never',
-  archiveThought: {
+  trashThought: {
     code: 'thought_resolved',
     so: [(f) => {
       const thoughtId = thoughtIn(f);
-      archiveThought(f.db, f.ctx, { thoughtId });
+      trashThought(f.db, f.ctx, { thoughtId });
       return { thoughtId };
     }],
     not: [(f) => ({ thoughtId: thoughtIn(f) })],
@@ -106,7 +114,7 @@ const CASES: Decided = {
     so: [(f) => ({ thoughtId: thoughtIn(f) })],
     not: [(f) => {
       const thoughtId = thoughtIn(f);
-      archiveThought(f.db, f.ctx, { thoughtId });
+      trashThought(f.db, f.ctx, { thoughtId });
       return { thoughtId };
     }],
   },
@@ -482,6 +490,17 @@ const CASES: Decided = {
       return { periodId: f.periods.autumn };
     }],
     not: [(f) => ({ periodId: f.periods.autumn })],
+  },
+  restorePeriod: {
+    code: 'not_archived',
+    so: [(f) => ({ periodId: f.periods.autumn })],
+    not: [
+      (f) => {
+        archivePeriod(f.db, f.ctx, { periodId: f.periods.autumn });
+        return { periodId: f.periods.autumn };
+      },
+      () => ({ periodId: UNKNOWN_ID }),
+    ],
   },
   carryPeriod: {
     code: 'not_found',

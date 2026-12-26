@@ -6,9 +6,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import java.time.LocalDate
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** States outside the live walkthrough. No preview data ships in the app. */
-internal fun examples() = buildMap<String, @Composable () -> Unit> {
+internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Composable () -> Unit> {
     val emptyFrame = FrameActions({}, {}, {}, {}, {}, {})
     fun screen(name: String, page: Destination, query: String? = null, body: @Composable () -> Unit) {
         put(name) { Frame(FrameState(page, query = query, inbox = 4, capacity = "2/5"), emptyFrame, content = body) }
@@ -56,17 +58,17 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     screen("timeline-history", Destination.Timeline) {
         TimelineScreen(timeline.copy(overdue = emptyList(), slipped = emptyList(), months = timeline.months.takeLast(1), historyOpen = true), {}, {}, {}, {}, {})
     }
-    screen("periods", Destination.Timeline) { PeriodsScreen(periods, {}, {}, {}, {}) }
+    screen("periods", Destination.Timeline) { PeriodsScreen(periods, {}, {}, {}, {}, {}) }
     screen("period-edit", Destination.Timeline) {
-        PeriodsScreen(periods, {}, {}, {}, {})
+        PeriodsScreen(periods, {}, {}, {}, {}, {})
         PeriodEditor(PeriodEditorState(today, period.title, today.plusDays(8), today.plusDays(128), 3), {}, {}, { _, _, _ -> })
     }
     for (n in 0..1) screen("period-edit-$n", Destination.Timeline) {
-        PeriodsScreen(periods, {}, {}, {}, {})
+        PeriodsScreen(periods, {}, {}, {}, {}, {})
         PeriodEditor(PeriodEditorState(today, period.title, today.plusDays(8), today.plusDays(128), n), {}, {}, { _, _, _ -> })
     }
     screen("period-new", Destination.Timeline) {
-        PeriodsScreen(PeriodsState(emptyMap()), {}, {}, {}, {})
+        PeriodsScreen(PeriodsState(emptyMap()), {}, {}, {}, {}, {})
         PeriodEditor(PeriodEditorState(today, forItem = "Build the raised bed"), {}, {}, { _, _, _ -> })
     }
     val carry = CarryState(Choice("fall", "Fall 2026"), 3, windows)
@@ -104,9 +106,11 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     for (ready in listOf(false, true)) {
         val stage = if (ready) "ready" else "loading"
         screen("closest-$stage", Destination.Inbox) {
-            val one = InboxEntry("1", "Get more seeds", "Yesterday", false, false, null,
-                if (ready) "Garden › Spring planting › Seeds from the local garden club" else null)
-            InboxScreen(View.Ready(listOf(one, one.copy(id = "2", text = "Get supplies"))), rememberLazyListState(), {}, {}, {})
+            val one = Thought("1", "Get more seeds", "2026-12-23T12:00:00Z")
+            val thoughts = listOf(one, one.copy(id = "2", text = "Get supplies"))
+            val titles = if (ready) mapOf("1" to "Seeds from the local garden club", "2" to null) else emptyMap()
+            val rows = RowContext(Format("UTC", today.toString()), emptyMap(), emptyMap(), emptySet())
+            InboxScreen(inboxOf(View.Ready(rows), ReadState(thoughts), ReadState(titles)), rememberLazyListState(), {}, {}, {})
         }
         screen("suggestions-$stage", Destination.Next) {
             DoNextScreen(View.Ready(data), rememberLazyListState(), {}, { _, _ -> },
@@ -114,7 +118,7 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
         }
     }
     screen("today-order", Destination.Next) {
-        var entries by remember { mutableStateOf(work.take(2) + bike) }
+        var entries by remember { mutableStateOf(work.take(2) + bike.copy(pulledForward = true)) }
         DoNextScreen(View.Ready(data.copy(today = "Thu, Dec 24", entries = entries, open = emptyList())),
             rememberLazyListState(), {}, { _, _ -> }, shift = { id, by ->
                 entries = entries.toMutableList().apply {
@@ -184,7 +188,7 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     sheet("create-area") { CreateSheet(create, {}, {}) }
     sheet("create-topic") { CreateSheet(CreateState(garden, name = "Seeds"), {}, {}) }
     val history = listOf(HistoryLine("edit", "Changed the window to December 19", "You · Phone · Dec 19, 9:12 am"),
-        HistoryLine("batch", "Robin · 2 changes", "Laptop · Dec 18, 8:36 pm", listOf("Moved to Garden › To buy.", "Added a link to the parts list.")),
+        HistoryLine("batch", "Robin · 2 changes", "Laptop · Dec 18, 8:36 pm", listOf(HistoryChange("Moved to Garden › To buy."), HistoryChange("Added a link to the parts list."))),
         HistoryLine("created", "Created task", "You · Phone · Dec 17, 8:12 am"))
     val detail = DetailActions({}, null, {}, {}, {}, {})
     val itemActions = ItemActions(detail, {}, {}, {}, {}, {}, {}, {})
@@ -203,11 +207,11 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     for (topic in listOf(true, false)) {
         val name = if (topic) "topic" else "area"
         screen("late-$name", Destination.Areas) {
-            var loaded by remember { mutableStateOf(false) }
+            val loaded = loadedSources("late-$name")
             val entries = if (loaded) past else emptyList()
             val one = area.topics.last().copy(expanded = topic, history = entries, loadingSources = !loaded)
             AreaPage(area.copy(expanded = !topic, topics = listOf(one), history = entries, loadingSources = !loaded,
-                crowded = loaded), pageActions.copy(tree = { loaded = true }), rememberLazyListState(1, 125))
+                crowded = loaded), pageActions, rememberLazyListState(1, 125))
         }
     }
     screen("finish-project", Destination.Areas) {
@@ -235,8 +239,95 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
         }),
         "row-offer" to area.copy(topics = listOf(project.copy(rows = listOf(offer)))),
     )) screen(name, Destination.Areas) { AreaPage(state, pageActions) }
+    fun linked(id: String, title: String, direction: String = "Links to") =
+        LinkLine(id, title, "node", direction, Node(id, "item", title, garden.id, garden.title))
     val item = ItemState(task, garden, buy, "Slipped", public, schedule, listOf("Weekend errands"),
-        listOf(LinkLine("tools", "Parts list", "item")), listOf(original), history)
+        listOf(linked("tools", "Parts list")), listOf(original), history)
+    val directions = listOf(linked("hose", "Watering plan", "Linked from"),
+        linked("tap", "Outdoor tap", "Linked both ways"), linked("parts", "Parts list"))
+    val merged = MergedLine("Two-way tap", "link", "Fri, Dec 18, 8:36 AM",
+        listOf("URL" to "https://example.org/taps", "What it’s for" to "Run two hoses at once."),
+        "Check the thread size.", "Week of Dec 14", "Fri, Dec 18")
+    val keptThought = original.copy(note = "The list this was meant for was deleted.")
+    screen("inbox-note", Destination.Inbox) {
+        val entries = listOf(
+            InboxEntry("hose", "Buy a hose splitter", "Thu, Dec 24, 3:21 PM", false, false, keptThought.note,
+                "Find a two-way brass splitter for the outdoor tap by the greenhouse"),
+            InboxEntry("seeds", "Order seeds", "Thu, Dec 24, 3:24 PM", false, false, null, "Order tomato seeds"),
+        )
+        InboxScreen(View.Ready(entries), rememberLazyListState(), {}, {}, {}, {})
+    }
+    screen("waiting-fields", Destination.Areas) {
+        val fields = buildJsonObject {
+            put("waitingOn", "the last frost")
+            put("date", "2027-03-04")
+            put("source", "Community garden club")
+        }
+        val waiting = project.copy(summary = "Waiting · the last frost", waiting = "Waiting · the last frost",
+            fields = Format("UTC", today.toString()).keptFields(fields, topic = true))
+        AreaPage(area.copy(topics = listOf(waiting)), pageActions)
+    }
+    screen("topic-log", Destination.Areas) {
+        val format = Format("America/New_York", today.toString())
+        val sources = json.decodeFromString<NodeSources>("""
+            {"thoughts":[],"history":[],"routineLog":[{"doneAt":"2026-12-24T12:00:00Z"},
+             {"doneAt":"2026-12-10T12:00:00Z"},{"doneAt":"2026-11-26T12:00:00Z"}]}
+        """)
+        val topic = TopicState("water", "Water the seedlings", public, emptyList(), expanded = true,
+            fields = listOf("Rhythm" to rhythmLabel("every-two-weeks")), routineLog = format.logDays(sources.routineLog))
+        AreaPage(area.copy(topics = listOf(topic)), pageActions, rememberLazyListState(2))
+    }
+    screen("topic-merge", Destination.Areas) {
+        val loaded = loadedSources("topic-merge")
+        val topic = area.topics.last().copy(expanded = true, merged = if (loaded) listOf(merged) else emptyList(),
+            loadingSources = !loaded, history = if (loaded) history else emptyList())
+        AreaPage(area.copy(topics = listOf(topic)), pageActions, rememberLazyListState(1, 125))
+    }
+    sheet("item-list-note") {
+        ItemSheet(item.copy(lists = listOf("Do next", "Weekend errands · Bring the old fitting.")), itemActions)
+    }
+    sheet("field-history") {
+        val edits = listOf(WordingEdit("URL", "https://example.org/hose", "https://example.org/taps"),
+            WordingEdit("Entry note", null, "Bring the old fitting."))
+        ItemSheet(item.copy(history = listOf(history.first().copy(title = "Edited", edits = edits))), itemActions)
+    }
+    screen("kept-placement", Destination.Inbox) {
+        CaptureSheet(CaptureState(open = true, placing = Placing(original.id, original.words, keptThought.note)), Matches(), home,
+            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}))
+    }
+    screen("kept-area", Destination.Areas) {
+        AreaPage(area.copy(fields = listOf("Source" to "Community garden club"), links = directions.take(1),
+            topics = listOf(area.topics.last().copy(notes = "Check the shed before ordering.",
+                fields = listOf("URL" to "https://example.org/tools"), links = directions.drop(1)))), pageActions)
+    }
+    sheet("kept-links") { ItemSheet(item.copy(links = directions, originals = listOf(keptThought)), itemActions) }
+    sheet("merge-record") { ItemSheet(mergeRecord(), itemActions) }
+    sheet("kept-merge") { ItemSheet(item.copy(merged = listOf(merged)), itemActions) }
+    val log = (0..364).map { Format("UTC", today.toString()).date(today.minusDays(it.toLong()).toString()) }
+    sheet("kept-routine") { ItemSheet(item.copy(row = water, lastDone = today, status = "Open", routineLog = log), itemActions) }
+    sheet("kept-log") { ItemSheet(item.copy(row = task.copy(title = "Water the seedlings"), routineLog = log), itemActions) }
+    val firstWords = "Look for a brass splitter with individual shutoff valves and a spare set of washers. " +
+        "Measure the hose on the side of the house and take a picture of the tap before going to the hardware store."
+    sheet("kept-history") {
+        ThoughtSheet(ThoughtState(keptThought, public, listOf(history.first().copy(title = "Edited a thought",
+            edits = listOf(WordingEdit("Thought", firstWords, original.words))))), detail)
+    }
+    sheet("kept-batch") {
+        val edits = listOf(WordingEdit("Title", "Hose adapter", original.words), WordingEdit("Notes", "Get one with two outlets.", null))
+        val batch = history[1].copy(changes = listOf(HistoryChange("Renamed", edits.take(1)), HistoryChange("Edited", edits.drop(1))), expanded = true)
+        ItemSheet(item.copy(history = listOf(batch)), itemActions)
+    }
+    screen("kept-search", Destination.Next, "hose") {
+        SearchScreen(SearchState("hose", listOf(
+            EntryLine("hose", original.words, "Thought · Inbox", note = keptThought.note),
+            EntryLine("tap", "Check the hose fitting", "Original thought · Garden › To buy › Outdoor tap", archived = true))), {})
+    }
+    screen("kept-next", Destination.Next) {
+        DoNextScreen(View.Ready(data.copy(entries = listOf(task.copy(entryNote = "Bring the old fitting.")), slipped = emptyList())), rememberLazyListState(), {}, { _, _ -> })
+    }
+    screen("kept-period", Destination.Timeline) {
+        PeriodsScreen(PeriodsState(mapOf("Archived" to periods.groups.getValue("Archived"))), {}, {}, {}, {}, {})
+    }
     for (stage in listOf("initial", "changed", "clear", "error")) {
         val changed = stage != "initial"
         val undo: (() -> Unit)? = if (changed) ({}) else null
@@ -309,7 +400,7 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     }
     sheet("calendar") { CalendarSheet("Or a single date", schedule.day, today, {}, {}) }
     val thought = ThoughtState(original.copy(private = true), Privacy(false), history)
-    sheet("thought-archive") { ThoughtSheet(thought.copy(archived = true), detail) }
+    sheet("thought-trashed") { ThoughtSheet(thought.copy(trashed = true), detail) }
     sheet("thought-refused") { ThoughtSheet(thought.copy(problem = "Couldn’t change who can read this thought."), detail) }
     sheet("thought") { ThoughtSheet(thought, detail) }
     sheet("scrubbed") { ThoughtSheet(thought.copy(original = original.copy(words = ERASED, erased = true)), detail) }
@@ -366,6 +457,10 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     val listActions = ListActions({}, {}, {}, {}, {}, { _, _ -> }, selection)
     val list = ListState("errands", "Weekend errands", listOf(ListGroup("Left to do", work.take(2), "Nothing left to do."),
         ListGroup("Finished", work.takeLast(1), "Nothing finished yet.")), manual = true)
+    screen("kept-list", Destination.Lists) {
+        ListPage(list.copy(groups = listOf(ListGroup("Left to do", listOf(task.copy(entryNote = "Bring the old fitting.")), ""),
+            ListGroup("Finished", listOf(work.last().copy(entryNote = "Two bags for the new bed.")), ""))), listActions, {})
+    }
     screen("person-choose", Destination.Lists) {
         ListsScreen(ListsState(emptyList()), listActions)
         ChooseSheet(ChooseState("Open work with…", "Show open work", listOf(EntryLine("riley", "Romy", "Garden › Volunteers"))), {}, {})
@@ -410,11 +505,25 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     screen("changed-earlier", Destination.Changed) { ChangesScreen(review.copy(range = "Dec 14 – 20", current = false,
         added = emptyList(), finished = emptyList(), slipped = emptyList(),
         batches = listOf(history[1].copy(expanded = true, refusal = "The task was changed later. Nothing was undone."))), {}, {}, {}, {}, {}) }
-    for ((name, trash) in mapOf("trash" to TrashState(entries), "trash-empty" to TrashState(emptyList()), "trash-confirm" to TrashState(entries, true))) {
+    val deleted = listOf(
+        TrashEntry(TrashKind.Thought, null, EntryLine("liner", "Ask about a liner for the raised bed", "Thought", "Thu, Dec 24, 3:45 PM",
+            private = true, note = "The item you added this to was deleted.")),
+        TrashEntry(TrashKind.Node, null, EntryLine("catalog", "Last year’s seed catalog", "Item · Garden › Supplies", "Thu, Dec 24, 2:30 PM")),
+        TrashEntry(TrashKind.Thought, null, EntryLine("lock", "Scrubbed", "Thought", "Thu, Dec 24, 1:10 PM")),
+        TrashEntry(TrashKind.Thought, null, EntryLine("seeds", "Check which seeds need a cold spell before planting. If the packets are missing the dates, look up the varieties in the garden notebook before ordering more.", "Thought", "Wed, Dec 23, 4:30 PM")),
+    ) + entries.map { TrashEntry(TrashKind.Node, null, it) }
+    for ((name, trash) in mapOf("trash" to TrashState(deleted), "trash-empty" to TrashState(emptyList()), "trash-confirm" to TrashState(deleted, true))) {
         screen(name, Destination.Trash) { TrashScreen(trash, {}, {}, {}) }
     }
     val settings = SettingsState(5, true, "UTC", listOf("UTC", "Pacific/Auckland"),
         listOf(DeviceLine("Laptop", "Desktop", "Today, 9:36 am"), DeviceLine("Phone", "Phone", "Now", true)))
+    screen("kept-shorthand", Destination.Settings) {
+        PreferencesScreen(PreferencesState(View.Ready(HostConnection("https://atlas.example.org", true)), connectionOf("connected"), colors == Night),
+            {}, {}, {}, {}, { LimitPreference(settings, {}) }, { OtherPreferences(settings, {}, {}) }, {
+                Devices(settings.devices)
+                Shorthand(listOf(Alias("gc", "garden club"), Alias("gc", "garden centre"), Alias("rb", "raised bed")))
+            })
+    }
     for (stage in listOf("loading", "host", "ready")) screen("preferences-$stage", Destination.Settings) {
         val host = if (stage == "loading") View.Loading else View.Ready(HostConnection("https://atlas.example.org", true))
         PreferencesScreen(PreferencesState(host, connectionOf("connected"), colors == Night), {}, {}, {}, {},
@@ -498,11 +607,13 @@ internal fun examples() = buildMap<String, @Composable () -> Unit> {
     }
     for (stage in listOf("early", "late")) screen("mail-$stage", Destination.Inbox) {
         val times = listOf("Today, 9:42 AM", "Today, 8:20 AM", "Yesterday, 6:15 PM", "Yesterday, 3:11 PM")
-        val matches = listOf("Garden › Order tomato seeds", "Bike › Replace the rear tire", "Choir › Rehearsal", "Garden › Order compost")
+        val matches = listOf("Order tomato seeds", "Replace the rear tire", "Rehearsal", "Order compost")
         val lines = listOf("Order more seeds", "Fix the bike tire", "Check rehearsal time", "Pick up compost").mapIndexed { i, title ->
-            InboxEntry("m$i", title, times[i], false, false, null, if (stage == "early") null else matches[i])
+            InboxEntry("m$i", title, times[i], false, false, null, matches[i])
         }
-        InboxScreen(View.Ready(lines), rememberLazyListState(), {}, {}, {})
+        // A new match is still being read. Keep the already displayed rows until the new one is ready.
+        val more = InboxEntry("m4", "Buy hose", "Yesterday, 2:30 PM", false, false, null, "Buy a hose splitter")
+        InboxScreen(View.Ready(if (stage == "early") lines else lines + more), rememberLazyListState(), {}, {}, {})
     }
     val additions = (choices + (1..27).map { seeds.copy(title = "Planting plan $it", id = "plan$it") })
         .map { EntryLine(it.id, it.title, it.home, "Dec 22") }

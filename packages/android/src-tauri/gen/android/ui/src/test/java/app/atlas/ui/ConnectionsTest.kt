@@ -146,10 +146,10 @@ class ConnectionsTest {
         assertEquals("Added to Do next.", notice())
         atlas.resolveSlip(slipped, "someday")
         assertEquals("Moved to Someday.", notice())
-        assertTrue(atlas.archiveThought("01ARZ3NDEKTSV4RRFFQ69G5FAV") is Outcome.Failed)
+        assertTrue(atlas.trashThought("01ARZ3NDEKTSV4RRFFQ69G5FAV") is Outcome.Failed)
         assertNull(notice())
-        atlas.archiveThought(atlas.reads.answerOf(Queries.inbox).first().id)
-        assertEquals("Thought archived.", notice())
+        atlas.trashThought(atlas.reads.answerOf(Queries.inbox).first().id)
+        assertEquals("Thought moved to Trash.", notice())
 
         run("createPeriod") { put("title", "Fall 2026"); put("startDate", "2026-09-01"); put("endDate", "2026-11-30") }
         val fall = atlas.reads.answerOf(Queries.periods).first { it.title == "Fall 2026" }

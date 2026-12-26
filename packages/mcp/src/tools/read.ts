@@ -22,6 +22,8 @@ import { defineTool, type Tool } from '../tool.js';
 import { id } from './common.js';
 
 const BODY_LIMIT = 4000;
+/** The most hits one search request gives. */
+const SEARCH_PAGE = 200;
 
 function doNextOf(view: DoNextView): Compact {
   return {
@@ -112,7 +114,7 @@ const tree = defineTool({
 
 const getNode = defineTool({
   name: 'get_node',
-  description: 'Everything about one node: body, fields, original thoughts, steps, children, links both ways, lists, recent history.',
+  description: 'Everything about one node: body, fields, original thoughts, children, links both ways, lists, nodes merged into it (absorbed), recent history. steps and attachments are old records, read-only.',
   kind: 'read',
   input: z.object({ id, history: z.number().int().min(0).max(200).default(10).describe('Recent history entries') }),
   async run(call, input) {
@@ -144,6 +146,15 @@ const getNode = defineTool({
       ...(detail.period ? { period: compactPeriod(detail.period) } : {}),
       ...(detail.anchor ? { windowBefore: compactNode(detail.anchor) } : {}),
       ...(detail.routineLog.length > 0 ? { routineLog: { total: detail.routineLog.length, recent: detail.routineLog.slice(0, 5).map((entry) => entry.doneAt) } } : {}),
+      ...(detail.mergedFrom.length > 0
+        ? {
+            absorbed: detail.mergedFrom.map(({ node: gone, mergedAt }) => ({
+              ...compactNode(gone),
+              ...(Object.keys(gone.fields).length > 0 ? { fields: gone.fields } : {}),
+              ...(mergedAt !== null ? { mergedAt: mergedAt.slice(0, 10) } : {}),
+            })),
+          }
+        : {}),
       ...(detail.attachments.length > 0 ? { attachments: detail.attachments.map((file) => ({ id: file.id, filename: file.filename, mime: file.mime })) } : {}),
       history: { total: detail.history.length, recent: history.map(compactEvent) },
     };
@@ -166,8 +177,7 @@ const search = defineTool({
   }),
   async run(call, input) {
     const narrowed = input.kinds !== undefined || input.itemType !== undefined || input.status !== undefined || input.areaId !== undefined;
-    const hits = await call.read<SearchHit[]>('/search', { q: input.query, limit: narrowed || !input.includeArchived ? 200 : input.limit + 1 });
-    const kept = hits.filter((hit) => {
+    const keep = (hit: SearchHit): boolean => {
       if (hit.kind === 'thought' && !input.thoughts) return false;
       const node = hit.node;
       if (node === null) return !narrowed;
@@ -177,7 +187,16 @@ const search = defineTool({
       if (input.status !== undefined && node.status !== input.status) return false;
       if (input.areaId !== undefined && node.areaId !== input.areaId) return false;
       return true;
-    });
+    };
+    // The filters here run on what the search gives, so it is read on until one more than asked for passes, or it ends.
+    const filtered = narrowed || !input.includeArchived || !input.thoughts;
+    const size = filtered ? SEARCH_PAGE : input.limit + 1;
+    const kept: SearchHit[] = [];
+    for (let offset = 0; kept.length <= input.limit; offset += size) {
+      const hits = await call.read<SearchHit[]>('/search', { q: input.query, limit: size, offset });
+      kept.push(...hits.filter(keep));
+      if (hits.length < size) break;
+    }
     const cut = page(kept, input.limit, 'Narrow the query or add filters.');
     return {
       ...cut,

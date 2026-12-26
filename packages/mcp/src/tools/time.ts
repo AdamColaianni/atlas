@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { path } from '../atlas.js';
 import { compactNode, compactPeriod, nodePage } from '../compact.js';
 import { defineTool, fail, type Tool } from '../tool.js';
-import { WINDOW_FORMS, parseWindow, periodId, windowText } from '../windows.js';
+import { WINDOW_FORMS, archivedPeriodId, parseWindow, periodId, windowText } from '../windows.js';
 import { each, id, ids, lookup, placeText, placement, single } from './common.js';
 
 /** Scheduling and doing: windows, deadlines, slips, status, Do next, periods. */
@@ -120,10 +120,10 @@ const doNext = defineTool({
 const periods = defineTool({
   name: 'periods',
   description:
-    'Named spans of time. list; create (title, start, end); edit (period, new title/start/end: what is scheduled to it moves too); carry (unfinished items of period to period "to", or only nodeIds); archive.',
+    'Named spans of time. list; create (title, start, end); edit (period, new title/start/end: what is scheduled to it moves too); carry (unfinished items of period to period "to", or only nodeIds); archive; restore (an archived one, with its list).',
   kind: 'write',
   input: z.object({
-    action: z.enum(['list', 'create', 'edit', 'carry', 'archive']),
+    action: z.enum(['list', 'create', 'edit', 'carry', 'archive', 'restore']),
     period: z.string().trim().min(1).max(500).optional().describe('Id or exact title'),
     title: z.string().trim().min(1).max(500).optional(),
     start: dateSchema.optional(),
@@ -143,6 +143,10 @@ const periods = defineTool({
       return { period: compactPeriod(await call.write<Period>('POST', '/periods', { title: input.title, startDate: input.start, endDate: input.end }), today) };
     }
     if (input.period === undefined) throw fail('invalid_input', `${input.action} needs period (id or title).`);
+    if (input.action === 'restore') {
+      const archived = await archivedPeriodId(call, input.period);
+      return { period: compactPeriod(await call.write<Period>('POST', path('periods', archived, 'restore'), {}), today) };
+    }
     const from = await periodId(call, input.period);
     if (input.action === 'edit') {
       const body = { title: input.title, startDate: input.start, endDate: input.end };

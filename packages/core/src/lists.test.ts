@@ -3,7 +3,7 @@ import { captureThought } from './capture.js';
 import { DO_NEXT_LIST_ID } from './db.js';
 import { markDone } from './doing.js';
 import { listEvents, startBatch } from './events.js';
-import { demoteArea } from './levels.js';
+import { demoteArea, demoteTopic } from './made-before.js';
 import { listVisibleBatches, listVisibleEvents } from './privacy.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
 import {
@@ -25,7 +25,7 @@ import { getSetting, getSettings, setSetting } from './settings.js';
 import { agentFinds, agentReadable } from './sync-sweep-cases.js';
 import { archivePeriod, createPeriod, setWindow } from './time.js';
 import { undoBatch, undoOperation } from './undo.js';
-import { archiveNode, changeItemType, createItem, demoteTopic, editNode, emptyTrash, mergeNodes, moveNode, promoteItem, renameNode, trashNode } from './tree.js';
+import { archiveNode, changeItemType, createItem, editNode, emptyTrash, mergeNodes, moveNode, promoteItem, renameNode, trashNode } from './tree.js';
 
 describe('lists', () => {
   test('create from a selection, rename, archive, restore', () => {

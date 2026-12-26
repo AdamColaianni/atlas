@@ -1,7 +1,6 @@
 import {
   PROTOCOL_VERSION,
   addLink,
-  addStep,
   currentSchemaVersion,
   listEvents,
   operationAccess,
@@ -17,7 +16,7 @@ import {
   type ResultMessage,
   type WireEvent,
 } from '@atlas/core';
-import { buildHiddenWorld, UNKNOWN_ID, type HiddenWorld } from '@atlas/core/fixtures';
+import { addStep, buildHiddenWorld, UNKNOWN_ID, type HiddenWorld } from '@atlas/core/fixtures';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { createHarness, type Harness } from '../test/harness.js';
 import { connectMemory, type MemoryClient } from './memory.js';
@@ -121,7 +120,7 @@ const CASES: { readonly [N in OperationName]: Case } = {
     base: () => ({ thoughtId: v.thought, as: { kind: 'item', topicId: v.topic } }),
     shapes: { 'as.areaId': () => ({ thoughtId: v.thought, as: { kind: 'topic', areaId: v.area, title: 'From the agent' } }) },
   },
-  archiveThought: { base: () => ({ thoughtId: v.thought }) },
+  trashThought: { base: () => ({ thoughtId: v.thought }) },
   scrubThought: {
     base: () => ({ thoughtId: v.thought }),
     shapes: {
@@ -151,7 +150,7 @@ const CASES: { readonly [N in OperationName]: Case } = {
   archiveNode: { base: () => ({ nodeId: v.item }) },
   restoreNode: { base: () => ({ nodeId: v.item }) },
   trashNode: { base: () => ({ nodeId: v.item }) },
-  emptyTrash: { base: () => ({ nodeIds: [v.item], stepIds: [v.step] }) },
+  emptyTrash: { base: () => ({ nodeIds: [v.item], stepIds: [v.step], thoughtIds: [v.thought] }) },
   addStep: { base: () => ({ itemId: v.item, title: 'A step from the agent' }) },
   editStep: { base: () => ({ stepId: v.step, title: 'A step reworded by the agent' }) },
   tickStep: { base: () => ({ stepId: v.step }) },
@@ -172,6 +171,7 @@ const CASES: { readonly [N in OperationName]: Case } = {
   createPeriod: { base: () => ({ title: 'Winter by the agent', startDate: '2026-01-01', endDate: '2026-01-31' }) },
   editPeriod: { base: () => ({ periodId: v.period, title: 'Renamed by the agent' }) },
   archivePeriod: { base: () => ({ periodId: v.period }) },
+  restorePeriod: { base: () => ({ periodId: v.period }) },
   carryPeriod: { base: () => ({ fromPeriodId: v.period, toPeriodId: v.period2, nodeIds: [v.item] }) },
   resolveSlip: {
     base: () => ({ nodeId: v.item, decision: { kind: 'do_now' } }),

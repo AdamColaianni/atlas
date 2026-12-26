@@ -2,12 +2,13 @@ import { describe, expect, test } from 'vitest';
 import { captureThought, resolveAsNew, resolveAsSame } from './capture.js';
 import { markDone } from './doing.js';
 import { getBatch, listEvents, listEventsForNode, selectRow, startBatch } from './events.js';
+import { addStep } from './made-before.js';
 import { undoBatch, undoOperation } from './undo.js';
 import { createDevice, revokeDevice } from './devices.js';
 import { buildFixture, FIXTURE_NOW, ruleCode, UNKNOWN_ID } from './fixtures.js';
+import { ulid } from './ids.js';
 import { addToDoNext } from './lists.js';
-import { getNode, getThought, search } from './queries.js';
-import { addStep } from './steps.js';
+import { getNode, getThought, listTrashedThoughts, search } from './queries.js';
 import { setWindow } from './time.js';
 import { createItem, moveNode, renameNode } from './tree.js';
 
@@ -166,7 +167,7 @@ describe('batches and undo', () => {
     expect(ruleCode(() => undoBatch(f.db, f.ctx, batch.id))).toBe('undo_conflict');
   });
 
-  test('undoing a capture archives the thought instead of removing it', () => {
+  test('undoing a capture puts the thought in the trash instead of removing it', () => {
     const f = buildFixture();
     const batch = startBatch(f.db, 'agent:claude', 'Add a note');
     const ctx = { actor: 'agent:claude', batchId: batch.id };
@@ -174,7 +175,17 @@ describe('batches and undo', () => {
     const { node } = resolveAsNew(f.db, ctx, { thoughtId: thought.id, as: { kind: 'item', topicId: f.topics.boatUpkeep } });
     undoBatch(f.db, f.ctx, batch.id);
     expect(selectRow(f.db, `SELECT id FROM nodes WHERE id = :id`, { id: node.id })).toBeUndefined();
-    expect(getThought(f.db, thought.id)).toMatchObject({ status: 'archived', resolution: 'archived', nodeId: null });
+    expect(getThought(f.db, thought.id)).toMatchObject({ status: 'trashed', resolution: null, nodeId: null });
+    expect(listTrashedThoughts(f.db).map((row) => row.id)).toEqual([thought.id]);
+  });
+
+  test('a private capture that is undone is private in the trash', () => {
+    const f = buildFixture();
+    const opId = ulid();
+    captureThought(f.db, { ...f.ctx, opId }, { text: 'about the valuation', privacy: 'none' });
+    undoOperation(f.db, f.ctx, opId);
+    expect(listTrashedThoughts(f.db)).toMatchObject([{ text: 'about the valuation', privacy: 'none' }]);
+    expect(listTrashedThoughts(f.db, { viewer: 'agent' })).toEqual([]);
   });
 
   test('a single operation can be undone by its op id, and the undo undone', () => {

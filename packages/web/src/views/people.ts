@@ -4,6 +4,7 @@ import { SKIP, useRead } from '../data/hooks.js';
 import type { Route } from '../routing/routes.js';
 import { useNodeActions, type NodeActions } from './actions.js';
 import { useRowContext } from './context.js';
+import { useEveryHit } from './search.js';
 import { missingView, rowOf, viewModel, type NodeRow, type ViewModel } from './shapes.js';
 
 /** People: pick a person and see everything open that involves them. */
@@ -47,7 +48,8 @@ export function filterPeople<T extends Pick<NodeRow, 'addressLabel'>>(people: re
  * Put together here from three core reads, for want of one that answers
  * the question: the person's links both ways
  * (`getNode`), everything waiting whose "waiting on" names them
- * (`listWaiting`), and everything whose title or notes name them (`search`).
+ * (`listWaiting`), and everything whose title or notes name them (`searchPage`,
+ * read to its end).
  * A thing is open when it is not finished; archived
  * things are left out.
  */
@@ -57,7 +59,7 @@ export function usePeopleView(personId: string | null): PeopleView {
   const person = useRead('getNode', personId === null ? SKIP : { nodeId: personId });
   const name = person.data === undefined ? null : personName(person.data.node.title);
   const waiting = useRead('listWaiting', personId === null ? SKIP : undefined);
-  const mentions = useRead('search', name === null || name === '' ? SKIP : { query: name, limit: 200 });
+  const mentions = useEveryHit(name === null || name === '' ? null : name);
   const actions = useNodeActions();
   return useMemo(() => {
     if (personId !== null && person.status === 'ready' && person.data !== undefined && person.data.node.itemType !== 'person') {

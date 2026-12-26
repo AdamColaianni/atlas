@@ -140,6 +140,21 @@ describe('emptying the trash', () => {
     expect(emptyTrash(w.server, { actor: 'user' })).toEqual({ nodes: 0, steps: 1, thoughtsDeleted: 0, sentToInbox: 0 });
   });
 
+  test('a trashed thought goes only when it is named, or when nothing is; an id that is not in the trash is passed over', () => {
+    const w = world();
+    const p = plant(w);
+    onServer(w, 'trashThought', { thoughtId: p.inboxId });
+    // A device of an earlier version names nodes and steps only: it never showed a thought.
+    expect(emptyTrash(w.server, { actor: 'user' }, { nodeIds: [], stepIds: [] })).toMatchObject({ thoughtsDeleted: 0 });
+    expect(emptyTrash(w.server, { actor: 'user' }, { thoughtIds: [p.elsewhereId] })).toMatchObject({ thoughtsDeleted: 0 });
+    expect(exists(w.server, 'thoughts', p.inboxId)).toBe(true);
+    recordSyncOp(w.server, { opId: ulid(), deviceId: ulid(), actor: 'user', outcome: 'dropped', code: 'internal', at: '2025-07-19T15:00:00.000Z', name: 'editThought', input: { thoughtId: p.inboxId, text: 'x' } });
+    expect(emptyTrash(w.server, { actor: 'user' })).toMatchObject({ thoughtsDeleted: 1 });
+    expect(exists(w.server, 'thoughts', p.inboxId)).toBe(false);
+    expect(exists(w.server, 'thoughts', p.elsewhereId)).toBe(true);
+    expect(selectRow(w.server, 'SELECT count(*) AS n FROM sync_ops WHERE input IS NOT NULL')?.['n']).toBe(0);
+  });
+
   test('deletes the thoughts filed under what it removes, with their files, and keeps every other thought', () => {
     const w = world();
     const p = plant(w);

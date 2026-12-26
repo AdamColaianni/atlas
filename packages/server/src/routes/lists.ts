@@ -67,7 +67,7 @@ export const listRoutes: readonly RouteDef[] = [
   route('POST', '/lists/:id/restore', {
     group: 'lists',
     op: 'restoreList',
-    summary: 'Bring back an archived list.',
+    summary: 'Bring back an archived list. The list of an archived period brings the period back too.',
     input: core.listIdInputSchema,
     ...list,
     run: (c, i) => core.restoreList(c.db, c.ctx, i),

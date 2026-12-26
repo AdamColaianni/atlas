@@ -2,10 +2,13 @@ import { NotFoundError, RuleError } from './errors.js';
 import {
   getRow,
   listBatches,
+  listBatchesOptionsSchema,
   listEvents,
   listEventsForNode,
+  listEventsForNodeOptionsSchema,
   listEventsInputSchema,
   parseInput,
+  readNodeEvents,
   selectRow,
   type AtlasDb,
   type ListEventsInput,
@@ -25,7 +28,7 @@ import {
   toStep,
   toThought,
 } from './rows.js';
-import type { AtlasEvent, Batch, Link, List, ReadOptions, Row, Step, Thought, Viewer } from './types.js';
+import { idSchema, type AtlasEvent, type Batch, type Link, type List, type ReadOptions, type Row, type Step, type Thought, type Viewer } from './types.js';
 
 /**
  * Privacy on writes. Reads hide what a viewer may not see; these checks let
@@ -203,14 +206,16 @@ export function assertCanSeeContents(db: AtlasDb, viewer: Viewer | undefined, no
      WHERE t.node_id IN (${allSql}) AND NOT ${thoughtPrivacyClause(viewer)} LIMIT 1`,
     allParams,
   );
-  if (hiddenNode || hiddenThought) {
-    const node = loadNode(db, id, '');
-    throw new RuleError(
-      'private',
-      `"${node.title}" holds something this reader may not see, so it cannot make a change that reaches everything under it. The user can do it.`,
-      { nodeId: node.id },
-    );
-  }
+  if (hiddenNode || hiddenThought) throw holdsHidden(loadNode(db, id, ''));
+}
+
+/** The container rule's refusal. It names the node the reader can see and nothing of what is hidden inside it. */
+export function holdsHidden(node: { readonly id: string; readonly title: string }): RuleError {
+  return new RuleError(
+    'private',
+    `"${node.title}" holds something this reader may not see, so it cannot make a change that reaches everything under it. The user can do it.`,
+    { nodeId: node.id },
+  );
 }
 
 /**
@@ -509,11 +514,22 @@ function assertEventsVisible(
   }
 }
 
-/** The events among `events` the viewer may read, in the same order. */
-export function filterVisibleEvents(db: AtlasDb, viewer: Viewer | undefined, events: readonly AtlasEvent[]): AtlasEvent[] {
+/** A copy of a thought row without the server's note on it. A row from before the columns stays as it is. */
+function withoutNote(row: Row | null): Row | null {
+  if (row === null) return null;
+  return { ...row, ...('note' in row ? { note: null } : {}), ...('note_about' in row ? { note_about: null } : {}) };
+}
+
+/** A visible event as an agent may read it: less what a read of the thing leaves out, the note on a thought (`thoughtFor`). */
+function eventForAgent<E extends AtlasEvent>(event: E): E {
+  return event.entity === 'thoughts' ? { ...event, before: withoutNote(event.before), after: withoutNote(event.after) } : event;
+}
+
+/** The events among `events` the viewer may read, in the same order, each as the viewer may read it. */
+export function filterVisibleEvents<E extends AtlasEvent>(db: AtlasDb, viewer: Viewer | undefined, events: readonly E[]): E[] {
   if (!isAgent(viewer)) return [...events];
   const cache = new Map<string, boolean>();
-  return events.filter((event) => eventVisible(db, viewer, event, cache));
+  return events.filter((event) => eventVisible(db, viewer, event, cache)).map(eventForAgent);
 }
 
 /**
@@ -532,7 +548,7 @@ export function listVisibleEvents(db: AtlasDb, input: ListEventsInput = {}, opti
   for (;;) {
     const page = listEvents(db, { ...input, afterSeq, limit });
     for (const event of page) {
-      if (visible.length < limit && eventVisible(db, viewer, event, cache)) visible.push(event);
+      if (visible.length < limit && eventVisible(db, viewer, event, cache)) visible.push(eventForAgent(event));
     }
     const last = page[page.length - 1];
     if (visible.length >= limit || page.length < limit || !last) return visible;
@@ -552,7 +568,10 @@ export function listVisibleEventsForNode(
   options: ReadOptions = {},
 ): AtlasEvent[] {
   assertCanSee(db, options.viewer, nodeId);
-  return filterVisibleEvents(db, options.viewer, listEventsForNode(db, nodeId, input));
+  if (!isAgent(options.viewer)) return listEventsForNode(db, nodeId, input);
+  // The limit counts what the agent may read: spent on hidden events, it would leave visible ones out.
+  const { limit } = parseInput(listEventsForNodeOptionsSchema, input);
+  return filterVisibleEvents(db, options.viewer, readNodeEvents(db, [parseInput(idSchema, nodeId)])).slice(0, limit);
 }
 
 /** The batches among `batches` the viewer may read: for an agent, those whose every change it may read. */
@@ -562,7 +581,22 @@ export function filterVisibleBatches(db: AtlasDb, viewer: Viewer | undefined, ba
   return batches.filter((batch) => batchVisible(db, viewer, batch.id, cache));
 }
 
-/** `listBatches` for a viewer: an agent sees only the batches whose every change it may read. */
+/**
+ * `listBatches` for a viewer: an agent sees only the batches whose every
+ * change it may read. Hidden batches are passed over, so the list is short
+ * only when there are no more.
+ */
 export function listVisibleBatches(db: AtlasDb, input: { limit?: number } = {}, options: ReadOptions = {}): Batch[] {
-  return filterVisibleBatches(db, options.viewer, listBatches(db, input));
+  const viewer = options.viewer;
+  const { limit } = parseInput(listBatchesOptionsSchema, input);
+  if (!isAgent(viewer)) return listBatches(db, { limit });
+  const cache = new Map<string, boolean>();
+  const visible: Batch[] = [];
+  for (let offset = 0; ; offset += limit) {
+    const page = listBatches(db, { limit, offset });
+    for (const batch of page) {
+      if (visible.length < limit && batchVisible(db, viewer, batch.id, cache)) visible.push(batch);
+    }
+    if (visible.length >= limit || page.length < limit) return visible;
+  }
 }

@@ -1,19 +1,22 @@
 import { describe, expect, test } from 'vitest';
 import {
-  archiveThought,
   captureThought,
   doAgain,
   editThought,
   resolveAsNew,
-  resolveAsPart,
   resolveAsRelated,
   resolveAsSame,
   returnThoughtToInbox,
+  trashThought,
 } from './capture.js';
 import { markDone } from './doing.js';
 import { listEvents, selectRow } from './events.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
-import { getAreaTree, getNode, getThought, listInbox, search } from './queries.js';
+import { resolveAsPart } from './made-before.js';
+import { runOperation } from './operations.js';
+import { getAreaTree, getNode, getThought, listInbox, listTrashedThoughts, search } from './queries.js';
+import { applyForSync } from './sync-policy.js';
+import { emptyTrash } from './tree.js';
 
 const nodeCount = (f: ReturnType<typeof buildFixture>): number => Number(selectRow(f.db, `SELECT count(*) AS n FROM nodes`)?.['n']);
 
@@ -95,7 +98,7 @@ describe('resolve as same', () => {
     const { thought } = captureThought(f.db, f.ctx, { text: 'varnish' });
     resolveAsSame(f.db, f.ctx, { thoughtId: thought.id, nodeId: f.items.refreshVarnish });
     expect(ruleCode(() => resolveAsSame(f.db, f.ctx, { thoughtId: thought.id, nodeId: f.items.refreshVarnish }))).toBe('thought_resolved');
-    expect(ruleCode(() => archiveThought(f.db, f.ctx, { thoughtId: thought.id }))).toBe('thought_resolved');
+    expect(ruleCode(() => trashThought(f.db, f.ctx, { thoughtId: thought.id }))).toBe('thought_resolved');
     expect(getNode(f.db, f.items.refreshVarnish).node.repeatCount).toBe(1);
     expect(ruleCode(() => resolveAsSame(f.db, f.ctx, { thoughtId: UNKNOWN_ID, nodeId: f.items.refreshVarnish }))).toBe('not_found');
   });
@@ -184,12 +187,46 @@ describe('resolve as new', () => {
   });
 });
 
-describe('resolve as archived', () => {
-  test('the thought leaves the Inbox and stays in search', () => {
+describe('a thought in the trash', () => {
+  test('it leaves the Inbox and search, is listed with when it was trashed, and comes back to the Inbox', () => {
     const f = buildFixture();
     const { thought } = captureThought(f.db, f.ctx, { text: 'random passing musing' });
-    expect(archiveThought(f.db, f.ctx, { thoughtId: thought.id })).toMatchObject({ status: 'archived', resolution: 'archived' });
+    const earlier = captureThought(f.db, f.ctx, { text: 'another musing' }).thought;
+    expect(trashThought(f.db, f.at('2025-07-19T16:00:00Z'), { thoughtId: earlier.id })).toMatchObject({ status: 'trashed', resolution: null });
+    trashThought(f.db, f.at('2025-07-19T17:00:00Z'), { thoughtId: thought.id });
     expect(listInbox(f.db)).toEqual([]);
-    expect(search(f.db, { query: 'musing' }).map((hit) => hit.kind)).toEqual(['thought']);
+    expect(search(f.db, { query: 'musing' })).toEqual([]);
+    expect(search(f.db, { query: 'musing', includeTrashed: true })).toHaveLength(2);
+    expect(listTrashedThoughts(f.db).map((row) => [row.text, row.status, row.trashedAt])).toEqual([
+      ['random passing musing', 'trashed', '2025-07-19T17:00:00.000Z'],
+      ['another musing', 'trashed', '2025-07-19T16:00:00.000Z'],
+    ]);
+    // A change to it in the trash is not a new trashing; a restore and a second trashing is.
+    editThought(f.db, f.at('2025-07-19T18:00:00Z'), { thoughtId: earlier.id, text: 'another musing, reworded' });
+    expect(listTrashedThoughts(f.db).map((row) => row.text)).toEqual(['random passing musing', 'another musing, reworded']);
+    expect(returnThoughtToInbox(f.db, f.at('2025-07-19T19:00:00Z'), { thoughtId: earlier.id })).toMatchObject({ status: 'inbox' });
+    expect(search(f.db, { query: 'reworded' })).toHaveLength(1);
+    trashThought(f.db, f.at('2025-07-19T20:00:00Z'), { thoughtId: earlier.id });
+    expect(listTrashedThoughts(f.db)[0]).toMatchObject({ id: earlier.id, trashedAt: '2025-07-19T20:00:00.000Z' });
+  });
+
+  test('an agent is shown only the ones it may read, and can neither empty the trash nor delete one', () => {
+    const f = buildFixture();
+    const agent = { actor: 'agent:claude' };
+    const open = captureThought(f.db, f.ctx, { text: 'an open thought' }).thought.id;
+    const hidden = captureThought(f.db, f.ctx, { text: 'ZQHIDDEN thought', privacy: 'none' }).thought.id;
+    for (const thoughtId of [open, hidden]) trashThought(f.db, f.ctx, { thoughtId });
+    expect(listTrashedThoughts(f.db)).toHaveLength(2);
+    expect(listTrashedThoughts(f.db, { viewer: 'agent' }).map((row) => row.id)).toEqual([open]);
+    expect(ruleCode(() => runOperation(f.db, agent, 'returnThoughtToInbox', { thoughtId: hidden }))).toBe('not_found');
+    for (const input of [{}, { thoughtIds: [open] }]) {
+      expect(ruleCode(() => runOperation(f.db, agent, 'emptyTrash', input))).toBe('forbidden');
+      expect(ruleCode(() => emptyTrash(f.db, agent, input))).toBe('forbidden');
+      expect(ruleCode(() => emptyTrash(f.db, { actor: 'user', viewer: 'agent' }, input))).toBe('forbidden');
+      expect(applyForSync(f.db, agent, 'emptyTrash', input).outcome).toBe('dropped');
+    }
+    expect(listTrashedThoughts(f.db)).toHaveLength(2);
+    // What an agent can do to one: bring it back.
+    expect(runOperation(f.db, agent, 'returnThoughtToInbox', { thoughtId: open })).toMatchObject({ status: 'inbox' });
   });
 });

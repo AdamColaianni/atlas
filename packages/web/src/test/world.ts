@@ -1,4 +1,5 @@
 import { closeDatabase, openDatabase, prepareDeviceCopy, type AtlasDb, type OperationInput, type OperationName, type OperationResult } from '@atlas/core';
+import { asMadeBefore } from '@atlas/core/fixtures';
 import { MemoryTransport, SyncClient, serveFacade, type FacadeHost, type FacadeHostOptions } from '@atlas/sync';
 import { closeAll, device, untilLive, type TestDevice } from '../../../sync/src/test/harness.js';
 import { TestServer, settle as settleTransport } from '../../../sync/src/test/server.js';
@@ -20,6 +21,11 @@ export function made<N extends OperationName>(outcome: RunOutcome<N>): NonNullab
   if (!outcome.ok) throw new Error(`${outcome.error.code}: ${outcome.error.message}`);
   if (outcome.value === null || outcome.value === undefined) throw new Error('The operation was applied, and its answer did not arrive.');
   return outcome.value as NonNullable<OperationResult<N>>;
+}
+
+/** A checklist step an earlier version made on this copy. Nothing makes one now; the screens must still say nothing of it. */
+export function earlierStep(world: Pick<World, 'engine'>, itemId: string, title: string): string {
+  return asMadeBefore(() => world.engine.run('addStep', { itemId, title })).id;
 }
 
 /** A Wednesday. */
@@ -92,7 +98,7 @@ export function createWorld(options: WorldOptions = {}): World {
 
 function emptyIds(): SeedIds {
   const none = new Proxy({}, { get: () => '' }) as Record<string, string>;
-  return { areas: none, topics: none, items: none, steps: none, periods: none, lists: none, thoughts: none } as SeedIds;
+  return { areas: none, topics: none, items: none, periods: none, lists: none, thoughts: none } as SeedIds;
 }
 
 // ------------------------------------------------------------ synced world

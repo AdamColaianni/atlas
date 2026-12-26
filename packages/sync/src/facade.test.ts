@@ -131,6 +131,7 @@ describe('the facade', () => {
       getNodes: { ids: [area.id] },
       listByType: { itemType: 'task' },
       search: { query: 'step' },
+      searchPage: { query: 'step', offset: 0 },
       getThought: { thoughtId: thought.id },
       findMatches: { text: 'step' },
       findInboxMatches: { limit: 10 },

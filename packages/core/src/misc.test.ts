@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { addAlias, removeAlias } from './aliases.js';
-import { addAttachment } from './attachments.js';
 import { captureThought } from './capture.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
+import { addAttachment } from './made-before.js';
 import { getNode, listAliases } from './queries.js';
 
 describe('aliases', () => {

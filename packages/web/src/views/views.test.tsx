@@ -7,7 +7,7 @@ import { AtlasRuntime } from '../data/runtime.js';
 import { createFacadeClient } from '../facade/client.js';
 import { createMemoryChannel } from '../facade/memory-channel.js';
 import { providers, renderView } from '../test/render.js';
-import { createWorld, TODAY, type World } from '../test/world.js';
+import { createWorld, earlierStep, TODAY, type World } from '../test/world.js';
 import { useAreaPage, useAreasView } from './areas.js';
 import { useByTypeView } from './by-type.js';
 import { useDetailView, windowChoices } from './detail.js';
@@ -137,6 +137,7 @@ describe('all areas', () => {
 describe('one area', () => {
   it('lays the area out as topics with their items', async () => {
     const { ids } = world;
+    earlierStep(world, ids.items.raisedBed, 'Cut the boards to length');
     const view = await renderView(world.runtime, () => useAreaPage(ids.areas.garden));
     expect(view.data.area.title).toBe('Garden');
     expect(titles(view.data.topics)).toEqual(['Spring planting', 'Tools', 'To buy']);
@@ -146,7 +147,7 @@ describe('one area', () => {
     expect(titles(planting?.archivedItems ?? [])).toEqual(['Winter mulch plan']);
     expect(planting?.counts).toEqual({ items: 3, open: 2, done: 1 });
     const bed = planting?.items[1];
-    // The seed gave this item a checklist; the screens show none of it.
+    // The item has a checklist in core, from before; the screens show none of it.
     expect(bed).not.toHaveProperty('steps');
     expect(bed?.window).toMatchObject({ kind: 'week', label: 'Week of Mar 8', range: 'Mar 8 – 14', open: true });
     expect(bed?.flags).toMatchObject({ onDoNext: true, pulledForward: false });
@@ -541,14 +542,14 @@ describe('the Inbox', () => {
     expect(first?.capturedAt.day.date).toBe(TODAY);
   });
 
-  it('archives, rewords, hides, and brings back a thought', async () => {
+  it('trashes, rewords, hides, and brings back a thought', async () => {
     const { ids } = world;
     const view = await renderView(world.runtime, () => useInboxView());
     await view.act((actions) => actions.edit(ids.thoughts.bikeBell, 'a louder bell for the bike'));
     expect(view.data.thoughts[2]?.text).toBe('a louder bell for the bike');
     await view.act((actions) => actions.setPrivate(ids.thoughts.bikeBell, true));
     expect(view.data.thoughts[2]?.private).toBe(true);
-    await view.act((actions) => actions.archive(ids.thoughts.bikeBell));
+    await view.act((actions) => actions.trash(ids.thoughts.bikeBell));
     expect(view.data.count).toBe(2);
     await view.act((actions) => actions.returnToInbox(ids.thoughts.bikeBell));
     expect(view.data.count).toBe(3);
@@ -627,15 +628,16 @@ describe('the trash', () => {
 
   it('shows no removed checklist step, and emptying takes none along', async () => {
     const { ids, runtime, facade } = world;
-    // Core keeps steps (an agent's tool can remove one); the screens never show or empty them.
-    await runtime.run('removeStep', { stepId: ids.steps.fillSoil });
+    // Core keeps the steps made before; the screens never show or empty them.
+    const fillSoil = earlierStep(world, ids.items.raisedBed, 'Fill with soil');
+    await runtime.run('removeStep', { stepId: fillSoil });
     const view = await renderView(runtime, () => useTrashView());
     expect(view.data).not.toHaveProperty('removedSteps');
     expect(view.actions).not.toHaveProperty('restoreStep');
     expect(view.data.count).toBe(1);
-    await view.act((actions) => actions.empty({ nodeIds: view.data.nodes.map((row) => row.id) }));
+    await view.act((actions) => actions.empty({ nodeIds: view.data.nodes.map((row) => row.id), thoughtIds: [] }));
     expect(view.data.count).toBe(0);
-    expect((await facade.read('listRemovedSteps')).map(({ step }) => step.id)).toEqual([ids.steps.fillSoil]);
+    expect((await facade.read('listRemovedSteps')).map(({ step }) => step.id)).toEqual([fillSoil]);
   });
 
   it('empties only what is shown, for good', async () => {
@@ -644,12 +646,31 @@ describe('the trash', () => {
     const shown = view.data.nodes.map((row) => row.id);
     // Trashed a moment later, by another view or device: not among what was seen.
     await view.act(() => runtime.run('trashNode', { nodeId: ids.items.brake }));
-    const emptied = await view.act((actions) => actions.empty({ nodeIds: shown }));
+    const emptied = await view.act((actions) => actions.empty({ nodeIds: shown, thoughtIds: [] }));
     expect(emptied.ok).toBe(true);
     expect(titles(view.data.nodes)).toEqual(['Fix the squeaky brake']);
     await expect(facade.read('getNode', { nodeId: ids.items.seedCatalog })).rejects.toMatchObject({ code: 'not_found' });
     // Emptying cannot be undone, and it came after the trashing: nothing older is offered.
     expect(runtime.undoable.get()).toBeNull();
+  });
+
+  it('lists trashed thoughts with when they were trashed, restores one, and empties only those shown', async () => {
+    const { ids, runtime, facade } = world;
+    const { askMaria, bikeBell, seedsAgain } = ids.thoughts;
+    await runtime.run('setThoughtPrivacy', { thoughtId: askMaria, privacy: 'none' });
+    for (const thoughtId of [askMaria, bikeBell]) await runtime.run('trashThought', { thoughtId });
+    const view = await renderView(runtime, () => useTrashView());
+    expect(view.data).toMatchObject({ count: 3, emptyLabel: 'All 3 listed entries' });
+    const maria = view.data.thoughts.find((one) => one.id === askMaria);
+    expect(maria).toMatchObject({ text: 'ask Maria about the concert folders', private: true, status: 'trashed' });
+    expect(maria?.trashedAt.day.date).toBe(TODAY);
+    await view.act((actions) => actions.restoreThought(bikeBell));
+    expect(view.data.thoughts.map((one) => one.id)).toEqual([askMaria]);
+    const shown = view.data.thoughts.map((one) => one.id);
+    await view.act(() => runtime.run('trashThought', { thoughtId: seedsAgain }));
+    await view.act((actions) => actions.empty({ nodeIds: [], thoughtIds: shown }));
+    expect(view.data.thoughts.map((one) => one.id)).toEqual([seedsAgain]);
+    await expect(facade.read('getThought', { thoughtId: askMaria })).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('restores several as one batch', async () => {
@@ -711,10 +732,11 @@ describe('settings', () => {
 describe('item detail', () => {
   it('shows everything that hangs off an item', async () => {
     const { ids } = world;
+    earlierStep(world, ids.items.raisedBed, 'Cut the boards to length');
     const view = await renderView(world.runtime, () => useDetailView(ids.items.raisedBed));
     const { data } = view;
     expect(data.row).toMatchObject({ title: 'Build the raised bed', itemType: 'task', state: 'scheduled' });
-    // The item has a checklist in core (the seed made one); the panel shows none of it and offers nothing for it.
+    // The item has a checklist in core, from before; the panel shows none of it and offers nothing for it.
     expect(data).not.toHaveProperty('steps');
     expect(data).not.toHaveProperty('stepOrder');
     for (const gone of ['addStep', 'tickStep', 'editStep', 'removeStep', 'restoreStep', 'dropStep', 'stepStep']) expect(view.actions).not.toHaveProperty(gone);

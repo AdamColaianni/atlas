@@ -4,8 +4,9 @@ import { listEvents } from './events.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
 import { addLink, linkRelated, removeLink } from './links.js';
 import { addToDoNext } from './lists.js';
+import { addStep } from './made-before.js';
 import { getAreaTree, getDoNext, getNode, getNodes, listByType } from './queries.js';
-import { addStep, editStep, removeStep, reorderStep, restoreStep, tickStep } from './steps.js';
+import { editStep, removeStep, reorderStep, restoreStep, tickStep } from './steps.js';
 import { createItem, editNode } from './tree.js';
 import { undoOperation } from './undo.js';
 

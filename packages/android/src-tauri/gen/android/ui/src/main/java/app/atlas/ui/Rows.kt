@@ -63,6 +63,15 @@ class Format(zone: String, val today: String) {
     }
 }
 
+internal fun rhythmLabel(stored: String?): String = when (stored) {
+    null, "" -> "No rhythm set"
+    "daily" -> "Daily"
+    "weekly" -> "Weekly"
+    "every-two-weeks" -> "Every two weeks"
+    "monthly" -> "Monthly"
+    else -> stored
+}
+
 /** What a row needs besides its node. */
 class RowContext(val format: Format, val periods: Map<String, Period>, private val notes: Map<String, String?>, private val privateAreas: Set<String>, private val offers: Map<String, (Boolean) -> Unit> = emptyMap()) {
     /** What is on Do next. */
@@ -96,7 +105,7 @@ class RowContext(val format: Format, val periods: Map<String, Period>, private v
             },
             doable = node.status != null,
             done = node.status == "done",
-            routine = if (!routine) null else Routine(rhythm(node), node.lastDoneAt?.let { format.date(format.dayOf(it)) }, node.lastDoneAt?.let { format.dayOf(it) } == format.today),
+            routine = if (!routine) null else Routine(rhythmLabel((node.fields["rhythm"] as? JsonPrimitive)?.takeIf { it.isString }?.content), node.lastDoneAt?.let { format.date(format.dayOf(it)) }, node.lastDoneAt?.let { format.dayOf(it) } == format.today),
             waiting = if (node.status == "waiting") "Waiting" + ((node.fields["waitingOn"] as? JsonPrimitive)?.takeIf { it.isString }?.let { " · ${it.content}" } ?: "") else null,
             window = window(node),
             slipped = node.slipped,
@@ -107,15 +116,6 @@ class RowContext(val format: Format, val periods: Map<String, Period>, private v
             locked = locked(node),
             routineOffer = if (node.status == "done") offers[node.id] else null,
         )
-    }
-
-    private fun rhythm(node: Node): String = when (val stored = (node.fields["rhythm"] as? JsonPrimitive)?.takeIf { it.isString }?.content) {
-        null, "" -> "No rhythm set"
-        "daily" -> "Daily"
-        "weekly" -> "Weekly"
-        "every-two-weeks" -> "Every two weeks"
-        "monthly" -> "Monthly"
-        else -> stored
     }
 
     private fun window(node: Node): String? {
@@ -171,4 +171,5 @@ data class Row(
     val routineOffer: ((Boolean) -> Unit)? = null,
     /** Topic progress on a list, or the number open under By type. */
     val progress: String? = null,
+    val entryNote: String? = null,
 )

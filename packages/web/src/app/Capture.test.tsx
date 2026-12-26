@@ -1,13 +1,59 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CaptureProvider } from '../index.js';
-import { createWorld } from '../test/world.js';
+import { CaptureProvider, Router } from '../index.js';
+import { createSyncedWorld, createWorld } from '../test/world.js';
 import { providers } from '../test/render.js';
 import { Shell } from './App.js';
 import { button, capture, focus, losingAnswers, noDialog, openShell, press, settle } from '../test/shell.js';
 
 afterEach(cleanup);
+
+it('keeps the Atlas note apart from the words in placement and in the erase chooser', async () => {
+  const world = await createSyncedWorld();
+  try {
+    const { engine } = world.laptop;
+    const text = 'Buy a hose splitter';
+    const area = engine.run('createArea', { title: 'Garden', areaKind: 'area' });
+    const topic = engine.run('createTopic', { title: 'Tools', areaId: area.id });
+    const item = engine.run('createItem', { topicId: topic.id, title: text });
+    const first = engine.run('captureThought', { text: 'Another splitter' });
+    engine.run('resolveAsSame', { thoughtId: first.thought.id, nodeId: item.id });
+    const old = engine.run('createItem', { topicId: topic.id, title: 'Old order' });
+    await world.settle();
+    // While the laptop is offline, the target of its placement goes to the trash.
+    engine.stop();
+    const { thought } = engine.run('captureThought', { text });
+    engine.run('resolveAsSame', { thoughtId: thought.id, nodeId: old.id });
+    world.server.runDirect('trashNode', { nodeId: old.id });
+    engine.start();
+    await world.settle();
+    window.history.replaceState(null, '', '#inbox');
+    const router = new Router(window);
+    render(
+      <CaptureProvider delayMs={0}>
+        <Shell />
+      </CaptureProvider>,
+      { wrapper: providers(world.runtime, router) },
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Place ' + text }));
+    const placement = within(await screen.findByRole('dialog'));
+    const note = placement.getByText('Note from Atlas').parentElement!;
+    expect(note.textContent).toContain('It is in the trash.');
+    expect(note.textContent).not.toContain(text);
+    fireEvent.click((await placement.findAllByText('Same'))[0]!);
+    await noDialog();
+    act(() => router.select(item.id));
+    fireEvent.click(await screen.findByText('Item settings'));
+    fireEvent.click(screen.getByText(/^Erase a secret/));
+    const choices = within(screen.getByRole('radiogroup', { name: 'Which original thought?' }));
+    const original = choices.getByText(text).closest('label')!;
+    expect(within(original).getByText('Note from Atlas').parentElement?.textContent).toBe(note.textContent);
+  } finally {
+    cleanup();
+    world.close();
+  }
+});
 
 it.each([
   ['findMatches', 'matches'],

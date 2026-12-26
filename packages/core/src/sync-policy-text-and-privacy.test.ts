@@ -4,12 +4,13 @@ import { markDone } from './doing.js';
 import { listEvents, selectRow, selectRows, type AtlasDb } from './events.js';
 import { UNKNOWN_ID, buildFixture, buildHiddenWorld, ruleCode } from './fixtures.js';
 import { addListEntry, createList } from './lists.js';
+import { demoteTopic } from './made-before.js';
 import type { OperationName } from './operations.js';
 import { getNode, getThought } from './queries.js';
 import { scrubThought } from './scrub.js';
 import { applyForSync, type SyncResult } from './sync-policy.js';
 import { SHA, agent, agentFinds, device, kept, remove, undoneBatch } from './sync-sweep-cases.js';
-import { createItem, createTopic, demoteTopic, editNode, mergeNodes, promoteItem, trashNode } from './tree.js';
+import { createItem, createTopic, editNode, mergeNodes, promoteItem, trashNode } from './tree.js';
 import type { Thought } from './types.js';
 
 /**
@@ -288,7 +289,7 @@ describe('9. text aimed at a scrubbed thought goes nowhere (the one exception)',
     expect(applyForSync(f.db, device(), 'captureThought', { text: 'a new thought' }).outcome).toBe('applied');
     expect(applyForSync(f.db, device(), 'renameNode', { nodeId: f.items.refreshVarnish, title: 'Varnish' }).outcome).toBe('applied');
     // An operation with nothing typed still runs on the scrubbed thought.
-    expect(applyForSync(f.db, device(), 'archiveThought', { thoughtId: t }).outcome).toBe('applied');
+    expect(applyForSync(f.db, device(), 'trashThought', { thoughtId: t }).outcome).toBe('applied');
   });
 });
 

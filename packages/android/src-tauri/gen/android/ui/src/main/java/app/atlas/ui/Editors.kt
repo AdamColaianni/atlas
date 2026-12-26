@@ -142,7 +142,7 @@ internal fun EraseSheet(
             Space(18)
             Title("Which original thought?", 15)
             Options(state.originals.mapIndexed { i, original ->
-                EntryLine(original.id, original.words, "Thought ${i + 1} · ${original.date}", private = original.private)
+                EntryLine(original.id, original.words, "Thought ${i + 1} · ${original.date}", private = original.private, note = original.note)
             }, "", setOfNotNull(chosen), false) { select(it.single()) }
         }
         Space(12)

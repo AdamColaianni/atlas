@@ -1,4 +1,4 @@
-import { UNKNOWN_ID } from '@atlas/core/fixtures';
+import { UNKNOWN_ID, addStep } from '@atlas/core/fixtures';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { createHarness, errorCode, type Client, type Harness } from './test/harness.js';
 
@@ -48,7 +48,7 @@ describe('a request marked as an agent\'s and a node marked private', () => {
     const secrets = [...hiddenIds, ...titles];
     const lists = await h.user.ok<{ id: string }[]>('GET', '/lists?includeArchived=true');
     const reads = [
-      '/areas', '/inbox', '/do-next', '/slipped', '/overdue', '/waiting', '/repeats', '/trash', '/warnings', '/batches',
+      '/areas', '/inbox', '/do-next', '/slipped', '/overdue', '/waiting', '/repeats', '/trash', '/trash/thoughts', '/warnings', '/batches',
       '/events?limit=5000', '/timeline?from=2025-06-01&to=2026-01-31', '/periods?includeArchived=true',
       '/lists?includeArchived=true', '/search?q=varnish', '/search?q=fender', '/items?type=task&includeDone=true&includeArchived=true',
       ...Object.values(h.f.areas).filter((id) => id !== boat).map((id) => `/areas/${id}/tree`),
@@ -79,7 +79,7 @@ describe('a request marked as an agent\'s and a node marked private', () => {
 
   test('it cannot change the node, or anything that belongs to it', async () => {
     const varnish = h.f.items.refreshVarnish;
-    const step = await h.user.ok<{ id: string }>('POST', `/items/${varnish}/steps`, { body: { title: 'Buy a brush' } });
+    addStep(h.db, { actor: 'user' }, { itemId: varnish, title: 'Buy a brush' });
     const link = await h.user.ok<{ id: string }>('POST', `/nodes/${varnish}/links`, { body: { toKind: 'url', toRef: 'https://example.test' } });
     const thought = (await h.user.ok<{ thought: { id: string } }>('POST', '/thoughts', { body: { text: 'varnish again' } })).thought;
     const filed = (await h.user.ok<{ thought: { id: string } }>('POST', '/thoughts', { body: { text: 'the varnish is peeling' } })).thought;
@@ -101,9 +101,6 @@ describe('a request marked as an agent\'s and a node marked private', () => {
       ['POST', `/nodes/${h.f.items.plumber}/merge`, { survivorId: varnish }],
       ['POST', '/items', { topicId: h.f.topics.boatUpkeep, title: 'Planted' }],
       ['POST', '/topics', { areaId: h.f.areas.boat, title: 'Planted' }],
-      ['POST', `/items/${varnish}/steps`, { title: 'Planted' }],
-      ['PATCH', `/steps/${step.id}`, { title: 'Changed' }],
-      ['DELETE', `/steps/${step.id}`],
       ['DELETE', `/links/${link.id}`],
       ['POST', `/nodes/${h.f.items.plumber}/links`, { toKind: 'node', toRef: varnish }],
       ['POST', `/nodes/${h.f.items.plumber}/related`, { otherId: varnish }],
@@ -164,7 +161,7 @@ describe('a request marked as an agent\'s and a node marked private', () => {
     for (const agent of [h.agent, h.helper]) {
       expect(await refused(agent, 'POST', '/trash/empty')).toEqual(['POST /trash/empty', 403, 'forbidden']);
     }
-    expect((await h.user.call('POST', '/trash/empty')).status).toBe(200);
+    expect((await h.user.call('POST', '/trash/empty', { body: { nodeIds: [] } })).status).toBe(200);
   });
 });
 

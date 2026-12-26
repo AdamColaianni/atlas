@@ -33,7 +33,7 @@ data class ReadState<out T>(val data: T? = null, val error: EngineError? = null)
 private val PASSING = setOf("timeout", "connection_lost", "internal")
 private const val IDLE_KEPT = 50
 
-private val SLOW = setOf("findMatches", "findInboxMatches", "findScrubTargets", "search", "getWarnings")
+private val SLOW = setOf("findMatches", "findInboxMatches", "findScrubTargets", "search", "searchPage", "getWarnings")
 private const val LATE_MS = 400L
 
 /**

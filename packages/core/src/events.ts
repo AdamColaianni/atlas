@@ -721,20 +721,26 @@ export function getBatch(db: AtlasDb, batchId: string): Batch {
   return readBatch(db, parseInput(idSchema, batchId));
 }
 
+export const listBatchesOptionsSchema = z.object({
+  limit: z.number().int().min(1).max(1000).default(100),
+  /** How many of the newest to pass over first. */
+  offset: z.number().int().min(0).default(0),
+});
+
 /**
  * Batches, newest first. Batches started in the same millisecond come in the
  * order they were started: by the `seq` of the event that recorded each
  * start, which is the same on every copy of the log, where the ids of two
  * batches made in one millisecond sort at random.
  */
-export function listBatches(db: AtlasDb, options: { limit?: number } = {}): Batch[] {
-  const limit = parseInput(z.number().int().min(1).max(1000).default(100), options.limit);
+export function listBatches(db: AtlasDb, options: z.input<typeof listBatchesOptionsSchema> = {}): Batch[] {
+  const { limit, offset } = parseInput(listBatchesOptionsSchema, options);
   return selectRows(
     db,
     `SELECT ${BATCH_COLUMNS},
             (SELECT min(ev.seq) FROM events ev WHERE ev.entity = 'batches' AND ev.entity_id = b.id) AS start_seq
-     FROM batches b ORDER BY b.started_at DESC, start_seq DESC, b.id DESC LIMIT :limit`,
-    { limit },
+     FROM batches b ORDER BY b.started_at DESC, start_seq DESC, b.id DESC LIMIT :limit OFFSET :offset`,
+    { limit, offset },
   ).map(toBatch);
 }
 
@@ -767,6 +773,23 @@ function restoredPin(tx: Tx, event: AtlasEvent, row: Row): Row {
   if (node === undefined) throw conflict(event, 'was pinned to an area that has been removed');
   if (node['kind'] !== 'area') throw conflict(event, 'was pinned to an area that is no longer an area');
   return { ...row, area_id: node['id'] ?? null };
+}
+
+/**
+ * The stored `status` of a thought in the trash. The word is from before
+ * thoughts could be trashed: the column, its CHECK, and every event already
+ * in the log hold it, and a device writes the server's events into its rows
+ * as they are, so the stored word stays. `toThought` is where it becomes
+ * `trashed`; no read gives the stored word.
+ */
+export const TRASHED_THOUGHT = 'archived';
+
+/** The row values that put a thought in the trash. It is filed under nothing. */
+export const THOUGHT_IN_TRASH = { status: TRASHED_THOUGHT, resolution: TRASHED_THOUGHT } as const;
+
+/** Whether a row of `thoughts` held as JSON in an event is one in the trash, as SQL: 1 or 0. */
+export function thoughtInTrash(json: string): string {
+  return `(json_extract(${json}, '$.status') IS '${TRASHED_THOUGHT}')`;
 }
 
 /** Applies the inverse of one event, logging it as a new event. */
@@ -806,9 +829,9 @@ function invertEvent(tx: Tx, event: AtlasEvent): void {
       if (!UNDO_IGNORED.has(column) && current[column] !== after[column]) throw conflict(event, 'was changed');
     }
     if (table === 'thoughts') {
-      // Undo never removes a thought; undoing a capture archives it instead.
+      // Undo never removes a thought; undoing a capture moves it to the trash instead.
       // Only emptying the trash deletes thoughts.
-      const patch: Row = { status: 'archived', resolution: 'archived', node_id: null, step_id: null };
+      const patch: Row = { ...THOUGHT_IN_TRASH, node_id: null, step_id: null };
       keepThoughtPrivate(tx, current, patch);
       updateRow(tx, table, key, patch);
     } else {
@@ -842,7 +865,7 @@ function invertEvent(tx: Tx, event: AtlasEvent): void {
 }
 
 /**
- * A thought that leaves its node (back to the Inbox, or archived) keeps the
+ * A thought that leaves its node (back to the Inbox, or to the trash) keeps the
  * stricter of its own privacy and the node's, so it is never exposed by
  * being unfiled. Adds `privacy` to the patch when that makes it stricter.
  */
@@ -938,25 +961,58 @@ export function latestEventSeq(db: AtlasDb): number {
   return Number(selectRow(db, `SELECT COALESCE(max(seq), 0) AS seq FROM events`)?.['seq'] ?? 0);
 }
 
+export const listEventsForNodeOptionsSchema = z.object({ limit: z.number().int().min(1).max(5000).default(1000) });
+
 /**
  * The history of one node: changes to the node itself and to the steps,
  * thoughts, links, list entries, routine log, and attachments that belong to
- * it, oldest first.
+ * it, oldest first. For a thought filed under it now, that includes every
+ * change of its wording, those made before it was filed too, so each earlier
+ * wording is found with the node.
  */
 export function listEventsForNode(db: AtlasDb, nodeId: string, options: { limit?: number } = {}): AtlasEvent[] {
-  const id = parseInput(idSchema, nodeId);
-  const limit = parseInput(z.number().int().min(1).max(5000).default(1000), options.limit);
+  return readNodeEvents(db, [parseInput(idSchema, nodeId)], parseInput(listEventsForNodeOptionsSchema, options).limit);
+}
+
+/** The column that says which node a row belongs to, for each table a node's history is read from. */
+const NODE_COLUMN: Readonly<Record<string, string>> = {
+  nodes: 'id',
+  steps: 'item_id',
+  routine_log: 'item_id',
+  thoughts: 'node_id',
+  list_entries: 'node_id',
+  attachments: 'node_id',
+  links: 'from_node',
+};
+
+/** The nodes an event in a node's history belonged to, before and after the change. */
+export function nodesOfEvent(event: AtlasEvent): string[] {
+  const column = NODE_COLUMN[event.entity];
+  if (column === undefined) return [];
+  return [event.after?.[column], event.before?.[column]].filter((id): id is string => typeof id === 'string');
+}
+
+/**
+ * `listEventsForNode` for several nodes at once, whole when no limit is
+ * given: for `getNode`, whose newest events must not fall off the end, and
+ * which reads the nodes merged into one with it.
+ */
+export function readNodeEvents(db: AtlasDb, nodeIds: readonly string[], limit = -1): AtlasEvent[] {
+  // Bound one by one: with a single node, the usual case, each test is then a plain comparison.
+  const among = `IN (${nodeIds.map((_, n) => `:id${n}`).join(', ')})`;
   const owned = (column: string): string =>
-    `COALESCE(json_extract(after, '$.${column}'), json_extract(before, '$.${column}')) = :id
-     OR json_extract(before, '$.${column}') = :id`;
+    `COALESCE(json_extract(after, '$.${column}'), json_extract(before, '$.${column}')) ${among}
+     OR json_extract(before, '$.${column}') ${among}`;
   return selectRows(
     db,
     `SELECT ${EVENT_COLUMNS} FROM events e
-     WHERE (entity = 'nodes' AND entity_id = :id)
+     WHERE (entity = 'nodes' AND entity_id ${among})
         OR (entity IN ('steps', 'routine_log') AND (${owned('item_id')}))
         OR (entity IN ('thoughts', 'list_entries', 'attachments') AND (${owned('node_id')}))
         OR (entity = 'links' AND (${owned('from_node')}))
+        OR (entity = 'thoughts' AND entity_id IN (SELECT t.id FROM thoughts t WHERE t.node_id ${among})
+            AND json_extract(before, '$.text') <> json_extract(after, '$.text'))
      ORDER BY e.seq LIMIT :limit`,
-    { id, limit },
+    { ...Object.fromEntries(nodeIds.map((id, n) => [`id${n}`, id])), limit },
   ).map(toEvent);
 }

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { createItem, markDone, startBatch } from '@atlas/core';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { device, untilLive } from '../../../sync/src/test/harness.js';
 import { settle as settleTransport } from '../../../sync/src/test/server.js';
 import { useUndo } from '../data/hooks.js';
+import { facadeError } from '../facade/client.js';
 import { providers, renderView } from '../test/render.js';
 import { createSyncedWorld, made, type SyncedWorld } from '../test/world.js';
 import { useHistoryView, useWhatChangedView } from './changes.js';
@@ -84,6 +86,82 @@ describe('history', () => {
     ]);
     expect(view.data.chosen).toBeNull();
   });
+
+  it('reaches every older batch, a page at a time, below the ones already listed', async () => {
+    const { batchId } = await gardenWithAgentBatch();
+    for (let i = 1; i <= 210; i++) world.agentBatch(`Request ${i}`, () => undefined);
+    await world.settle();
+    const seen: (string[] | null)[] = [];
+    const view = await renderView(world.runtime, () => {
+      const now = useHistoryView();
+      seen.push(now.data?.batches.map((batch) => batch.id) ?? null);
+      return now;
+    });
+    const first = view.data.batches.map((batch) => batch.id);
+    expect(first).toHaveLength(100);
+    expect(view.data.batches[0]?.summary).toBe('Request 210');
+    expect(view.data.hasMore).toBe(true);
+
+    seen.length = 0;
+    // Pressed twice in one tick, it is one page.
+    await view.act((actions) => {
+      actions.loadMore();
+      actions.loadMore();
+    });
+    await view.until((data) => data.batches.length > 100);
+    expect(view.data.batches).toHaveLength(200);
+    expect(view.data.hasMore).toBe(true);
+    // At no moment did what was listed go away or change its order.
+    for (const ids of seen) expect(ids?.slice(0, 100)).toEqual(first);
+
+    await view.act((actions) => actions.loadMore());
+    await view.until((data) => !data.hasMore);
+    expect(view.data.batches).toHaveLength(211);
+    expect(view.data.batches.at(-1)).toMatchObject({ id: batchId, undone: false });
+
+    // The oldest opens and is undone by its id, in a view that lists only the newest.
+    const oldest = await renderView(world.runtime, () => useHistoryView(batchId));
+    expect(oldest.data.batches.some((batch) => batch.id === batchId)).toBe(false);
+    expect(oldest.data.chosen?.entries).toHaveLength(3);
+    expect((await oldest.act((actions) => actions.undoBatch(batchId))).ok).toBe(true);
+    expect(oldest.data.chosen?.undone).toBe(true);
+  }, 30_000);
+
+  it('keeps the list when an older page cannot be read, and reads it when asked again', async () => {
+    for (let i = 1; i <= 120; i++) world.agentBatch(`Request ${i}`, () => undefined);
+    await world.settle();
+    const view = await renderView(world.runtime, () => useHistoryView());
+    const read = world.facade.readByName.bind(world.facade);
+    let failing = true;
+    world.facade.readByName = (name, input) => (failing && name === 'listVisibleBatches' ? Promise.reject(facadeError('internal', 'No.')) : read(name, input));
+    await view.act((actions) => actions.loadMore());
+    expect(view.view.error?.code).toBe('internal');
+    expect(view.data.batches).toHaveLength(100);
+    expect(view.data.hasMore).toBe(true);
+    failing = false;
+    await view.act((actions) => actions.loadMore());
+    await view.until((data) => data.batches.length === 120);
+    expect(view.view.error).toBeNull();
+  }, 30_000);
+
+  it('gives every line of a batch that touched more things than one read of nodes takes, and all it added', async () => {
+    const { topicId } = await gardenWithAgentBatch();
+    // Made on another desktop, and sent here by the server: that many changes waiting to be sent from here would only slow the test.
+    const { server } = world;
+    const now = server.now();
+    const { id: batchId } = startBatch(server.db, 'agent:claude', 'Brought the old notes in', now);
+    for (let i = 1; i <= 510; i++) createItem(server.db, { actor: 'agent:claude', now, batchId }, { topicId, title: `Note ${i}` });
+    // The server sends what it holds with the next change.
+    server.runDirect('renameNode', { nodeId: topicId, title: 'Old notes' });
+    await world.settle();
+    const view = await renderView(world.runtime, () => useHistoryView(batchId));
+    await view.until((data) => data.chosen !== null);
+    expect(view.data.chosen?.entries).toHaveLength(510);
+    expect(view.data.chosen?.entries.at(-1)?.text).toBe('Created: “Note 510”');
+    // The area, the topic, the three items of the first batch, and these.
+    const week = await renderView(world.runtime, () => useWhatChangedView());
+    expect(week.data.counts.added).toBe(515);
+  }, 30_000);
 });
 
 describe('the undo affordance', () => {
@@ -150,10 +228,62 @@ describe('what changed', () => {
     expect(view.data.finished.map((entry) => entry.row.id)).toEqual(core.finished.map((change) => change.node.id));
   });
 
+  it('reaches every row of a section, a page at a time, below the ones listed, and leaves the other sections alone', async () => {
+    const { topicId } = await gardenWithAgentBatch();
+    const { server } = world;
+    const now = server.now();
+    const made = Array.from({ length: 12 }, (_, i) => createItem(server.db, { actor: 'user', now }, { topicId, title: `Note ${i + 1}`, itemType: 'task' }).id);
+    for (const nodeId of made) markDone(server.db, { actor: 'user', now }, { nodeId });
+    // The server sends what it holds with the next change.
+    server.runDirect('renameNode', { nodeId: topicId, title: 'Old notes' });
+    await world.settle();
+    const seen: (string[] | null)[] = [];
+    const view = await renderView(world.runtime, () => {
+      const week = useWhatChangedView({ pageSize: 5 });
+      seen.push(week.data?.added.map((entry) => entry.row.id) ?? null);
+      return week;
+    });
+    // The area, the topic, the three items of the first batch, and these.
+    expect(view.data.counts).toEqual({ added: 17, finished: 12, slipped: 0, agentBatches: 1 });
+    expect(view.data.hasMore).toEqual({ added: true, finished: true, slipped: false, agentBatches: false });
+    const first = view.data.added.map((entry) => entry.row.id);
+    expect(first).toHaveLength(5);
+
+    // A page that cannot be read leaves what is listed, and is read when asked for again.
+    const read = world.facade.readByName.bind(world.facade);
+    let failing = true;
+    world.facade.readByName = (name, input) => (failing && name === 'listChangesBetween' ? Promise.reject(facadeError('internal', 'No.')) : read(name, input));
+    seen.length = 0;
+    await view.act((actions) => actions.loadMore('added'));
+    expect(view.view.error?.code).toBe('internal');
+    expect(view.data.added).toHaveLength(5);
+    failing = false;
+    // Pressed twice in one tick, it is one page.
+    await view.act((actions) => {
+      actions.loadMore('added');
+      actions.loadMore('added');
+    });
+    await view.until((data) => data.added.length > 5);
+    expect(view.view.error).toBeNull();
+    expect(view.data.added).toHaveLength(10);
+    expect(view.data.finished).toHaveLength(5);
+    for (const ids of seen) expect(ids?.slice(0, 5)).toEqual(first);
+    await view.act((actions) => actions.loadMore('finished'));
+    await view.act((actions) => actions.loadMore('added'));
+    await view.act((actions) => actions.loadMore('added'));
+    await view.until((data) => !data.hasMore.added);
+    expect(new Set(view.data.added.map((entry) => entry.row.id)).size).toBe(17);
+    expect(view.data.finished).toHaveLength(10);
+    expect(view.data.hasMore.finished).toBe(true);
+    // There is nothing more to ask for.
+    await view.act((actions) => actions.loadMore('slipped'));
+    expect(view.data.slipped).toEqual([]);
+  }, 30_000);
+
   it('holds nothing about what is waiting to sync or what the copy is trying again', async () => {
     await gardenWithAgentBatch();
     const view = await renderView(world.runtime, () => useWhatChangedView());
-    expect(Object.keys(view.data).sort()).toEqual(['added', 'agentBatches', 'batches', 'counts', 'dropped', 'finished', 'possibleDuplicates', 'range', 'redirected', 'slipped']);
+    expect(Object.keys(view.data).sort()).toEqual(['added', 'agentBatches', 'batches', 'counts', 'dropped', 'finished', 'hasMore', 'possibleDuplicates', 'range', 'redirected', 'slipped']);
     expect(view.data).not.toHaveProperty('unapplied');
     expect(view.data).not.toHaveProperty('recent');
     expect(JSON.stringify(view.data)).not.toMatch(/"(pending|held|queued|failing|unapplied|retry)"/);
@@ -219,7 +349,7 @@ describe('what changed', () => {
     expect(view.data.dropped[0]?.text).toBe('A change to “Oil change” was not applied by the server.');
     expect(view.data.counts).toEqual({ added: view.data.added.length, finished: view.data.finished.length, slipped: view.data.slipped.length, agentBatches: view.data.agentBatches.length });
     // A line, and nothing to do about it: no action on the view retries or dismisses it.
-    expect(Object.keys(view.actions).sort()).toEqual(['undoBatch', 'undoOperation']);
+    expect(Object.keys(view.actions).sort()).toEqual(['loadMore', 'undoBatch', 'undoOperation']);
     phone.engine.stop();
     phone.db.close();
   });

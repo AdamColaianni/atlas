@@ -52,6 +52,11 @@ internal fun WindowBadge(row: Row) {
 }
 
 @Composable
+internal fun EntryNote(row: Row) {
+    row.entryNote?.takeIf { it.isNotBlank() }?.let { Space(4); Words(it) }
+}
+
+@Composable
 internal fun TaskRow(
     row: Row, today: Boolean = false, home: Boolean = true, typeLabel: Boolean = false,
     open: (() -> Unit)? = null, finish: (() -> Unit)? = null, remove: (() -> Unit)? = null,
@@ -86,6 +91,7 @@ internal fun TaskRow(
             if (routine != null) Words("${routine.rhythm} · " + (routine.lastDone?.let { "Last done $it" } ?: "Never done"), 13, colors.mute)
             val address = listOfNotNull(row.home.takeIf { home && it.isNotEmpty() }, row.progress)
             if (address.isNotEmpty()) { Space(2); Words(address.joinToString(" · "), 13, colors.mute) }
+            EntryNote(row)
             if (row.finished != null) { Space(2); Words("Finished ${row.finished}", 13, colors.done, 600) }
             else if (row.repeats > 0 || row.window != null || row.deadline != null && dueDate == null || row.waiting != null || row.pulledForward || row.onNext && !today) {
                 Space(4)
@@ -236,7 +242,7 @@ internal fun DoNextScreen(
                     }
                     it.entries.forEachIndexed { i, row ->
                         if (i > 0) Rule()
-                        if (ordering && shift != null) OrderLine(row.id, row.title, i, it.entries.size, shift)
+                        if (ordering && shift != null) OrderLine(row.id, row.title, i, it.entries.size, shift, row)
                         else TaskRow(row, today = true, open = open?.let { { it(row) } },
                             finish = { act(row, TaskAction.Finish) }, remove = { act(row, TaskAction.Remove) })
                     }
@@ -296,14 +302,14 @@ internal fun DoNextScreen(
 @Composable
 internal fun InboxScreen(
     state: View<List<InboxEntry>>, scroll: LazyListState, retry: () -> Unit,
-    place: (InboxEntry) -> Unit, archive: (InboxEntry) -> Unit, inspect: ((InboxEntry) -> Unit)? = null,
+    place: (InboxEntry) -> Unit, trash: (InboxEntry) -> Unit, inspect: ((InboxEntry) -> Unit)? = null,
 ) {
     val entries = (state as? View.Ready)?.data.orEmpty()
     WorkList(state, scroll, retry) {
         item {
             Title("Inbox")
             Space(6)
-            Words("Choose a home for each thought or archive it.", color = colors.mute)
+            Words("Place each thought or move it to Trash.", color = colors.mute)
             Space(10)
             Loaded(state, retry) {
                 Slice(true, it.isEmpty()) {
@@ -317,24 +323,21 @@ internal fun InboxScreen(
         itemsIndexed(entries, key = { _, entry -> entry.id }) { i, entry ->
             Slice(false, i == entries.lastIndex) {
                 Column(Modifier.fillMaxWidth().then(if (inspect != null) Modifier.clickable { inspect(entry) } else Modifier)
-                    .padding(horizontal = 16.dp, vertical = 7.dp)) {
+                    .padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Line(gap = 5) {
                         if (entry.private) Glyph(Mark.Lock, label = "Private", size = 16)
                         Words(if (entry.erased) "Scrubbed" else entry.text, weight = 500)
                     }
-                    entry.note?.let { Words(it, 13, colors.mute) }
-                    Space(5)
+                    ThoughtNote(entry.note)
+                    if (!entry.erased && entry.closest != null) {
+                        Space(3)
+                        Words("Closest · ${entry.closest}", 13, colors.mute)
+                    }
+                    Space(3)
                     Line(Modifier.fillMaxWidth(), 6) {
-                        // Both metadata lines fit beside the buttons, even if the match arrives late.
-                        Column(Modifier.weight(1f)) {
-                            Words(entry.captured, 12, colors.mute)
-                            if (!entry.erased) {
-                                val match = entry.closest?.let { "Closest · ${it.substringAfterLast("› ")}" }
-                                Words(match.orEmpty(), 13, colors.mute, lines = 1)
-                            }
-                        }
-                        Button("Archive") { archive(entry) }
-                        if (!entry.erased) Button("Place…", filled = true) { place(entry) }
+                        Words(entry.captured, 12, colors.mute, modifier = Modifier.weight(1f))
+                        Button("Move to Trash", Modifier.heightIn(min = 48.dp), danger = true) { trash(entry) }
+                        if (!entry.erased) Button("Place…", Modifier.heightIn(min = 48.dp), filled = true) { place(entry) }
                     }
                 }
             }

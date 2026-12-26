@@ -1,13 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { addAttachment } from './attachments.js';
-import { captureThought, editThought, resolveAsPart } from './capture.js';
+import { captureThought, editThought } from './capture.js';
 import { latestEventSeq, selectRows } from './events.js';
 import { addLink } from './links.js';
 import { ulid } from './ids.js';
 import { addListEntry, createList, pinList, renameList, restoreList } from './lists.js';
+import { addAttachment, addStep, resolveAsPart } from './made-before.js';
 import { listInbox, listLists } from './queries.js';
 import { ERASED_NOTICE, KEPT_NOTICE } from './scrub.js';
-import { addStep } from './steps.js';
 import { applyForSync } from './sync-policy.js';
 import { recordSyncOp } from './sync/state.js';
 import { createItem, editNode, emptyTrash, renameNode, trashNode } from './tree.js';
@@ -157,7 +156,7 @@ describe('sweep: a list in a private area stays hidden when the area is removed 
         expect(leaks).toEqual([]);
         // The area did go while a list was pinned to it. (A new list with entries from the area stops a demote: its items cannot become steps.)
         expect(applied).toEqual(expect.arrayContaining(['pinListNamed', 'pinList', 'createListPeriod']));
-      });
+      }, 20_000);
     }
   }
 

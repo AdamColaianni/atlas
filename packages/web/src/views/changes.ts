@@ -1,7 +1,8 @@
 import type { Batch, ChangeRow, DeviceRef, DroppedTargetKind, NodeView } from '@atlas/core/browser';
-import { useCallback, useMemo, useState } from 'react';
-import { SKIP, useRead, useRun } from '../data/hooks.js';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { SKIP, useRead, useReadMany, useRun } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
+import type { ReadSnapshot } from '../data/store.js';
 import { addDays, isDate, weekStart, type DateValue, type InstantValue } from '../format/dates.js';
 import { useRowContext } from './context.js';
 import { explained } from './refusals.js';
@@ -102,9 +103,11 @@ function batchLine(entry: HistoryEntry, nodes: Readonly<Record<string, NodeView 
 }
 
 export interface HistoryData {
-  /** Newest first. */
+  /** Newest first, as many as have been asked for (`actions.loadMore`). */
   readonly batches: readonly BatchCard[];
-  /** The batch asked for, with every operation in it, in the order they happened. */
+  /** There are batches older than the last one in `batches`. */
+  readonly hasMore: boolean;
+  /** The batch asked for, whether or not `batches` reaches back to it, with every operation in it, in the order they happened. */
   readonly chosen: (BatchCard & { readonly entries: readonly BatchLine[] }) | null;
 }
 
@@ -115,7 +118,16 @@ export interface HistoryActions {
   undoOperation(opId: string): Promise<RunOutcome<'undoOperation'>>;
 }
 
-export type HistoryView = ViewModel<HistoryData, HistoryActions>;
+export interface HistoryViewActions extends HistoryActions {
+  /**
+   * Adds the next older batches below the ones in `batches`. Those stay as
+   * they are while the older ones are read (the view is `refreshing`). After
+   * a failure, it tries again. It does nothing when `hasMore` is false.
+   */
+  loadMore(): void;
+}
+
+export type HistoryView = ViewModel<HistoryData, HistoryViewActions>;
 
 function useHistoryActions(): HistoryActions {
   const { run } = useRun();
@@ -128,32 +140,71 @@ function useHistoryActions(): HistoryActions {
   );
 }
 
+/** How many batches are listed at first, and how many more each `loadMore` adds. */
+export const BATCHES_PAGE = 100;
+
+/** The newest batches, a page at a time. While a longer list is on its way, the last one stays. */
+function useBatchPages(): { readonly batches: ReadSnapshot<readonly Batch[]>; readonly hasMore: boolean; loadMore(): void } {
+  const [limit, setLimit] = useState(BATCHES_PAGE);
+  // One more than is listed: whether it is there says whether there are older ones.
+  const asked = useRead('listVisibleBatches', { limit: limit + 1 });
+  const held = useRef({ limit, read: asked });
+  if (asked.data !== undefined || held.current.read.data === undefined) held.current = { limit, read: asked };
+  const { limit: listed, read } = held.current;
+  return useMemo(() => {
+    const hasMore = (read.data?.length ?? 0) > listed;
+    const data = read.data?.slice(0, listed);
+    return {
+      batches: read === asked ? { ...asked, data } : { ...asked, status: asked.status === 'error' ? 'error' : 'ready', data, refreshing: asked.status !== 'error' },
+      hasMore,
+      loadMore: () => {
+        if (!hasMore) return;
+        if (asked.status === 'error') asked.retry();
+        setLimit(listed + BATCHES_PAGE);
+      },
+    };
+  }, [asked, read, listed]);
+}
+
+/** The most ids one `getNodes` takes. */
+const NODES_AT_ONCE = 500;
+
 /** History as batches: agents' and the user's own. Give a batch id for what it changed. */
-export function useHistoryView(batchId: string | null = null, limit = 100): HistoryView {
+export function useHistoryView(batchId: string | null = null): HistoryView {
   const { context, reads } = useRowContext();
-  const batches = useRead('listVisibleBatches', { limit });
-  const events = useRead('listVisibleEvents', batchId === null ? SKIP : { batchId, limit: 5000 });
+  const { batches, hasMore, loadMore } = useBatchPages();
+  // Read by its id, so a batch older than the ones listed opens too.
+  const opened = useRead('getBatch', batchId === null ? SKIP : { batchId });
+  const events = useRead('listVisibleEvents', batchId === null ? SKIP : { batchId, all: true });
   // The batch's own record (its start, its undo) is its card, not something it changed.
   const entries = useMemo(
     () => (context === null || events.data === undefined ? [] : historyOf(events.data, context).filter((entry) => entry.changes.some((change) => change.entity !== 'batches'))),
     [context, events.data],
   );
   const named = useMemo(() => namedIn(entries), [entries]);
-  const nodes = useRead('getNodes', named.length === 0 ? SKIP : { ids: named, includeTrashed: true });
-  const actions = useHistoryActions();
-  return useMemo(
-    () =>
-      viewModel(batchId === null ? [...reads, batches] : [...reads, batches, events, ...(named.length === 0 ? [] : [nodes])], actions, (): HistoryData | null => {
-        if (context === null || batches.data === undefined) return null;
-        const cards = batches.data.map((batch) => batchCard(batch, context));
-        const card = batchId === null ? undefined : cards.find((one) => one.id === batchId);
-        return {
-          batches: cards,
-          chosen: card === undefined || events.data === undefined ? null : { ...card, entries: entries.map((entry) => batchLine(entry, nodes.data ?? {}, context)) },
-        };
-      }),
-    [reads, context, batches, events, entries, named, nodes, actions, batchId],
+  const nodes = useReadMany(
+    'getNodes',
+    useMemo(
+      () => Array.from({ length: Math.ceil(named.length / NODES_AT_ONCE) }, (_, run) => ({ ids: named.slice(run * NODES_AT_ONCE, (run + 1) * NODES_AT_ONCE), includeTrashed: true })),
+      [named],
+    ),
   );
+  const undo = useHistoryActions();
+  const actions = useMemo((): HistoryViewActions => ({ ...undo, loadMore }), [undo, loadMore]);
+  return useMemo(() => {
+    // An id that names no batch leaves `chosen` null; it is no failure of the list.
+    const unknown = opened.error?.code === 'not_found';
+    return viewModel(batchId === null ? [...reads, batches] : [...reads, batches, ...(unknown ? [] : [opened]), events, ...nodes], actions, (): HistoryData | null => {
+      if (context === null || batches.data === undefined) return null;
+      const byId: Record<string, NodeView | undefined> = Object.assign({}, ...nodes.map((read) => read.data));
+      return {
+        batches: batches.data.map((batch) => batchCard(batch, context)),
+        hasMore,
+        chosen:
+          opened.data === undefined || events.data === undefined ? null : { ...batchCard(opened.data, context), entries: entries.map((entry) => batchLine(entry, byId, context)) },
+      };
+    });
+  }, [reads, context, batches, hasMore, opened, events, entries, nodes, actions, batchId]);
 }
 
 // ---------------------------------------------------------- what changed
@@ -163,6 +214,18 @@ export interface ChangesRange {
   readonly from: string;
   readonly to: string;
 }
+
+/** How many rows each section lists at first, and how many more each `loadMore` adds to it. An import can add more than that in a week. */
+export const CHANGES_PAGE = 2000;
+
+/** The sections of "what changed" that are listed a page at a time. */
+export type ChangesSection = 'added' | 'finished' | 'slipped' | 'agentBatches';
+const CHANGES_SECTIONS: readonly ChangesSection[] = ['added', 'finished', 'slipped', 'agentBatches'];
+/** One value for each section. */
+export type BySection<T> = Readonly<Record<ChangesSection, T>>;
+
+const bySection = <T,>(value: (section: ChangesSection) => T): BySection<T> =>
+  Object.fromEntries(CHANGES_SECTIONS.map((section) => [section, value(section)])) as BySection<T>;
 
 /** How many days back the view covers when no range is given, today included. */
 export const CHANGES_DAYS = 7;
@@ -227,11 +290,23 @@ export interface WhatChangedData {
   readonly batches: readonly BatchCard[];
   /** Changes made here that the server did not keep, heard in the range, newest first: one quiet line each. */
   readonly dropped: readonly DroppedLine[];
-  /** How many entries each section holds, for the pill beside its heading. */
-  readonly counts: { readonly added: number; readonly finished: number; readonly slipped: number; readonly agentBatches: number };
+  /** How many entries each section has in all, those not listed yet included, for the pill beside its heading. */
+  readonly counts: BySection<number>;
+  /** The section has entries after the last one listed: `actions.loadMore(section)`. */
+  readonly hasMore: BySection<boolean>;
 }
 
-export type WhatChangedView = ViewModel<WhatChangedData, HistoryActions>;
+export interface WhatChangedActions extends HistoryActions {
+  /**
+   * Adds the next entries of one section below the ones it lists, and leaves
+   * the other sections as they are. What is listed stays while they are read
+   * (the view is `refreshing`). After a failure, it tries again. It does
+   * nothing when the section's `hasMore` is false.
+   */
+  loadMore(section: ChangesSection): void;
+}
+
+export type WhatChangedView = ViewModel<WhatChangedData, WhatChangedActions>;
 
 /** The week, Monday to Sunday, that lies `weeksBack` weeks before the one today is in. */
 export function weekRange(today: string, weeksBack = 0): ChangesRange {
@@ -274,6 +349,40 @@ export interface WhatChangedOptions {
   readonly range?: ChangesRange;
   /** How many recent batches to list. Default 20. */
   readonly batchLimit?: number;
+  /** How many rows each section lists at first, and how many more each `loadMore` adds. Default `CHANGES_PAGE`. */
+  readonly pageSize?: number;
+}
+
+/**
+ * The changes of some days, each section as long as has been asked for: one
+ * read with the longest section's limit, since core works out the whole range
+ * for any limit. While a longer one is on its way, the last one stays. Other
+ * days start from the first page.
+ */
+function useChangesPages(range: ChangesRange | null, pageSize: number) {
+  const key = JSON.stringify([range, pageSize]);
+  const [reached, setReached] = useState({ key, rows: bySection(() => pageSize) });
+  if (reached.key !== key) setReached({ key, rows: bySection(() => pageSize) });
+  const { rows } = reached;
+  const asked = useRead('listChangesBetween', range === null ? SKIP : { ...range, limit: Math.max(...Object.values(rows)) });
+  const held = useRef({ key, rows, read: asked });
+  if (asked.data !== undefined || held.current.key !== key || held.current.read.data === undefined) held.current = { key, rows, read: asked };
+  const { rows: listed, read } = held.current;
+  return useMemo(() => {
+    const { data } = read;
+    const totals = data?.totals;
+    const hasMore = bySection((section) => (totals?.[section] ?? 0) > listed[section]);
+    return {
+      changes: read === asked ? asked : { ...asked, status: asked.status === 'error' ? ('error' as const) : ('ready' as const), data, refreshing: asked.status !== 'error' },
+      listed,
+      hasMore,
+      loadMore: (section: ChangesSection) => {
+        if (!hasMore[section]) return;
+        if (asked.status === 'error') asked.retry();
+        setReached((last) => (last.key === key ? { key, rows: { ...last.rows, [section]: listed[section] + pageSize } } : last));
+      },
+    };
+  }, [asked, read, listed, key, pageSize]);
 }
 
 function changeEntry(change: ChangeRow, context: RowContext): ChangeEntry {
@@ -302,12 +411,13 @@ export function useWhatChangedView(options: WhatChangedOptions = {}): WhatChange
     if (from !== undefined && to !== undefined) return isDate(from) && isDate(to) && from <= to ? { from, to } : null;
     return today === null || !isDate(today) ? null : { from: addDays(today, -(CHANGES_DAYS - 1)), to: today };
   }, [from, to, today]);
-  const changes = useRead('listChangesBetween', range === null ? SKIP : range);
+  const { changes, listed, hasMore, loadMore } = useChangesPages(range, options.pageSize ?? CHANGES_PAGE);
   const droppedChanges = useRead('listDropped', range === null ? SKIP : range);
   const inbox = useRead('listInbox');
   const warnings = useRead('getWarnings');
   const batches = useRead('listVisibleBatches', { limit: options.batchLimit ?? 20 });
-  const actions = useHistoryActions();
+  const undo = useHistoryActions();
+  const actions = useMemo((): WhatChangedActions => ({ ...undo, loadMore }), [undo, loadMore]);
   return useMemo(
     () =>
       viewModel([...reads, changes, droppedChanges, inbox, warnings, batches], actions, (): WhatChangedData | null => {
@@ -316,10 +426,10 @@ export function useWhatChangedView(options: WhatChangedOptions = {}): WhatChange
         const { format } = context;
         return {
           range: { from: format.date(range.from), to: format.date(range.to) },
-          added: changes.data.added.map((change) => changeEntry(change, context)),
-          finished: changes.data.finished.map((change) => changeEntry(change, context)),
-          slipped: changes.data.slipped.map(({ node, endedOn }) => ({ row: rowOf(node, context), endedOn: format.date(endedOn) })),
-          agentBatches: changes.data.agentBatches.map((batch) => batchCard(batch, context)),
+          added: changes.data.added.slice(0, listed.added).map((change) => changeEntry(change, context)),
+          finished: changes.data.finished.slice(0, listed.finished).map((change) => changeEntry(change, context)),
+          slipped: changes.data.slipped.slice(0, listed.slipped).map(({ node, endedOn }) => ({ row: rowOf(node, context), endedOn: format.date(endedOn) })),
+          agentBatches: changes.data.agentBatches.slice(0, listed.agentBatches).map((batch) => batchCard(batch, context)),
           redirected: inbox.data.filter((thought) => thought.note !== null).map((thought) => thoughtCard(thought, context)),
           possibleDuplicates: warnings.data.possibleDuplicates.map(({ node, of }) => ({ kept: rowOf(node, context), of: rowOf(of, context) })),
           batches: batches.data.map((batch) => batchCard(batch, context)),
@@ -337,14 +447,10 @@ export function useWhatChangedView(options: WhatChangedOptions = {}): WhatChange
               text: change.title === null ? 'A change made here was not applied by the server.' : `A change to “${change.title}” was not applied by the server.`,
             }),
           ),
-          counts: {
-            added: changes.data.added.length,
-            finished: changes.data.finished.length,
-            slipped: changes.data.slipped.length,
-            agentBatches: changes.data.agentBatches.length,
-          },
+          counts: changes.data.totals,
+          hasMore,
         };
       }),
-    [reads, context, range, changes, droppedChanges, inbox, warnings, batches, actions],
+    [reads, context, range, changes, listed, hasMore, droppedChanges, inbox, warnings, batches, actions],
   );
 }

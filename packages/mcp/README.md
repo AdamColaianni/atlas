@@ -111,7 +111,7 @@ It lists the tools and walks one request in a batch: `overview`, `create`, `capt
 
 **Sessions.** Each MCP client session has its own agent name and its own batch. Several can be open at once (32 at most; the least recently used goes first). A session unused for 12 hours is closed, and the client starts a new one.
 
-**Batches.** Changes apply at once. `batch begin` opens a batch on the server (`POST /batches`); every change the session makes then carries `X-Atlas-Batch`, so the owner sees one summary and can undo the request in one step. A change made with no batch open starts an automatic one, which stays current until `batch end` or two minutes without a change. A named batch closes after 30 idle minutes. `batch end` and `batch show` read the batch back from the event log: counts by operation and the nodes it touched. `batch list` shows only the session's own batches: the same agent name from this desktop (`batch.device.id` equal to the id `GET /me` gives). The same agent name on another desktop is another writer. `batch undo` reverses one of the agent's own batches whole; the server refuses anyone else's with `forbidden`, and the tool's message says who made the batch, from which device, and that only the owner can undo it. If the owner undoes the current batch meanwhile, the server refuses further changes to it with `batch_closed`; the change then goes into a fresh automatic batch and the result says so (`batchNote`). The same happens, once per change, when the batch itself has become `not_found` because something it touched is hidden from agents, and when a change is `forbidden` because the desktop's token was replaced while the call ran. A `not_found` or `forbidden` about anything else leaves the batch open. A batch keeps taking changes after its own operations removed rows (a demote turns items into steps), and stays readable and undoable.
+**Batches.** Changes apply at once. `batch begin` opens a batch on the server (`POST /batches`); every change the session makes then carries `X-Atlas-Batch`, so the owner sees one summary and can undo the request in one step. A change made with no batch open starts an automatic one, which stays current until `batch end` or two minutes without a change. A named batch closes after 30 idle minutes. `batch end` and `batch show` read the batch back from the event log: counts by operation and the nodes it touched. `batch list` shows only the session's own batches: the same agent name from this desktop (`batch.device.id` equal to the id `GET /me` gives). The same agent name on another desktop is another writer. `batch undo` reverses one of the agent's own batches whole; the server refuses anyone else's with `forbidden`, and the tool's message says who made the batch, from which device, and that only the owner can undo it. If the owner undoes the current batch meanwhile, the server refuses further changes to it with `batch_closed`; the change then goes into a fresh automatic batch and the result says so (`batchNote`). The same happens, once per change, when the batch itself has become `not_found` because something it touched is hidden from agents, and when a change is `forbidden` because the desktop's token was replaced while the call ran. A `not_found` or `forbidden` about anything else leaves the batch open. A batch keeps taking changes after its own operations removed rows (a merge drops a link that would point at itself), and stays readable and undoable.
 
 **Privacy.** Core decides, on the server and on the copy alike. Hidden things do not appear, and a request that names one answers `not_found`, exactly as an id that does not exist. `private` means a change would reach something hidden inside or depending on a visible node. A visible node's dates counted from a hidden node are not shown. No tool can set privacy, empty the trash, change a setting other than the time zone, or remove an alias.
 
@@ -125,33 +125,32 @@ It lists the tools and walks one request in a batch: `overview`, `create`, `capt
 
 ## Tools
 
-26 tools. The whole `tools/list` response is about 24,000 characters (about 6,000 tokens); `host.test.ts` fails above 30 tools or 7,500 tokens.
+25 tools. The whole `tools/list` response is about 24,000 characters (about 6,000 tokens); `host.test.ts` fails above 30 tools or 7,500 tokens.
 
 | Tool | What it does |
 |---|---|
 | `overview` | Today, time zone, agent name, areas with counts and state, Inbox size, Do next, slipped count, current periods, open batch. Archived areas only on request, marked `archived`. Start here. |
 | `whats_next` | Do next, open windows, slipped, overdue and coming deadlines, flags ahead, starting soon, repeats, waiting. |
 | `tree` | One area's topics and their items. |
-| `get_node` | One node with body, fields, thoughts, steps, children, links, lists, recent history. |
+| `get_node` | One node with body, fields, thoughts, children, links both ways, lists, what was merged into it (`absorbed`), recent history. Checklist steps and attachments made before those were withdrawn are returned too; no tool makes or changes one. |
 | `search` | Full-text search with filters by level, type, status, area. |
 | `timeline` | Periods, flags, planned, finished, and deadlines between two dates. |
 | `settings` | Reads settings; sets the time zone. |
 | `inbox` | Unplaced thoughts, optionally with match candidates. |
 | `match` | Existing nodes a text may repeat; takes the agent's same-meaning candidates. |
 | `capture` | Stores up to 100 thoughts, each optionally placed in the same call. |
-| `place` | Resolves up to 200 Inbox thoughts: same, part, related, new, archive, or back to the Inbox. |
+| `place` | Resolves up to 200 Inbox thoughts: same, part (its text is added to the node's notes), related, new, or trash; or sends a placed or trashed one back to the Inbox. |
 | `create` | Creates an area, topic, or item, optionally with child topics or items. |
 | `edit` | Title, body, fields (only the keys sent change; null deletes a key), item type (a new type drops the old fields), default type, project flag, area kind, area state (`current` or `reference`). |
 | `move` | Moves and reorders up to 200 nodes. |
-| `reshape` | Promote, demote, or merge. Promoting a topic to an area moves its items, unchanged, into one new topic "General"; the result names the area, the General topic, and how many items moved. |
+| `reshape` | Promote, demote, or merge. Promoting a topic to an area moves its items, unchanged, into one new topic "General"; the result names the area, the General topic, and how many items moved. Demoting a topic to an item is refused (`not_simple`) while it holds items. |
 | `archive` | Archives or restores nodes, areas included. A restored area keeps its state. |
-| `steps` | Adds, ticks, unticks, or removes checklist steps. |
 | `link` | Adds a link, links two nodes as related, or removes a link. |
 | `schedule` | Sets or clears windows and deadlines of up to 100 nodes. |
 | `slip` | The decision a slipped node needs. |
 | `status` | Done, reopen, waiting, routine log, do again. |
 | `do_next` | Adds to or removes from Do next. |
-| `periods` | Lists, creates, edits, carries forward, or archives periods. |
+| `periods` | Lists, creates, edits, carries forward, archives, or restores periods. |
 | `lists` | Every list, or one list's entries (with inherited period entries). |
 | `list_edit` | Creates manual or rule lists; adds, removes, renames, archives, restores. |
 | `batch` | Begin, end, list, show, or undo a batch. list and undo cover only this agent's batches from this desktop. |

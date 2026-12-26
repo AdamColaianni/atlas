@@ -1,4 +1,4 @@
-import type { Attachment, ItemType, LinkKind, NodeDetail, NodeView, Period, WindowInput } from '@atlas/core/browser';
+import type { Attachment, ItemType, LinkKind, NodeDetail, NodeLinks, NodeView, Period, WindowInput } from '@atlas/core/browser';
 import { useMemo, useRef } from 'react';
 import { ITEM_TYPES } from '../core-values.js';
 import { useDeviceIdSet } from '../data/device.js';
@@ -10,6 +10,7 @@ import { actionResult, useNodeActions, type ActionResult, type NodeActions } fro
 import { useRowContext } from './context.js';
 import {
   DEFAULT_RHYTHM,
+  LEVEL_FIELDS,
   RHYTHM_LABELS,
   RHYTHMS,
   historyOf,
@@ -41,6 +42,12 @@ export interface LinkRow {
   readonly ref: string;
   /** The node at the other end, for a node or person link. */
   readonly node: NodeRow | null;
+  /**
+   * The same two nodes are linked the other way too (linked as related), so
+   * this link is in `outgoing` and its twin in `incoming`: a screen that
+   * shows both lists together shows one of them.
+   */
+  readonly mutual: boolean;
   /** What to show for it: the label, else the other node's title, else the target as stored. */
   readonly text: string;
   /**
@@ -54,6 +61,12 @@ export interface LinkRow {
     | { readonly kind: 'url'; readonly href: string | null }
     | { readonly kind: 'folder'; readonly path: string }
     | { readonly kind: 'other' };
+}
+
+/** A node's links both ways: `outgoing` lead from it, `incoming` come from another node (`node`). */
+export interface LinkRows {
+  readonly outgoing: readonly LinkRow[];
+  readonly incoming: readonly LinkRow[];
 }
 
 /** One answer to "when will you get to it?". */
@@ -153,7 +166,7 @@ export function useWindowChoices(): readonly WindowChoice[] {
  * a test reads every name core's source writes to `fields` and checks it is
  * here.
  */
-export const INTERNAL_FIELDS: ReadonlySet<string> = new Set(['waitingOn', 'wasTopic', 'wasArea', 'promotedFromTopic', 'promotedFromType']);
+export const INTERNAL_FIELDS: ReadonlySet<string> = new Set(['waitingOn', ...LEVEL_FIELDS]);
 
 /** One of a type's own fields, for showing and for the Edit details form. */
 export interface FieldDefinition {
@@ -216,6 +229,21 @@ export function linkAddressProblem(kind: 'url' | 'folder', address: string): str
   return text.startsWith('/') && text.length > 1 ? null : 'Enter the folder’s full path, starting with /.';
 }
 
+/** A node that was merged into the one shown. */
+export interface MergedRow {
+  /** Its name, type, window, and deadline (`row.title`, `row.itemType`, `row.window`, `row.deadline`), and where it was (`row.homeLabel`). Its address leads to the survivor. */
+  readonly row: NodeRow;
+  /** Its notes. They were also added to the survivor's. */
+  readonly body: string | null;
+  readonly fields: readonly FieldRow[];
+  /** Null when the log does not say. */
+  readonly mergedAt: InstantValue | null;
+  /** Its notes on lists the survivor was also on: the merge kept the survivor's entry and dropped these. */
+  readonly droppedEntries: readonly { readonly listTitle: string; readonly note: string | null }[];
+  /** Its links to nodes the survivor also linked to: the merge kept the survivor's link and dropped these. `other` is null when that node is gone or hidden. */
+  readonly droppedLinks: readonly { readonly label: string | null; readonly other: NodeRow | null }[];
+}
+
 export interface DetailData {
   readonly row: NodeRow;
   /** Set when the id asked for was merged into this node. */
@@ -267,14 +295,16 @@ export interface DetailData {
   readonly routineOffer: { readonly times: number } | null;
   /** Direct children: a topic's items, or an area's topics. */
   readonly children: readonly NodeRow[];
-  readonly links: { readonly outgoing: readonly LinkRow[]; readonly incoming: readonly LinkRow[] };
+  readonly links: LinkRows;
   /** Lists it is on, Do next among them. */
   readonly lists: readonly { readonly id: string; readonly title: string; readonly isDoNext: boolean; readonly note: string | null; readonly to: Route }[];
   /** For a relative window: the node it counts back from, when it can be seen. */
   readonly anchor: NodeRow | null;
-  /** A routine's log, newest first. */
+  /** Every time it was done as a routine, newest first. Kept, and here, when the item is no longer a routine. */
   readonly routineLog: readonly InstantValue[];
   readonly attachments: readonly Attachment[];
+  /** What was merged into it, latest first, as it was left: the name, fields, window, and deadline it had are nowhere else. */
+  readonly mergedFrom: readonly MergedRow[];
   /** The thoughts it came from, oldest first: the original, each repeat, each "part of". */
   readonly thoughts: readonly ThoughtCard[];
   /**
@@ -336,14 +366,51 @@ function fieldRow(definition: FieldDefinition, value: unknown, context: RowConte
   return { ...definition, value: value ?? null, text, display: definition.input === 'date' && text !== '' ? context.format.date(text).label : text };
 }
 
-/** The type's fields in the type's order, then whatever else is stored. `all`: fields with no value too. */
+/**
+ * The type's fields in the type's order, then whatever else is stored. `all`:
+ * fields with no value too. A topic that was an item keeps the fields its
+ * type had; they go by that type's labels.
+ */
 export function fieldRows(node: Pick<NodeView, 'itemType' | 'fields'>, context: RowContext, all: boolean): FieldRow[] {
-  const defined = node.itemType === null ? [] : (TYPE_FIELDS[node.itemType] ?? []);
+  const type = node.itemType ?? node.fields['promotedFromType'];
+  const defined = typeof type === 'string' && Object.hasOwn(TYPE_FIELDS, type) ? (TYPE_FIELDS[type as ItemType] ?? []) : [];
   const names = new Set(defined.map((one) => one.name));
   const extra = Object.keys(node.fields)
     .filter((name) => !names.has(name) && !INTERNAL_FIELDS.has(name) && !OWN_CONTROL.has(name))
     .map((name): FieldDefinition => ({ name, label: name, input: 'text' }));
   return [...defined, ...extra].map((definition) => fieldRow(definition, node.fields[definition.name], context)).filter((row) => all || row.text !== '');
+}
+
+function linkRow(link: { readonly id: string; readonly toKind: LinkKind; readonly label: string | null }, ref: string, other: NodeView | null, mutual: boolean, context: RowContext): LinkRow {
+  const node = other === null ? null : rowOf(other, context);
+  const kind = link.toKind;
+  return {
+    id: link.id,
+    kind,
+    label: link.label,
+    ref,
+    node,
+    mutual,
+    text: link.label ?? node?.title ?? ref,
+    open:
+      node !== null
+        ? { kind: 'node', to: node.to }
+        : kind === 'url'
+          ? { kind: 'url', href: safeHref(ref) }
+          : kind === 'folder'
+            ? { kind: 'folder', path: ref }
+            : { kind: 'other' },
+  };
+}
+
+/** A node's links as rows, for the detail, and for an area and its topics on the area page. */
+export function linkRows(links: NodeLinks, context: RowContext): LinkRows {
+  const to = new Set(links.outgoing.filter(({ link }) => link.toKind === 'node').map(({ target }) => target?.id));
+  const from = new Set(links.incoming.filter(({ link }) => link.toKind === 'node').map(({ source }) => source.id));
+  return {
+    outgoing: links.outgoing.map(({ link, target }) => linkRow(link, link.toRef, target, link.toKind === 'node' && target !== null && from.has(target.id), context)),
+    incoming: links.incoming.map(({ link, source }) => linkRow(link, link.fromNode, source, link.toKind === 'node' && to.has(source.id), context)),
+  };
 }
 
 function stateLabel(row: NodeRow): string {
@@ -428,25 +495,6 @@ export function useDetailView(nodeId: string | null): DetailView {
         const lastDone = view.routineLog[0];
         const lastDoneAt = lastDone === undefined ? null : format.instant(lastDone.doneAt);
         const candidate = warnings.data?.routineCandidates.find((entry) => entry.node.id === view.node.id);
-        const linkRow = (id: string, kind: LinkKind, label: string | null, ref: string, other: NodeView | null): LinkRow => {
-          const otherRow = other === null ? null : rowOf(other, context);
-          return {
-            id,
-            kind,
-            label,
-            ref,
-            node: otherRow,
-            text: label ?? otherRow?.title ?? ref,
-            open:
-              otherRow !== null
-                ? { kind: 'node', to: otherRow.to }
-                : kind === 'url'
-                  ? { kind: 'url', href: safeHref(ref) }
-                  : kind === 'folder'
-                    ? { kind: 'folder', path: ref }
-                    : { kind: 'other' },
-          };
-        };
         return {
           row,
           redirectedFrom: view.redirectedFrom,
@@ -475,10 +523,7 @@ export function useDetailView(nodeId: string | null): DetailView {
                 },
           routineOffer: candidate === undefined || declined.ids.has(view.node.id) || view.node.itemType === 'routine' ? null : { times: candidate.timesDoneAgain },
           children: view.children.map((child) => rowOf(child, context)),
-          links: {
-            outgoing: view.links.outgoing.map(({ link, target }) => linkRow(link.id, link.toKind, link.label, link.toRef, target)),
-            incoming: view.links.incoming.map(({ link, source }) => linkRow(link.id, link.toKind, link.label, link.fromNode, source)),
-          },
+          links: linkRows(view.links, context),
           lists: view.lists.map(({ list, entry }) => ({
             id: list.id,
             title: list.title,
@@ -489,6 +534,14 @@ export function useDetailView(nodeId: string | null): DetailView {
           anchor: view.anchor === null ? null : rowOf(view.anchor, context),
           routineLog: view.routineLog.map((entry) => format.instant(entry.doneAt)),
           attachments: view.attachments,
+          mergedFrom: view.mergedFrom.map(({ node: gone, mergedAt, droppedEntries, droppedLinks }) => ({
+            row: rowOf(gone, context),
+            body: gone.body,
+            fields: fieldRows(gone, context, false),
+            mergedAt: mergedAt === null ? null : format.instant(mergedAt),
+            droppedEntries: droppedEntries.map(({ list, entry }) => ({ listTitle: list.title, note: entry.note })),
+            droppedLinks: droppedLinks.map(({ link, other }) => ({ label: link.label, other: other === null ? null : rowOf(other, context) })),
+          })),
           thoughts: cards,
           erase: { available: erasable.length > 0, choices: erasable, only: cards.length === 1 && erasable.length === 1 ? (erasable[0]?.thought.id ?? null) : null },
           cameBack: { times: view.node.repeatCount, since: first === undefined ? null : format.instant(first.capturedAt) },

@@ -36,23 +36,29 @@ object ItemNodeReader : KSerializer<ItemNode> {
     }
 }
 
-@Serializable
-data class ItemLink(val id: String, val fromNode: String, val toKind: String, val toRef: String, val label: String? = null)
+// getNode and getAreaTree return the same links, including the node at the other end.
+typealias ItemLink = StoredLink
+typealias ItemLinkOut = LinkOut
+typealias ItemLinkIn = LinkIn
+typealias ItemLinks = NodeLinks
 
 @Serializable
-data class ItemLinkOut(val link: ItemLink, val target: Node? = null)
+data class MergedNode(
+    val node: Node, val mergedAt: String? = null,
+    val droppedEntries: List<ItemListed> = emptyList(), val droppedLinks: List<DroppedLink> = emptyList(),
+)
 
 @Serializable
-data class ItemLinkIn(val link: ItemLink)
+data class DroppedLink(val link: StoredLink, val other: Node? = null)
 
 @Serializable
-data class ItemLinks(val outgoing: List<ItemLinkOut>, val incoming: List<ItemLinkIn>)
+data class RoutineLogEntry(val doneAt: String)
 
 @Serializable
 data class ItemList(val title: String)
 
 @Serializable
-data class ItemListed(val list: ItemList)
+data class ItemListed(val list: ItemList, val entry: ListEntry)
 
 @Serializable
 data class ItemDevice(val name: String)
@@ -63,6 +69,7 @@ data class ItemEvent(
     val seq: Long, val at: String, val actor: String, val device: ItemDevice? = null, val batchId: String? = null,
     val opId: String, val op: String, val entity: String, val entityId: String,
     val before: JsonObject? = null, val after: JsonObject? = null,
+    val formerNodeId: String? = null,
 )
 
 @Serializable
@@ -70,6 +77,8 @@ data class ItemDetail(
     val node: ItemNode, val thoughts: List<Thought>, val links: ItemLinks, val lists: List<ItemListed>, val history: List<ItemEvent>,
     /** What its window counts back from. */
     val anchor: Node? = null,
+    val mergedFrom: List<MergedNode> = emptyList(),
+    val routineLog: List<RoutineLogEntry> = emptyList(),
 )
 
 @Serializable
@@ -110,9 +119,14 @@ internal object ItemQueries {
     /** By the ids asked for, at most 500; one that was merged away gives the node it went into. */
     fun nodes(ids: List<String>) = Query("getNodes", buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } }; put("includeTrashed", true) }, MapSerializer(String.serializer(), Node.serializer()))
     fun thought(id: String) = Query("getThought", buildJsonObject { put("thoughtId", id) }, Thought.serializer())
-    fun thoughtHistory(id: String) = Query("listVisibleEvents", buildJsonObject { put("entity", "thoughts"); put("entityId", id); put("limit", 500) }, ListSerializer(ItemEvent.serializer()))
+    const val HISTORY_PAGE = 5000
+    fun thoughtHistory(id: String, after: Long = 0, limit: Int = HISTORY_PAGE) = Query("listVisibleEvents", buildJsonObject {
+        put("entity", "thoughts"); put("entityId", id); put("limit", limit); put("afterSeq", after)
+    }, ListSerializer(ItemEvent.serializer()))
     fun batch(id: String) = Query("getBatch", buildJsonObject { put("batchId", id) }, ItemBatch.serializer())
-    fun batchHistory(id: String) = Query("listVisibleEvents", buildJsonObject { put("batchId", id); put("limit", 5000) }, ListSerializer(ItemEvent.serializer()))
+    fun batchHistory(id: String, after: Long = 0) = Query("listVisibleEvents", buildJsonObject {
+        put("batchId", id); put("limit", HISTORY_PAGE); put("afterSeq", after)
+    }, ListSerializer(ItemEvent.serializer()))
     fun tree(areaId: String) = Query("getAreaTree", buildJsonObject { put("areaId", areaId) }, ItemTree.serializer())
     fun traces(thoughtId: String) = Query("findScrubTargets", buildJsonObject { put("thoughtId", thoughtId) }, ListSerializer(ItemTrace.serializer()))
     val people = Query("listByType", buildJsonObject { put("itemType", "person") }, ListSerializer(Node.serializer()))

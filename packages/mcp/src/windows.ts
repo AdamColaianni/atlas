@@ -115,6 +115,17 @@ export async function periodId(call: Call, ref: string): Promise<string> {
   return (window as { periodId: string }).periodId;
 }
 
+/** The id of an archived period named by id or exact title, for restoring it. */
+export async function archivedPeriodId(call: Call, ref: string): Promise<string> {
+  const text = ref.trim();
+  const periods = await call.read<Period[]>('/periods', { includeArchived: true });
+  if (periods.some((period) => period.id === text)) return text;
+  const archived = periods.filter((period) => period.archivedAt !== null && period.title.toLowerCase() === text.toLowerCase());
+  if (archived.length > 1) throw invalid(`${archived.length} archived periods are titled "${text}". Use the period id.`);
+  if (archived[0]) return archived[0].id;
+  throw invalid(`No archived period is titled "${text}". List them with includeArchived.`);
+}
+
 export function nodeUrl(id: string, ...rest: string[]): string {
   return path('nodes', id, ...rest);
 }

@@ -68,9 +68,9 @@ internal fun ActionRow(content: @Composable FlowRowScope.() -> Unit) {
 @Composable
 internal fun TapIcon(
     icon: Mark, label: String, color: Color = colors.mute, background: Color = Color.Transparent,
-    enabled: Boolean = true, selected: Boolean? = null, click: () -> Unit,
+    enabled: Boolean = true, selected: Boolean? = null, size: Dp = target, click: () -> Unit,
 ) {
-    Box(Modifier.size(target).clip(control).background(background)
+    Box(Modifier.size(size).clip(control).background(background)
         .semantics { if (selected != null) this.selected = selected }
         .clickable(enabled, role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
         Glyph(icon, color, label = label)

@@ -24,7 +24,7 @@ In the app, the desktop's sidecar (the Node process beside the window) hosts the
 
 On the desktop's copy an agent can do everything the tools offer, connected or not, and also while sync is stopped (the token was revoked, or the server is behind this device). What it changes is in the window at once and goes out when the server is reached.
 
-What it cannot do, connected or not, is what it could never do: see or change a hidden thing, use the trash, set privacy, scrub, undo anyone else's batch, or change a setting other than the time zone.
+What it cannot do, connected or not, is what it could never do: see or change a hidden thing, trash anything but a thought from the Inbox, empty the trash, set privacy, scrub, undo anyone else's batch, or change a setting other than the time zone.
 
 What is different from calling the server directly:
 
@@ -53,42 +53,42 @@ The code is in `packages/mcp`; the details are in [its README](../packages/mcp/R
 
 ## Tools
 
-26 tools, kept small so the tool list costs about 6,000 tokens per session.
+25 tools, kept small so the tool list costs about 6,000 tokens per session.
 
 | Tool | What it does |
 |---|---|
 | `overview` | Today, time zone, agent name, areas with counts, Inbox size, Do next, slipped count, current periods, and the open batch. The starting point. |
 | `whats_next` | Do next, open windows, slipped, overdue and coming deadlines, flags ahead, what starts soon, repeats, and what is waiting. |
 | `tree` | One area's topics and their items. |
-| `get_node` | One node with its body, fields, thoughts, steps, children, links, lists, and recent history. |
+| `get_node` | One node with its body, fields, thoughts, children, links both ways, lists, what was merged into it (`absorbed`), and recent history. |
 | `search` | Full-text search, filtered by level, type, status, or area. |
 | `timeline` | Periods, flags, planned and finished work, and deadlines between two dates. |
 | `settings` | Reads the settings and sets the time zone. |
 | `inbox` | Unplaced thoughts, optionally with match candidates. |
 | `match` | Existing nodes a text may repeat; takes the agent's own same-meaning candidates. |
 | `capture` | Stores up to 100 thoughts, each optionally placed in the same call. |
-| `place` | Resolves up to 200 Inbox thoughts: same, part, related, new, archive, or back to the Inbox. |
+| `place` | Resolves up to 200 Inbox thoughts: same, part (its text is added to a node's notes), related, new, or trash; or sends a placed or trashed one back to the Inbox. |
 | `create` | Creates an area, topic, or item, optionally with child topics or items. |
 | `edit` | Changes a title, body, fields (only the keys sent; null deletes a key), item type, default type, project flag, or area kind or state (current or reference). |
 | `move` | Moves and reorders up to 200 nodes. |
-| `reshape` | Promotes, demotes, or merges. A topic promoted to an area puts all its items, unchanged, under one new topic named "General". |
+| `reshape` | Promotes, demotes, or merges. A topic promoted to an area puts all its items, unchanged, under one new topic named "General". A topic becomes an item only once its items are moved out. |
 | `archive` | Archives or restores nodes, areas included. A restored area keeps its state. |
-| `steps` | Adds, ticks, unticks, or removes checklist steps. |
 | `link` | Adds a link, links two nodes as related, or removes a link. |
 | `schedule` | Sets or clears the windows and deadlines of up to 100 nodes. Takes a week, a month, a single date, a period, someday, or a span such as "3 weeks before" a dated node. |
 | `slip` | Records the one decision a slipped node needs. |
 | `status` | Done, reopen, waiting, routine log, and do again. |
 | `do_next` | Adds to or removes from Do next. |
-| `periods` | Lists, creates, edits, carries forward, or archives periods. |
+| `periods` | Lists, creates, edits, carries forward, archives, or restores periods. |
 | `lists` | Every list, or one list's entries, including inherited period entries. |
 | `list_edit` | Creates manual or rule lists; adds, removes, renames, archives, and restores. |
 | `batch` | Begins, ends, lists, shows, or undoes a batch. |
 
 ## Rules
 
-1. Tools enforce the same structure as the apps: three levels and typed items. An agent can archive and restore. No tool moves things to the trash, empties the trash, or sets privacy.
+1. Tools enforce the same structure as the apps: three levels and typed items. An agent can archive and restore nodes, and move an Inbox thought to the trash and back. No tool moves a node to the trash, empties the trash, deletes a thought, or sets privacy.
 2. Each agent request is a batch with a summary and a single undo. A change made with no batch open starts one automatically. A batch takes changes only from the agent that started it, under the same name on the same desktop, and `batch undo` reverses one of the agent's own batches whole. An agent cannot undo anyone else's changes, and an agent with the same name on another desktop counts as someone else. The user can undo any batch from any of their devices. When the open batch can take no more of the agent's changes (the user undid it, something in it became hidden from agents, or the desktop's token was replaced), the change goes into a new batch and the result says so.
 3. Privacy decides what an agent can see. Any area, topic, item, or thought can be marked so that agents cannot read it, and a private area or topic hides everything inside it. Thoughts in the Inbox are readable unless marked. A hidden thing answers exactly as one that does not exist. Only the user can change a privacy setting.
 4. Matching by meaning comes from the connected agent. Atlas has no built-in model; a local model connects through these same tools.
 5. Every agent change is labeled in history with which agent made it and, separately, the desktop it came through.
 6. No tool can scrub. Only the user can.
+7. No tool makes or changes a checklist step or an attachment. Both were withdrawn. `get_node` still returns the ones made before, and `tree` counts an item's old steps.

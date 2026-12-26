@@ -292,7 +292,7 @@ export function InboxScreen(): ReactNode {
                       open its panel
                     </Link>{' '}
                     <Act label="Place" disabled={!thought.canPlace} run={() => capture.actions.beginFor(thought.id)} />
-                    <Act label="Archive" run={() => actions.archive(thought.id)} />
+                    <Act label="Archive" run={() => actions.trash(thought.id)} />
                     <Act label={thought.private ? 'Show to agents' : 'Hide from agents'} run={() => actions.setPrivate(thought.id, !thought.private)} />
                     <Act label="Scrub…" run={() => setScrubbing(scrubbing === thought.id ? null : thought.id)} />
                     <TextAct label="Reword" initial={thought.text} keep run={(text) => actions.edit(thought.id, text)} />
@@ -700,7 +700,7 @@ export function TrashScreen(): ReactNode {
               disabled={!sure || data.count === 0}
               run={() => {
                 setSure(false);
-                return actions.empty({ nodeIds: data.nodes.map((row) => row.id) });
+                return actions.empty({ nodeIds: data.nodes.map((row) => row.id), thoughtIds: [] });
               }}
             />
           </>

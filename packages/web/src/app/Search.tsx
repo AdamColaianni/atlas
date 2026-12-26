@@ -1,25 +1,29 @@
-import { useSearchView, useNavigation } from '../index.js';
+import { SEARCH_PAGE, useSearchView, useNavigation } from '../index.js';
 import { Card, Lock, Empty } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
-import { ReadStatus } from '../ui/feedback.js';
+import { usePaging } from './paging.js';
+import { ServerNote } from './NodeDetails.js';
 import { useRowKeys, useVisit } from './Rows.js';
 export default function Search() {
   const { route, select } = useNavigation(),
     query = route.name === 'search' ? route.query : '',
     view = useSearchView(query),
+    { data } = view,
+    { more, status } = usePaging(view, 'results'),
     visit = useVisit();
   useRowKeys(true, true);
   return (
     <>
       <h1>Search · {query}</h1>
-      <ReadStatus view={view} label="results" />
-      {view.data && (
-        <Card label="Search results" header={view.data.hits.length + ' results'}>
-          {view.data.hits.map((hit) => (
+      {status}
+      {data && (
+        <Card label="Search results" header={data.total + (data.total === 1 ? ' result' : ' results')}>
+          {data.hits.map((hit) => (
             <button data-cursor="" className="lineup entry" key={hit.key} onClick={() => (hit.row ? visit(hit.row) : select(hit.openId))}>
               <span>
                 {hit.private && <Lock label={hit.row?.privateLabel ?? undefined} />}
                 {hit.kind === 'thought' ? hit.thought.text : hit.matched === 'notes' ? hit.snippet.map((s) => s.text).join('') : hit.row.title}
+                {hit.kind === 'thought' && <ServerNote thought={hit.thought} />}
                 <span className="meta">
                   {hit.kindLabel}
                   {hit.archived && ' · Archived'} · {hit.where}
@@ -28,7 +32,8 @@ export default function Search() {
               <Icon name="right" />
             </button>
           ))}
-          {!view.data.hits.length && <Empty>No matches.</Empty>}
+          {data.hasMore && more('search-more', 'Show ' + Math.min(SEARCH_PAGE, data.total - data.hits.length) + ' more', view.actions.loadMore)}
+          {!data.hits.length && <Empty>No matches.</Empty>}
         </Card>
       )}
     </>

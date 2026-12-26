@@ -1,4 +1,4 @@
-import { getRow, insertRow, logRowAsIs, selectRows, updateRow, type AtlasDb, type Tx } from './events.js';
+import { TRASHED_THOUGHT, getRow, insertRow, logRowAsIs, selectRows, thoughtInTrash, updateRow, type AtlasDb, type Tx } from './events.js';
 import type { VisibilityRefs } from './privacy.js';
 import { erasedNote, SCRUBBED_MARK } from './scrub.js';
 import { EMPTIED_FILED_NOTE, EMPTIED_NOTE_KEPT, escapePattern, PART, withoutPlaces } from './sync-notes.js';
@@ -24,10 +24,13 @@ import type { Row } from './types.js';
  *   wording typed unseen into something that was already there: the new text.
  * - A thought filed there unseen: the thought itself goes back to the Inbox,
  *   with its files.
+ * - A note the server added unseen to a thought that goes, one in the trash
+ *   itself included: what was added, since it may hold typed text that is
+ *   nowhere else.
  * - A file attached unseen: its record moves to an Inbox thought.
  *
- * The same rule decides what is emptied at all (`trashedUnseen`): a node or
- * step another device put in the trash after the base was never seen there,
+ * The same rule decides what is emptied at all (`trashedUnseen`): a node,
+ * step, or thought another device put in the trash after the base was never seen there,
  * so it stays in the trash. And a note the server wrote on an Inbox thought
  * after the base, about something emptied, is kept, since it may hold typed
  * text that is nowhere else (`notesKeptUnseen`); it no longer names the place
@@ -56,32 +59,41 @@ const NONE: TrashRescue = { keptThoughts: new Set(), sentToInbox: 0 };
 
 /** The second line of every note: what happened to the place. It names nothing. */
 export const EMPTIED_NOTE = 'It was under something in the trash. The trash was emptied on another device that had not seen it.';
+/** The same, for what was added to a thought that was in the trash itself. */
+export const EMPTIED_THOUGHT_NOTE = 'The thought was in the trash. The trash was emptied on another device that had not seen this.';
 export { EMPTIED_FILED_NOTE, EMPTIED_NOTE_KEPT } from './sync-notes.js';
 
 /**
- * The trashed nodes and removed steps the emptying device never saw in the
- * trash: the last change that put each there is one it had not seen (another
+ * The trashed nodes, removed steps, and trashed thoughts the emptying device
+ * never saw in the trash: the last change that put each there is one it had not seen (another
  * device trashed it, or restored it and trashed it again, after the base).
  * They are not emptied; they stay in the trash for the device to see. One
  * that sits under something the device did see trashed still goes with it.
  * Empty when the change did not come from a device.
  */
-export function trashedUnseen(tx: Tx): { readonly nodes: ReadonlySet<string>; readonly steps: ReadonlySet<string> } {
+export function trashedUnseen(tx: Tx): {
+  readonly nodes: ReadonlySet<string>;
+  readonly steps: ReadonlySet<string>;
+  readonly thoughts: ReadonlySet<string>;
+} {
   const nodes = new Set<string>();
   const steps = new Set<string>();
-  if (tx.baseSeq === null) return { nodes, steps };
+  const thoughts = new Set<string>();
+  if (tx.baseSeq === null) return { nodes, steps, thoughts };
   const unseen = unseenEvents(tx.db, { base: tx.baseSeq, deviceId: tx.deviceId });
-  for (const [entity, column, into] of [
-    ['nodes', 'trashed_at', nodes],
-    ['steps', 'removed_at', steps],
+  const filled = (column: string) => (json: string) => `(json_extract(${json}, '$.${column}') IS NOT NULL)`;
+  for (const [entity, inTrash, into] of [
+    ['nodes', filled('trashed_at'), nodes],
+    ['steps', filled('removed_at'), steps],
+    ['thoughts', thoughtInTrash, thoughts],
   ] as const) {
     // In `seq` order, so the last change that put each one in the trash decides.
     for (const event of selectRows(
       tx.db,
       `SELECT e.entity_id, ${unseen.sql} AS unseen FROM events e
        WHERE e.entity = '${entity}' AND e.after IS NOT NULL
-         AND json_extract(e.after, '$.${column}') IS NOT NULL
-         AND (e.before IS NULL OR json_extract(e.before, '$.${column}') IS NULL)
+         AND ${inTrash('e.after')}
+         AND (e.before IS NULL OR NOT ${inTrash('e.before')})
        ORDER BY e.seq`,
       unseen.params,
     )) {
@@ -90,7 +102,7 @@ export function trashedUnseen(tx: Tx): { readonly nodes: ReadonlySet<string>; re
       else into.delete(id);
     }
   }
-  return { nodes, steps };
+  return { nodes, steps, thoughts };
 }
 
 /** A title in an address that nothing records any more: it left the log when what bore it was emptied earlier. */
@@ -377,6 +389,24 @@ export function rescueUnseen(
     return value === null ? null : { value, before };
   };
 
+  /**
+   * What unseen changes added to a thought's note that is still in it, in order. A note only grows, so each change
+   * added what stands after the note as it was; one that wrote the note anew holds all of it.
+   */
+  const noteAddedUnseen = (id: string): string[] => {
+    let added: string[] = [];
+    for (const event of logOf('thoughts', id)) {
+      if (event.after === null) continue;
+      const was = typeof event.before?.['note'] === 'string' ? event.before['note'] : '';
+      const now = typeof event.after['note'] === 'string' ? event.after['note'] : '';
+      if (was === now) continue;
+      const grew = now.startsWith(was);
+      if (!grew) added = [];
+      if (event.unseen) added.push(grew ? now.slice(was.length) : now);
+    }
+    return added.map((part) => part.trim()).filter((part) => part !== '' && part !== SCRUBBED_MARK);
+  };
+
   // Nodes that came under the emptied ones unseen (made, moved in, or merged in), with everything under them.
   const arrived = new Set<string>();
   for (const node of nodes) {
@@ -416,7 +446,12 @@ export function rescueUnseen(
   /** The node a piece of text sat on; with no node to judge by, private. */
   const onNode = (nodeId: unknown): VisibilityRefs => ({ nodes: typeof nodeId === 'string' ? [nodeId] : [''] });
   let sentToInbox = 0;
-  const toInbox = (typed: string, what: string, about: VisibilityRefs, details: readonly string[] = []): string => {
+  const toInbox = (
+    typed: string,
+    what: string,
+    about: VisibilityRefs,
+    { details = [], noteAbout = null, emptied = EMPTIED_NOTE }: { details?: readonly string[]; noteAbout?: string | null; emptied?: string } = {},
+  ): string => {
     sentToInbox++;
     const row = insertRow(tx, 'thoughts', {
       id: tx.newId(),
@@ -425,8 +460,8 @@ export function rescueUnseen(
       source: tx.actor.startsWith('agent:') ? 'agent' : 'app',
       status: 'inbox',
       privacy: privacyFor(about),
-      note: [`${what}.`, EMPTIED_NOTE, ...details].join('\n'),
-      note_about: null,
+      note: [`${what}.`, emptied, ...details].join('\n'),
+      note_about: noteAbout,
     });
     return String(row['id']);
   };
@@ -446,7 +481,7 @@ export function rescueUnseen(
     if (arrived.has(id)) {
       const typed = title === null ? body : body === null ? title : `${title}\n\n${body}`;
       const fields = fieldLines(fieldsOf(node['fields'])).map((line) => `Field ${line}`);
-      if (typed !== null) toInbox(typed, KIND_WORD[String(node['kind'])] ?? 'Something new', onNode(id), fields);
+      if (typed !== null) toInbox(typed, KIND_WORD[String(node['kind'])] ?? 'Something new', onNode(id), { details: fields });
       else if (fields.length > 0) toInbox(fields.join('\n'), 'Fields', onNode(id));
       continue;
     }
@@ -485,7 +520,7 @@ export function rescueUnseen(
     const ends: VisibilityRefs = { nodes: typedTarget ? ids(from) : [...ids(from), String(link['to_ref'])] };
     if (madeUnseen('links', id) || (typeof from === 'string' && arrived.has(from))) {
       const target = typedTarget ? text(link['to_ref']) : null;
-      if (target !== null) toInbox(target, 'A link', ends, label === null ? [] : [`Label: ${label}`]);
+      if (target !== null) toInbox(target, 'A link', ends, { details: label === null ? [] : [`Label: ${label}`] });
       else if (label !== null) toInbox(label, 'A label for a link', ends);
       continue;
     }
@@ -507,13 +542,16 @@ export function rescueUnseen(
   const noted = thoughts.filter(aboutGone).map((thought) => String(thought['id']));
   const notesUnseen = notesWrittenUnseen(tx, noted);
   const gone = notesUnseen.size === 0 ? () => null : goneAddresses(db, doomed);
+  /** What a thought that goes was in: the trash itself, or something there. */
+  const emptiedNoteFor = (thought: Row | undefined): string => (thought?.['status'] === TRASHED_THOUGHT ? EMPTIED_THOUGHT_NOTE : EMPTIED_NOTE);
   const keptThoughts = new Set<string>();
   for (const thought of thoughts) {
     const id = String(thought['id']);
     const nodeId = thought['node_id'];
     // The last change to where it is filed: unseen, and the emptying device never saw it there.
+    // One in the trash itself is filed nowhere: that the device saw it there was settled by `trashedUnseen`.
     let filedUnseen = madeUnseen('thoughts', id) || (typeof nodeId === 'string' && arrived.has(nodeId));
-    if (!filedUnseen) {
+    if (!filedUnseen && typeof nodeId === 'string') {
       for (const event of logOf('thoughts', id)) {
         if (event.after === null) continue;
         const moved = event.before === null || event.before['node_id'] !== event.after['node_id'] || event.before['step_id'] !== event.after['step_id'];
@@ -544,8 +582,22 @@ export function rescueUnseen(
       sentToInbox++;
       continue;
     }
+    const emptied = emptiedNoteFor(thought);
     const wording = typedUnseen('thoughts', id, 'text');
-    if (wording !== null && text(wording.value) !== null) toInbox(wording.value, 'A new wording for a thought', { thoughts: [id] });
+    if (wording !== null && text(wording.value) !== null) toInbox(wording.value, 'A new wording for a thought', { thoughts: [id] }, { emptied });
+    const noteAbout = thought['note_about'];
+    let added = noteAddedUnseen(id);
+    if (added.length > 0 && aboutGone(thought)) {
+      // It must not bring back the address of a place that is being erased with it.
+      const pattern = gone(String(thought['note']));
+      if (pattern !== null) added = added.map((part) => withoutPlaces(part, pattern));
+    }
+    if (added.length > 0) {
+      toInbox(added.join('\n\n'), 'A note on a thought', { thoughts: [id] }, {
+        noteAbout: typeof noteAbout === 'string' && !aboutGone(thought) ? noteAbout : null,
+        emptied,
+      });
+    }
   }
 
   for (const attachment of attachments) {
@@ -556,7 +608,8 @@ export function rescueUnseen(
     if (!madeUnseen('attachments', id) && !(typeof nodeId === 'string' && arrived.has(nodeId))) continue;
     // As private as what the file was attached to: the node, or the thought with where it is filed.
     const owner: VisibilityRefs = typeof nodeId === 'string' ? onNode(nodeId) : { thoughts: [typeof thoughtId === 'string' ? thoughtId : ''] };
-    const moved = toInbox(`File: ${String(attachment['filename'])}`, 'A file', owner);
+    const emptied = emptiedNoteFor(thoughts.find((thought) => thought['id'] === thoughtId));
+    const moved = toInbox(`File: ${String(attachment['filename'])}`, 'A file', owner, { emptied });
     updateRow(tx, 'attachments', { id }, { thought_id: moved, node_id: null });
   }
 

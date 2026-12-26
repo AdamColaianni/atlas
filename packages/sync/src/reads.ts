@@ -1,6 +1,7 @@
 import {
   assertCanSeeBatch,
   changesBetweenInputSchema,
+  filterVisibleBatches,
   findInboxMatches,
   findInboxMatchesInputSchema,
   findMatches,
@@ -38,6 +39,7 @@ import {
   listRepeats,
   listSlipped,
   listTrash,
+  listTrashedThoughts,
   listVisibleBatches,
   listVisibleEvents,
   listVisibleEventsForNode,
@@ -46,9 +48,13 @@ import {
   RuleError,
   search,
   searchInputSchema,
+  searchPage,
   timelineFlags,
   timelineInputSchema,
   type AtlasDb,
+  type AtlasEvent,
+  type Batch,
+  type ListEventsInput,
   type ReadOptions,
   type Viewer,
 } from '@atlas/core/browser';
@@ -99,6 +105,38 @@ const node = z.object({ nodeId: idSchema });
 const includeArchived = z.object({ includeArchived: z.boolean().optional() }).optional();
 const limit = z.object({ limit: z.number().int().min(1).optional() }).optional();
 
+/** The most events, and the most batches, one call of core's reads gives. */
+const EVENTS_PAGE = 5000;
+const BATCHES_AT_ONCE = 1000;
+
+/** Every event the filter keeps, in the order they happened, however many there are. */
+function everyVisibleEvent(ctx: ReadContext, filter: Omit<ListEventsInput, 'limit'>): AtlasEvent[] {
+  const found: AtlasEvent[] = [];
+  let afterSeq = filter.afterSeq ?? 0;
+  for (;;) {
+    const page = listVisibleEvents(ctx.db, { ...filter, afterSeq, limit: EVENTS_PAGE }, options(ctx));
+    found.push(...page);
+    const last = page.at(-1);
+    // A page is short only at the end, for an agent too.
+    if (last === undefined || page.length < EVENTS_PAGE) return found;
+    afterSeq = last.seq;
+  }
+}
+
+/**
+ * The newest batches, as many as are asked for. Core's read stops at
+ * `BATCHES_AT_ONCE` and cannot start further back, so a longer list is taken
+ * from the event that recorded each batch's start, in core's own order.
+ */
+function newestBatches(ctx: ReadContext, wanted: number | undefined): Batch[] {
+  if (wanted === undefined || wanted <= BATCHES_AT_ONCE) return listVisibleBatches(ctx.db, wanted === undefined ? {} : { limit: wanted }, options(ctx));
+  const starts = everyVisibleEvent(ctx, { entity: 'batches' })
+    .filter((event) => event.before === null)
+    .sort((a, b) => (a.at === b.at ? b.seq - a.seq : a.at < b.at ? 1 : -1))
+    .slice(0, wanted);
+  return filterVisibleBatches(ctx.db, ctx.viewer, starts.map((event) => getBatch(ctx.db, event.entityId)));
+}
+
 export const reads = {
   // The tree
   listAreas: read(none, (c) => listAreas(c.db, options(c))),
@@ -107,9 +145,12 @@ export const reads = {
   getNodes: read(getNodesInputSchema, (c, i) => getNodes(c.db, i, options(c))),
   listByType: read(listByTypeInputSchema, (c, i) => listByType(c.db, i, options(c))),
   listTrash: read(none, (c) => listTrash(c.db, options(c))),
+  listTrashedThoughts: read(none, (c) => listTrashedThoughts(c.db, options(c))),
   listRemovedSteps: read(none, (c) => listRemovedSteps(c.db, options(c))),
   listProjects: read(listProjectsInputSchema.optional(), (c, i) => listProjects(c.db, i ?? {}, options(c))),
   search: read(searchInputSchema, (c, i) => search(c.db, i, options(c))),
+  // The same hits, with how many there are in all.
+  searchPage: read(searchInputSchema, (c, i) => searchPage(c.db, i, options(c))),
   getWarnings: read(none, (c) => getWarnings(c.db, options(c))),
   // Capture
   listInbox: read(none, (c) => listInbox(c.db, options(c))),
@@ -138,13 +179,14 @@ export const reads = {
     listLists(c.db, { viewer: c.viewer, ...(i?.includeArchived !== undefined ? { includeArchived: i.includeArchived } : {}) }),
   ),
   // History
-  listVisibleEvents: read(listEventsInputSchema, (c, i) => listVisibleEvents(c.db, i, options(c))),
+  // `all`: every event the filter keeps, and `limit` says nothing. Without it, the oldest `limit` events.
+  listVisibleEvents: read(listEventsInputSchema.extend({ all: z.literal(true).optional() }), (c, { all, ...i }) =>
+    all === true ? everyVisibleEvent(c, i) : listVisibleEvents(c.db, i, options(c)),
+  ),
   listVisibleEventsForNode: read(node.extend({ limit: z.number().int().min(1).optional() }), (c, i) =>
     listVisibleEventsForNode(c.db, i.nodeId, i.limit !== undefined ? { limit: i.limit } : {}, options(c)),
   ),
-  listVisibleBatches: read(limit, (c, i) =>
-    listVisibleBatches(c.db, i?.limit !== undefined ? { limit: i.limit } : {}, options(c)),
-  ),
+  listVisibleBatches: read(limit, (c, i) => newestBatches(c, i?.limit)),
   // `getBatch` checks no reader itself (the HTTP route checks first), so this entry does.
   getBatch: read(z.object({ batchId: idSchema }), (c, i) => {
     assertCanSeeBatch(c.db, c.viewer, i.batchId);

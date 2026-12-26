@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { markDone, setWaiting } from './doing.js';
 import { listEvents } from './events.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
-import { addToDoNext } from './lists.js';
+import { addToDoNext, archiveList, restoreList } from './lists.js';
+import { demoteTopic } from './made-before.js';
 import { getDoNext, getList, getNode, getTimeline, listLists, listPeriods, listSlipped } from './queries.js';
 import {
   archivePeriod,
@@ -12,10 +13,12 @@ import {
   createPeriod,
   editPeriod,
   resolveSlip,
+  restorePeriod,
   setDeadline,
   setWindow,
 } from './time.js';
-import { archiveNode, createItem, demoteTopic, editNode, emptyTrash, mergeNodes, setProject, trashNode } from './tree.js';
+import { archiveNode, createItem, editNode, emptyTrash, mergeNodes, setProject, trashNode } from './tree.js';
+import { undoOperation } from './undo.js';
 
 describe('windows', () => {
   test('each kind of window stores consistent dates', () => {
@@ -129,6 +132,49 @@ describe('periods', () => {
     expect(listLists(f.db).some((list) => list.periodId === f.periods.summerTour)).toBe(false);
     expect(getNode(f.db, f.items.refreshVarnish).node.periodId).toBe(f.periods.summerTour);
     expect(ruleCode(() => archivePeriod(f.db, f.ctx, { periodId: f.periods.summerTour }))).toBe('is_archived');
+  });
+
+  /** Whether a period and its list are archived. */
+  function archived(f: ReturnType<typeof buildFixture>, periodId: string): { period: boolean; list: boolean } {
+    const period = listPeriods(f.db, { includeArchived: true }).find((entry) => entry.id === periodId);
+    const list = listLists(f.db, { includeArchived: true }).find((entry) => entry.periodId === periodId);
+    return { period: period?.archivedAt !== null, list: list?.archivedAt !== null };
+  }
+  const listOf = (f: ReturnType<typeof buildFixture>, periodId: string): string =>
+    listLists(f.db, { includeArchived: true }).find((entry) => entry.periodId === periodId)?.id ?? '';
+
+  test('restoring a period brings its list back with it, and undo puts both away again', () => {
+    const f = buildFixture();
+    const periodId = f.periods.summerTour;
+    expect(ruleCode(() => restorePeriod(f.db, f.ctx, { periodId }))).toBe('not_archived');
+    archivePeriod(f.db, f.ctx, { periodId });
+    expect(restorePeriod(f.db, f.ctx, { periodId }).archivedAt).toBeNull();
+    expect(archived(f, periodId)).toEqual({ period: false, list: false });
+    const restored = listEvents(f.db, { limit: 5000 }).findLast((event) => event.op === 'period.restore');
+    undoOperation(f.db, f.ctx, restored?.opId ?? '');
+    expect(archived(f, periodId)).toEqual({ period: true, list: true });
+    // The undo leaves the two archived together, so a restore still brings back both.
+    restorePeriod(f.db, f.ctx, { periodId });
+    expect(archived(f, periodId)).toEqual({ period: false, list: false });
+  });
+
+  test('a list archived by itself before its period stays archived when the period is restored', () => {
+    const f = buildFixture();
+    const periodId = f.periods.summerTour;
+    archiveList(f.db, f.at('2025-07-19T15:10:00Z'), { listId: listOf(f, periodId) });
+    archivePeriod(f.db, f.at('2025-07-19T15:20:00Z'), { periodId });
+    restorePeriod(f.db, f.at('2025-07-19T15:30:00Z'), { periodId });
+    expect(archived(f, periodId)).toEqual({ period: false, list: true });
+    restoreList(f.db, f.ctx, { listId: listOf(f, periodId) });
+    expect(archived(f, periodId)).toEqual({ period: false, list: false });
+  });
+
+  test("restoring an archived period's list brings the period back too", () => {
+    const f = buildFixture();
+    const periodId = f.periods.summerTour;
+    archivePeriod(f.db, f.ctx, { periodId });
+    restoreList(f.db, f.ctx, { listId: listOf(f, periodId) });
+    expect(archived(f, periodId)).toEqual({ period: false, list: false });
   });
 
   test('carrying a period forward moves everything unfinished in one step and counts the slips', () => {

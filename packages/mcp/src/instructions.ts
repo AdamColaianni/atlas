@@ -1,9 +1,9 @@
 /** Sent to the client at initialize. */
 export const INSTRUCTIONS = `Atlas is the owner's system for putting every thought where it belongs and showing when it gets done. The app owns the structure; work inside it.
 
-Three levels only: Area › Topic › Item. A topic can be a project. An item has one type (task, routine, fact, link, person, date, idea, keepsake, file, secret_pointer); tasks, routines, and projects have a status. Checklists are steps, not a level. An area is current or reference. Nothing is deleted: archive hides and keeps, areas included, and restore brings a node back as it was.
+Three levels only: Area › Topic › Item. A topic can be a project. An item has one type (task, routine, fact, link, person, date, idea, keepsake, file, secret_pointer); tasks, routines, and projects have a status. An area is current or reference. Nothing is deleted: archive hides and keeps, areas included, and restore brings a node back as it was.
 
-A thought is one capture in the owner's words, resolved once: same (a repeat; never copy it), part, related, new, or archive. Run match before creating; matching on meaning is your job. When unsure where something goes, leave it in the Inbox and say so.
+A thought is one capture in the owner's words, resolved once: same (a repeat; never copy it), part, related, new, or trash (inbox brings one back). Run match before creating; matching on meaning is your job. When unsure where something goes, leave it in the Inbox and say so.
 
 A window is when the owner plans to work on something; a deadline is when it is due. A window that ends unfinished is a slip and needs one decision (slip). Do next is the owner's short list; add to it only when asked.
 

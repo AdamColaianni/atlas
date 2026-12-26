@@ -1,7 +1,7 @@
 import type { ChangeNotice, ReadName } from '@atlas/sync';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { Facade } from '../facade/client.js';
-import { createWorld, type World } from '../test/world.js';
+import { createWorld, earlierStep, type World } from '../test/world.js';
 import { ENTITY_READS, HISTORY_READS, READ_NAMES, readsAffectedBy } from './affects.js';
 import { readKey, ReadStore } from './store.js';
 
@@ -24,6 +24,7 @@ describe('the refresh mapping', () => {
 
   test('knows every table an operation writes', () => {
     world = createWorld();
+    earlierStep(world, world.ids.items.raisedBed, 'Cut the boards to length');
     const tables = world.db.prepare(`SELECT DISTINCT entity FROM events`).all().map((row) => String(row['entity']));
     expect(tables.length).toBeGreaterThan(8);
     for (const table of tables) expect(ENTITY_READS, `no entry for ${table}`).toHaveProperty(table);
@@ -61,6 +62,8 @@ describe('no read goes stale', () => {
   test('every read that an operation changes is refreshed by its notice', async () => {
     world = createWorld();
     const { ids, facade } = world;
+    const screwFrame = earlierStep(world, ids.items.raisedBed, 'Screw the frame together');
+    const fillSoil = earlierStep(world, ids.items.raisedBed, 'Fill with soil');
     const read = (name: string, input?: unknown): Promise<unknown> => (facade.read as (name: string, input?: unknown) => Promise<unknown>)(name, input);
     const range = { from: '2027-01-01', to: '2027-08-31' };
     const watched: [ReadName, unknown][] = [
@@ -75,6 +78,7 @@ describe('no read goes stale', () => {
       ['listByType', { itemType: 'task' }],
       ['listByType', { itemType: 'date' }],
       ['listTrash', undefined],
+      ['listTrashedThoughts', undefined],
       ['search', { query: 'tomato' }],
       ['search', { query: 'boards' }],
       ['getWarnings', undefined],
@@ -126,16 +130,15 @@ describe('no read goes stale', () => {
       ['set a deadline', () => facade.run('setDeadline', { nodeId: ids.items.tomatoSeeds, deadline: '2027-03-01' })],
       ['move a period', () => facade.run('editPeriod', { periodId: ids.periods.spring, endDate: '2027-04-30' })],
       ['resolve a slip', () => facade.run('resolveSlip', { nodeId: ids.items.hoseSplitter, decision: { kind: 'someday' } })],
-      ['add a step', () => facade.run('addStep', { itemId: ids.items.raisedBed, title: 'Sand the boards' })],
-      ['tick a step', () => facade.run('tickStep', { stepId: ids.steps.screwFrame })],
-      ['remove a step', () => facade.run('removeStep', { stepId: ids.steps.fillSoil })],
-      ['put a step back', () => facade.run('restoreStep', { stepId: ids.steps.fillSoil })],
-      ['remove it again', () => facade.run('removeStep', { stepId: ids.steps.fillSoil })],
+      ['tick a step', () => facade.run('tickStep', { stepId: screwFrame })],
+      ['remove a step', () => facade.run('removeStep', { stepId: fillSoil })],
+      ['put a step back', () => facade.run('restoreStep', { stepId: fillSoil })],
+      ['remove it again', () => facade.run('removeStep', { stepId: fillSoil })],
       ['make a topic a project', () => facade.run('setProject', { topicId: ids.topics.tools, isProject: true })],
       ['capture a thought', () => facade.run('captureThought', { text: 'tomato seeds heat mat' })],
       ['resolve a thought as the same', () => facade.run('resolveAsSame', { thoughtId: ids.thoughts.seedsAgain, nodeId: ids.items.tomatoSeeds })],
       ['resolve a thought as new', () => facade.run('resolveAsNew', { thoughtId: ids.thoughts.bikeBell, as: { kind: 'item', topicId: ids.topics.maintenance } })],
-      ['archive a thought', () => facade.run('archiveThought', { thoughtId: ids.thoughts.askMaria })],
+      ['trash a thought', () => facade.run('trashThought', { thoughtId: ids.thoughts.askMaria })],
       ['add to Do next', () => facade.run('addToDoNext', { nodeId: ids.items.tomatoSeeds })],
       ['remove from Do next', () => facade.run('removeFromDoNext', { nodeId: ids.items.rearTire })],
       ['add a list entry', () => facade.run('addListEntry', { listId: ids.lists.errands, nodeId: ids.items.frontWheel })],
@@ -143,6 +146,9 @@ describe('no read goes stale', () => {
       ['set waiting', () => facade.run('setWaiting', { nodeId: ids.items.frontWheel, waitingOn: 'a truing stand' })],
       ['log a routine', () => facade.run('logRoutine', { itemId: ids.items.oilChain })],
       ['link two items', () => facade.run('linkRelated', { nodeId: ids.items.raisedBed, otherId: ids.items.rearTire })],
+      ['link two topics', () => facade.run('linkRelated', { nodeId: ids.topics.tools, otherId: ids.topics.toBuy })],
+      ['archive a period', () => facade.run('archivePeriod', { periodId: ids.periods.spring })],
+      ['bring it back', () => facade.run('restorePeriod', { periodId: ids.periods.spring })],
       ['add shorthand', () => facade.run('addAlias', { term: 'tom', expansion: 'tomato' })],
       ['change the Do next limit', () => facade.run('setSetting', { key: 'do_next_limit', value: 1 })],
       ['change the time zone', () => facade.run('setSetting', { key: 'timezone', value: 'Pacific/Auckland' })],

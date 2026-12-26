@@ -10,13 +10,14 @@ import {
   selectRows,
   updateRow,
   isDeviceCopy,
+  TRASHED_THOUGHT,
   type AtlasDb,
   type Tx,
 } from './events.js';
 import { descendantIds, dropFromDoNext, placeholders } from './internal.js';
 import { movePinnedLists } from './lists.js';
 import { positionBetween, positionsAfter } from './position.js';
-import { assertCanSeeContents } from './privacy.js';
+import { assertCanSeeContents, holdsHidden } from './privacy.js';
 import { eraseForOperation, forgetKeptInputs, maskNote, purgeFreedText, thoughtsWithNotesAbout } from './scrub.js';
 import { editable, replayAllows } from './sync-replay.js';
 import { notesKeptUnseen, rescueUnseen, trashedUnseen, writeKeptNote } from './trash-unseen.js';
@@ -33,6 +34,7 @@ import {
   refuseReservedFields,
   requireNode,
   requireUserForPrivacy,
+  resolveNodeId,
 } from './rows.js';
 import {
   DOABLE_ITEM_TYPES,
@@ -582,7 +584,6 @@ function notSimpleReason(tx: Tx, child: Row): string | null {
   if (child['privacy'] !== null) return 'it has its own privacy';
   if (child['relative_to'] !== null) return 'it has a window';
   if (child['archived_at'] !== null) return 'it is archived';
-  if (child['merged_into'] !== null) return 'it was merged into another item';
   if (Number(child['repeat_count']) > 0 || Number(child['slip_count']) > 0) return 'it has repeat or slip counts';
   const has = (sql: string): boolean => selectRow(tx.db, `${sql} LIMIT 1`, { id }) !== undefined;
   if (has(`SELECT 1 AS found FROM steps WHERE item_id = :id`)) return 'it has steps';
@@ -599,9 +600,12 @@ function notSimpleReason(tx: Tx, child: Row): string | null {
 }
 
 /**
- * Turns a topic into an item, the reverse of `promoteItem`. Its items become
- * the item's steps, keeping their ids. Refused when any of those items holds
- * more than a step can: anything beyond a title and a done mark.
+ * Turns a topic into an item, the reverse of `promoteItem`. Refused while the
+ * topic holds any item, archived and trashed ones too: they would become
+ * checklist steps, which nothing makes any more. Replayed from before that,
+ * its items become the item's steps, keeping their ids, unless one of them
+ * holds more than a step can: anything beyond a title and a done mark. An
+ * item that was merged away is no longer one of its items (`moveMergedAway`).
  */
 export function demoteTopic(db: AtlasDb, ctx: OperationContext, input: DemoteTopicInput): NodeView {
   const parsed = parseInput(demoteTopicInputSchema, input);
@@ -619,16 +623,65 @@ export function demoteTopic(db: AtlasDb, ctx: OperationContext, input: DemoteTop
   });
 }
 
+/** The rows under a topic, in order: its items, archived and trashed ones too, or those that were merged away. */
+function itemRows(tx: Tx, topicId: string, which: 'items' | 'merged away'): Row[] {
+  const merged = which === 'items' ? 'merged_into IS NULL' : 'merged_into IS NOT NULL';
+  return selectRows(tx.db, `SELECT * FROM nodes WHERE parent_id = :id AND ${merged} ORDER BY position, id`, { id: topicId });
+}
+
+/**
+ * What a refusal says of an item under a topic. The rows are read as stored,
+ * so this is where one hidden from the actor is refused by the container rule
+ * and never named.
+ */
+function namedChild(tx: Tx, topic: { readonly id: string; readonly title: string }, child: Row): { childId: string; title: string } {
+  const childId = String(child['id']);
+  if (hiddenNodeTest(tx.db, tx.viewer)(childId)) throw holdsHidden(topic);
+  return { childId, title: String(child['title']) };
+}
+
 /**
  * The first item under a topic that could not become a plain step, with the
  * reason, or null when every one can.
  */
-export function firstNotSimple(tx: Tx, topicId: string): { childId: string; title: string; reason: string } | null {
-  for (const child of selectRows(tx.db, `SELECT * FROM nodes WHERE parent_id = :id ORDER BY position, id`, { id: topicId })) {
+export function firstNotSimple(tx: Tx, topic: NodeView): { childId: string; title: string; reason: string } | null {
+  for (const child of itemRows(tx, topic.id, 'items')) {
     const reason = notSimpleReason(tx, child);
-    if (reason !== null) return { childId: String(child['id']), title: String(child['title']), reason };
+    if (reason !== null) return { ...namedChild(tx, topic, child), reason };
   }
   return null;
+}
+
+/**
+ * The first item that stops its topic from becoming an item, or null when
+ * the topic is empty. Always null for a replay, which still makes steps of
+ * the items (`withdrawn`).
+ */
+export function firstInTheWay(tx: Tx, topic: NodeView): { childId: string; message: string } | null {
+  if (replayAllows('withdrawn')) return null;
+  const [child] = itemRows(tx, topic.id, 'items');
+  if (child === undefined) return null;
+  const { childId, title } = namedChild(tx, topic, child);
+  return {
+    childId,
+    message: `it still holds "${title}". Move its items to another topic first; archived and trashed ones count too.`,
+  };
+}
+
+/**
+ * Moves the rows of items that were merged away out of a topic that is about
+ * to become an item, since no item can sit under it then. Each goes to the
+ * topic its survivor is in, so undoing the merge later brings it back there
+ * as an item. When the survivor is no item any more, it goes to the topic the
+ * new item goes into.
+ */
+function moveMergedAway(tx: Tx, topic: NodeView, destination: NodeView): void {
+  for (const row of itemRows(tx, topic.id, 'merged away')) {
+    const { childId: id } = namedChild(tx, topic, row);
+    const survivor = getRow(tx.db, 'nodes', { id: resolveNodeId(tx.db, id) });
+    const parentId = survivor?.['kind'] === 'item' ? String(survivor['parent_id']) : destination.id;
+    updateRow(tx, 'nodes', { id }, { parent_id: parentId, position: positionFor(nodeSiblings(tx.db, parentId), 'end') });
+  }
 }
 
 export function demoteTopicIn(
@@ -645,19 +698,24 @@ export function demoteTopicIn(
     throw new Error('A list is pinned to a topic, which should not happen.');
   }
 
-  const children = selectRows(tx.db, `SELECT * FROM nodes WHERE parent_id = :id ORDER BY position, id`, {
-    id: topic.id,
-  });
-  for (const child of children) {
-    const reason = notSimpleReason(tx, child);
-    if (reason !== null) {
-      throw new RuleError(
-        'not_simple',
-        `"${topic.title}" cannot become an item: "${String(child['title'])}" would lose something as a step (${reason}).`,
-        { nodeId: topic.id, childId: String(child['id']), reason },
-      );
-    }
+  const children = itemRows(tx, topic.id, 'items');
+  const inTheWay = firstInTheWay(tx, topic);
+  if (inTheWay !== null) {
+    throw new RuleError('not_simple', `"${topic.title}" cannot become an item: ${inTheWay.message}`, {
+      nodeId: topic.id,
+      childId: inTheWay.childId,
+    });
   }
+  const blocker = firstNotSimple(tx, topic);
+  if (blocker !== null) {
+    const { childId, title, reason } = blocker;
+    throw new RuleError('not_simple', `"${topic.title}" cannot become an item: "${title}" would lose something as a step (${reason}).`, {
+      nodeId: topic.id,
+      childId,
+      reason,
+    });
+  }
+  moveMergedAway(tx, topic, destination);
 
   const childThoughts = new Map<string, string[]>();
   for (const child of children) {
@@ -924,8 +982,10 @@ export const emptyTrashInputSchema = z
      * so something trashed on another device a moment earlier is not.
      */
     nodeIds: z.array(idSchema).max(10_000).optional(),
-    /** The removed steps the device showed. Given (or `nodeIds` given), only these removed steps go. */
+    /** The removed steps the device showed. Once any of the three is given, only the removed steps named here go. */
     stepIds: z.array(idSchema).max(10_000).optional(),
+    /** The trashed thoughts the device showed. Once any of the three is given, only the trashed thoughts named here go. */
+    thoughtIds: z.array(idSchema).max(10_000).optional(),
   })
   .strict();
 export type EmptyTrashInput = z.input<typeof emptyTrashInputSchema>;
@@ -933,7 +993,7 @@ export type EmptyTrashInput = z.input<typeof emptyTrashInputSchema>;
 export interface EmptyTrashResult {
   readonly nodes: number;
   readonly steps: number;
-  /** Thoughts filed under what was removed, deleted with it. */
+  /** Thoughts deleted: those in the trash themselves, and those filed under what was removed. */
   readonly thoughtsDeleted: number;
   /**
    * Inbox thoughts written or sent back because the device that emptied the
@@ -947,8 +1007,8 @@ export interface EmptyTrashResult {
  * The thoughts that go with the removed nodes and steps: every thought filed
  * under a removed node (its original capture, each repeat, each "part of"),
  * and every thought that became a removed step. They are deleted with what
- * they were filed under; this is the one
- * place that says which thoughts go, and the only operation that deletes a
+ * they were filed under. Besides these only the thoughts in the trash
+ * themselves go, and emptying the trash is the only operation that deletes a
  * thought. Thoughts in the Inbox and thoughts filed elsewhere stay.
  */
 function thoughtsGoingWith(tx: Tx, nodeIds: readonly string[], stepIds: readonly string[]): string[] {
@@ -963,8 +1023,8 @@ function thoughtsGoingWith(tx: Tx, nodeIds: readonly string[], stepIds: readonly
 
 /**
  * The one operation that removes rows: trashed nodes with everything under
- * and merged into them, removed steps, and the thoughts filed under them
- * (`thoughtsGoingWith`). It cannot be undone, and the text of everything it
+ * and merged into them, removed steps, the thoughts filed under them
+ * (`thoughtsGoingWith`), and trashed thoughts. It cannot be undone, and the text of everything it
  * removes leaves the event log too (`eraseForOperation`): every stored event
  * about a removed row keeps its place in history with its text replaced by
  * the mark, its own events included. A thought kept whose note was about a
@@ -974,8 +1034,8 @@ function thoughtsGoingWith(tx: Tx, nodeIds: readonly string[], stepIds: readonly
  * server's events (`applyServerEvents`), because a device's own run may be
  * taken back out and run again before the server has answered.
  *
- * With `nodeIds` or `stepIds`, only what is named and still in the trash
- * goes; without either, everything in the trash goes.
+ * With `nodeIds`, `stepIds`, or `thoughtIds`, only what is named and still in
+ * the trash goes; without any of them, everything in the trash goes.
  *
  * It deletes only what was seen in the trash on the device that emptied it.
  * When the operation comes from a device (the context's `baseSeq`):
@@ -994,7 +1054,7 @@ export function emptyTrash(db: AtlasDb, ctx: OperationContext, input: EmptyTrash
     if (!isUserActor(tx.actor) || tx.viewer !== 'user') {
       throw new RuleError('forbidden', 'Only the user can empty the trash. It is the one change that cannot be undone.');
     }
-    const chosen = parsed.nodeIds !== undefined || parsed.stepIds !== undefined;
+    const chosen = parsed.nodeIds !== undefined || parsed.stepIds !== undefined || parsed.thoughtIds !== undefined;
     // What the emptying device never saw in the trash stays there (none, for a change that is not a device's).
     const notSeen = trashedUnseen(tx);
     // Everything in the trash that the device saw there: each trashed node, with what is under it.
@@ -1035,7 +1095,12 @@ export function emptyTrash(db: AtlasDb, ctx: OperationContext, input: EmptyTrash
       .filter((row) => doomed.has(String(row['item_id'])) || !notSeen.steps.has(String(row['id'])))
       .map((row) => String(row['id']));
 
-    const going = thoughtsGoingWith(tx, [...doomed], steps);
+    const namedThoughts = new Set(parsed.thoughtIds ?? []);
+    const trashedThoughts = selectRows(tx.db, `SELECT id FROM thoughts WHERE status = '${TRASHED_THOUGHT}' ORDER BY id`)
+      .map((row) => String(row['id']))
+      .filter((id) => !notSeen.thoughts.has(id) && (!chosen || namedThoughts.has(id)));
+    // A trashed thought is filed under nothing, so no thought is in both.
+    const going = [...thoughtsGoingWith(tx, [...doomed], steps), ...trashedThoughts];
     // Before anything is removed: the notes the emptying device had not seen, about what is going, are kept
     // without the place's address, and what else it had not seen goes to the Inbox.
     const keptNotes = notesKeptUnseen(tx, thoughtsWithNotesAbout(tx.db, [...doomed, ...steps]), { nodes: [...doomed], steps });

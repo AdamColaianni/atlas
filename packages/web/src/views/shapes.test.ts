@@ -1,11 +1,11 @@
-import { resolveSlipInputSchema } from '@atlas/core';
+import { resolveSlipInputSchema, SCRUBBED_MARK } from '@atlas/core';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createWorld, made, type World } from '../test/world.js';
 import { INTERNAL_FIELDS } from './detail.js';
-import { OPERATION_LABELS } from './shapes.js';
+import { OPERATION_LABELS, historyOf, type RowContext } from './shapes.js';
 
 let world: World | undefined;
 afterEach(() => {
@@ -119,7 +119,9 @@ describe('the labels for recorded operations', () => {
   it('has a label for every operation core records, and none for one it does not', () => {
     const { names } = recordedNames();
     expect([...names].filter((name) => OPERATION_LABELS[name] === undefined).sort()).toEqual([]);
-    expect(Object.keys(OPERATION_LABELS).filter((name) => !names.has(name)).sort()).toEqual([]);
+    // A log from before thoughts could be trashed still holds this one.
+    const retired = ['thought.resolve.archived'];
+    expect(Object.keys(OPERATION_LABELS).filter((name) => !names.has(name)).sort()).toEqual(retired);
     for (const label of Object.values(OPERATION_LABELS)) expect(label.trim()).not.toBe('');
   });
 
@@ -159,5 +161,33 @@ describe('the fields core keeps for itself', () => {
     const promoted = Object.keys((await facade.read('getNode', { nodeId: topic.id })).node.fields);
     expect(promoted.length).toBeGreaterThan(1);
     expect(promoted.filter((name) => !INTERNAL_FIELDS.has(name))).toEqual(['size']);
+  });
+});
+
+/** An edit says in history what the text was before it, and nothing brings back what a scrub erased. */
+describe('the earlier wording in history', () => {
+  it('has both sides of a rename, of edited notes and fields, and of a reworded thought, and only the mark after a scrub', async () => {
+    world = createWorld();
+    const { ids, runtime, facade } = world;
+    const nodeId = ids.items.raisedBed;
+    const title = (await facade.read('getNode', { nodeId })).node.title;
+    made(await runtime.run('renameNode', { nodeId, title: 'Build the cedar bed' }));
+    made(await runtime.run('editNode', { nodeId, fields: { wood: 'cedar' } }));
+    made(await runtime.run('editNode', { nodeId, fields: { wood: 'larch' } }));
+    const { thought } = made(await runtime.run('captureThought', { text: 'the gate code is 4417', matchLimit: 0 }));
+    made(await runtime.run('editThought', { thoughtId: thought.id, text: 'the gate code is 9020' }));
+    made(await runtime.run('resolveAsSame', { thoughtId: thought.id, nodeId }));
+
+    const context = { format: { instant: (at: string) => at } } as unknown as RowContext;
+    const wording = async () => historyOf((await facade.read('getNode', { nodeId })).history, context).flatMap((entry) => entry.wording);
+    const before = await wording();
+    expect(before).toContainEqual({ entity: 'nodes', entityId: nodeId, what: 'title', field: null, before: title, after: 'Build the cedar bed' });
+    expect(before).toContainEqual({ entity: 'nodes', entityId: nodeId, what: 'field', field: 'wood', before: 'cedar', after: 'larch' });
+    expect(before).toContainEqual({ entity: 'thoughts', entityId: thought.id, what: 'thought', field: null, before: 'the gate code is 4417', after: 'the gate code is 9020' });
+
+    made(await runtime.run('scrubThought', { thoughtId: thought.id }));
+    await world.settle();
+    const words = (await wording()).filter((change) => change.entity === 'thoughts').flatMap((change) => [change.before, change.after]);
+    expect(words.filter((text) => text !== SCRUBBED_MARK)).toEqual([]);
   });
 });

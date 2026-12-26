@@ -69,6 +69,52 @@ describe('emptying it', () => {
     return outcome;
   };
 
+  it('mixes thoughts and nodes by time trashed, newest first', async () => {
+    world.now = new Date('2027-03-10T15:01:00Z');
+    await run('trashThought', { thoughtId: world.ids.thoughts.bikeBell });
+    world.now = new Date('2027-03-10T15:02:00Z');
+    await run('trashNode', { nodeId: world.ids.items.shears });
+    await openShell({ world, at: { name: 'trash' } });
+    const deleted = within(screen.getByRole('region', { name: 'Deleted' }));
+    expect(deleted.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Restore Pruning shears are in the shed drawer',
+      'Restore to the Inbox · new bell for the bike',
+      'Restore Old seed catalog order',
+    ]);
+  });
+
+  it('empties the listed thoughts and nodes together, leaving later arrivals and restored thoughts alone', async () => {
+    const { bikeBell, askMaria, seedsAgain } = world.ids.thoughts;
+    await run('trashThought', { thoughtId: bikeBell });
+    await run('trashThought', { thoughtId: askMaria });
+    await openShell({ world, at: { name: 'trash' } });
+    click('Empty trash');
+    expect(dialog().textContent).toContain('All 3 listed entries (including 2 thoughts)');
+    await run('returnThoughtToInbox', { thoughtId: askMaria });
+    await run('trashThought', { thoughtId: seedsAgain });
+    expect(dialog().textContent).toContain('All 2 listed entries (including 1 thought)');
+    fireEvent.click(confirm());
+    await noDialog();
+    expect(await titles()).toEqual([]);
+    expect((await world.facade.read('listTrashedThoughts')).map((row) => row.id)).toEqual([seedsAgain]);
+    expect((await world.facade.read('getThought', { thoughtId: askMaria })).status).toBe('inbox');
+    await expect(world.facade.read('getThought', { thoughtId: bikeBell })).rejects.toThrow();
+  });
+
+  it('can empty just a scrubbed thought', async () => {
+    const thoughtId = world.ids.thoughts.bikeBell;
+    await run('restoreNode', { nodeId: world.ids.items.seedCatalog });
+    await run('scrubThought', { thoughtId });
+    await run('trashThought', { thoughtId });
+    await openShell({ world, at: { name: 'trash' } });
+    expect(screen.getByText('scrubbed')).toBeTruthy();
+    click('Empty trash');
+    expect(dialog().textContent).toContain('The listed thought will be permanently deleted');
+    fireEvent.click(confirm());
+    await screen.findByText('Trash is empty');
+    expect(await world.facade.read('listTrashedThoughts')).toEqual([]);
+  });
+
   it.each([false, true])('removes what was listed when it was asked for, less what was restored since (phone: %s)', async (small) => {
     const phone = small ? asPhone() : null;
     try {
@@ -151,6 +197,29 @@ it('names each Restore by what it restores', async () => {
   try {
     await openShell({ world, at: { name: 'trash' } });
     expect(screen.getByRole('button', { name: 'Restore Old seed catalog order' })).toBeTruthy();
+  } finally {
+    cleanup();
+    world.close();
+  }
+});
+
+it('shows the full private thought and restores it to the Inbox', async () => {
+  const world = createWorld();
+  try {
+    const thoughtId = world.ids.thoughts.bikeBell;
+    const text = 'A bell for the bike. '.repeat(12) + 'Try the brass one.';
+    await world.runtime.run('editThought', { thoughtId, text });
+    await world.runtime.run('setThoughtPrivacy', { thoughtId, privacy: 'none' });
+    await world.runtime.run('trashThought', { thoughtId });
+    await openShell({ world, at: { name: 'trash' } });
+    const deleted = within(screen.getByRole('region', { name: 'Deleted' }));
+    expect(deleted.getByLabelText('Private')).toBeTruthy();
+    expect(deleted.queryByText(text)).toBeNull();
+    click('Show full text');
+    expect(deleted.getByText(text)).toBeTruthy();
+    click('Restore to the Inbox');
+    await waitFor(() => expect(deleted.queryByText(text)).toBeNull());
+    expect(await world.facade.read('listInbox')).toContainEqual(expect.objectContaining({ id: thoughtId, text, privacy: 'none' }));
   } finally {
     cleanup();
     world.close();

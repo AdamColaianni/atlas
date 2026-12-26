@@ -1,6 +1,6 @@
-import { useChangesWeek, useWhatChangedView, type ChangeEntry, type WhatChangedData } from '../index.js';
+import { useChangesWeek, useWhatChangedView, type ChangesSection } from '../index.js';
 import { Button, Card, IconButton, RowLock, Empty } from '../ui/controls.js';
-import { ReadStatus } from '../ui/feedback.js';
+import { usePaging } from './paging.js';
 import { Icon } from '../ui/icons.js';
 import { Batch } from './History.js';
 import { useRowKeys, useVisit } from './Rows.js';
@@ -8,15 +8,21 @@ export default function Changes() {
   const week = useChangesWeek(),
     view = useWhatChangedView({ range: week.range ?? undefined }),
     { data } = view,
+    { more, status } = usePaging(view, 'changes'),
     visit = useVisit();
   useRowKeys();
-  function group(label: string, icon: string, rows: readonly ChangeEntry[] | WhatChangedData['slipped']) {
+  function loadMore(section: ChangesSection) {
+    return data?.hasMore[section] && more('changes-more-' + section, 'Show more', () => view.actions.loadMore(section));
+  }
+  function group(section: Exclude<ChangesSection, 'agentBatches'>, label: string, icon: string) {
+    if (!data) return null;
+    const rows = data[section];
     return (
       <>
         <h2>
           <Icon name={icon} />
-          {label}
-          <span className="pill">{rows.length}</span>
+          {label}{' '}
+          <span className="pill">{data.counts[section]}</span>
         </h2>
         <Card label={label}>
           {rows.map((entry) => (
@@ -30,6 +36,7 @@ export default function Changes() {
               <Icon name="right" />
             </button>
           ))}
+          {loadMore(section)}
           {!rows.length && <Empty>None this week.</Empty>}
         </Card>
       </>
@@ -46,25 +53,27 @@ export default function Changes() {
         </div>
       </div>
       {week.canGoLater && <Button onClick={week.thisWeek}>This week</Button>}
-      <ReadStatus view={view} label="changes" />
+      {status}
       {data && (
         <div className="pages">
           <div>
-            {group('Added', 'pen', data.added)}
-            {group('Finished', 'next', data.finished)}
+            {group('added', 'Added', 'pen')}
+            {group('finished', 'Finished', 'next')}
           </div>
           <div>
-            {group('Slipped', 'slip', data.slipped)}
+            {group('slipped', 'Slipped', 'slip')}
             {!!data.agentBatches.length && (
               <>
                 <h2>
                   <Icon name="stack" />
-                  Agent changes
+                  Agent changes{' '}
+                  <span className="pill">{data.counts.agentBatches}</span>
                 </h2>
                 <div className="group topic">
                   {data.agentBatches.map((b) => (
-                    <Batch key={b.id} id={b.id} card={b} undo={view.actions.undoBatch} />
+                    <Batch key={b.id} id={b.id} owner={b.id} card={b} undo={view.actions.undoBatch} />
                   ))}
+                  {loadMore('agentBatches')}
                 </div>
               </>
             )}

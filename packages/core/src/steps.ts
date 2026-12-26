@@ -3,10 +3,15 @@ import { RuleError } from './errors.js';
 import { insertRow, mutate, parseInput, selectRows, updateRow, type AtlasDb, type Tx } from './events.js';
 import { requireStep } from './privacy.js';
 import { positionFor, requireNode, toStep } from './rows.js';
-import { editable, replayAllows } from './sync-replay.js';
+import { editable, refuseWithdrawn, replayAllows } from './sync-replay.js';
 import { idSchema, placementSchema, titleSchema, type OperationContext, type Placement, type Step } from './types.js';
 
-/** Steps: the checklist inside an item. Not a tree level. */
+/**
+ * Steps: the checklist inside an item. Not a tree level. The feature was
+ * withdrawn: no screen or tool shows a way to make one, and a new one is
+ * refused. The ones made before stay, and an operation that made one before
+ * still replays (`refuseWithdrawn`).
+ */
 
 function stepSiblings(tx: Tx, itemId: string): { id: string; position: string }[] {
   return selectRows(tx.db, `SELECT id, position FROM steps WHERE item_id = :id ORDER BY position, id`, {
@@ -33,6 +38,7 @@ function liveStep(tx: Tx, stepId: string, options: { removing?: boolean } = {}):
 }
 
 export function addStepIn(tx: Tx, itemId: string, title: string, place: Placement = 'end'): Step {
+  refuseWithdrawn('step');
   const item = requireNode(tx.db, itemId, tx, { kind: 'item' });
   return toStep(
     insertRow(tx, 'steps', {

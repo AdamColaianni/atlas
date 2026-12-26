@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { addAlias, aliasInputSchema, removeAlias } from './aliases.js';
 import { addAttachment, addAttachmentInputSchema } from './attachments.js';
 import {
-  archiveThought,
   captureThought,
   captureThoughtInputSchema,
   doAgain,
@@ -21,6 +20,7 @@ import {
   setThoughtPrivacy,
   setThoughtPrivacyInputSchema,
   thoughtIdInputSchema,
+  trashThought,
 } from './capture.js';
 import {
   logRoutine,
@@ -83,6 +83,7 @@ import {
 } from './steps.js';
 import {
   archivePeriod,
+  restorePeriod,
   carryPeriod,
   carryPeriodInputSchema,
   clearDeadline,
@@ -254,7 +255,7 @@ export const operations = {
   resolveAsNew: direct(resolveAsNewInputSchema, resolveAsNew, {
     refs: { thoughts: ['thoughtId'], nodes: ['as.topicId', 'as.areaId'] },
   }),
-  archiveThought: direct(thoughtIdInputSchema, archiveThought, thought),
+  trashThought: direct(thoughtIdInputSchema, trashThought, thought),
   scrubThought: direct(scrubThoughtInputSchema, scrubThought, {
     refs: { thoughts: ['thoughtId'] },
     unchecked: {
@@ -286,7 +287,10 @@ export const operations = {
   archiveNode: direct(nodeIdInputSchema, archiveNode, node),
   restoreNode: direct(restoreNodeInputSchema, restoreNode, node),
   trashNode: direct(nodeIdInputSchema, trashNode, node),
-  emptyTrash: direct(emptyTrashInputSchema, emptyTrash, { refs: { nodes: ['nodeIds'], steps: ['stepIds'] }, userOnly: true }),
+  emptyTrash: direct(emptyTrashInputSchema, emptyTrash, {
+    refs: { nodes: ['nodeIds'], steps: ['stepIds'], thoughts: ['thoughtIds'] },
+    userOnly: true,
+  }),
   // Steps
   addStep: direct(addStepInputSchema, addStep, { refs: { nodes: ['itemId'] }, unchecked: PLACE }),
   editStep: direct(editStepInputSchema, editStep, step),
@@ -310,6 +314,7 @@ export const operations = {
   createPeriod: direct(createPeriodInputSchema, createPeriod),
   editPeriod: direct(editPeriodInputSchema, editPeriod, { unchecked: { periodId: PERIOD } }),
   archivePeriod: direct(periodIdInputSchema, archivePeriod, { unchecked: { periodId: PERIOD } }),
+  restorePeriod: direct(periodIdInputSchema, restorePeriod, { unchecked: { periodId: PERIOD } }),
   carryPeriod: direct(carryPeriodInputSchema, carryPeriod, {
     refs: { nodes: ['nodeIds'] },
     unchecked: { fromPeriodId: PERIOD, toPeriodId: PERIOD },
@@ -375,6 +380,18 @@ export type OperationResult<N extends OperationName> = ReturnType<(typeof operat
 
 /** Every operation name in the registry. */
 export const operationNames: readonly OperationName[] = Object.freeze(Object.keys(operations) as OperationName[]);
+
+/** Operations that had another name in an earlier version of Atlas. They take the same input. */
+const RENAMED: Readonly<Record<string, OperationName>> = { archiveThought: 'trashThought' };
+
+/**
+ * The name an operation has now, for one queued or sent under an earlier
+ * name. A queued change must not be lost to a new name, so what reads a
+ * queue written before (the sync path, the Android journal) asks here first.
+ */
+export function currentOperationName(name: string): string {
+  return Object.hasOwn(RENAMED, name) ? (RENAMED[name] ?? name) : name;
+}
 
 export function isOperationName(name: string): name is OperationName {
   return Object.hasOwn(operations, name);

@@ -129,7 +129,7 @@ fun connectionOf(mark: String): Connection = when (mark) {
 
 data class DoNextData(val today: String, val limit: Int, val over: Int, val entries: List<Row>, val overdue: List<Row>, val slipped: List<Row>, val open: List<Row>, val returning: List<Row>, val windows: List<WindowChoice> = emptyList(), /** How often each of `slipped` has slipped, this time too. */ val slips: Map<String, Int> = emptyMap())
 
-data class InboxEntry(val id: String, val text: String, val captured: String, val erased: Boolean, val private: Boolean, /** Written by sync: why something typed elsewhere came here. */ val note: String?, /** The address of the existing thing it most likely repeats. */ val closest: String?)
+data class InboxEntry(val id: String, val text: String, val captured: String, val erased: Boolean, val private: Boolean, /** Written by sync: why something typed elsewhere came here. */ val note: String?, /** The title of the existing thing it most likely repeats. */ val closest: String?)
 
 private const val ON_NEXT = "Added to Do next."
 
@@ -336,7 +336,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
         }
     }
 
-    suspend fun archiveThought(id: String) = run("archiveThought", buildJsonObject { put("thoughtId", id) }).saying("Thought archived.")
+    suspend fun trashThought(id: String) = run("trashThought", buildJsonObject { put("thoughtId", id) }).saying("Thought moved to Trash.")
 
     /** Said at the foot of the screen once it is kept. */
     internal fun Outcome.saying(done: String): Outcome = also { if (it is Outcome.Applied) notices.trySend(done) }
@@ -508,7 +508,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
             today = context.format.long(context.format.today),
             limit = list.limit,
             over = list.over,
-            entries = list.entries.map { context.row(it.node) },
+            entries = list.entries.map { context.row(it.node).copy(entryNote = it.entry.note?.takeUnless { note -> note == PULLED_FORWARD }) },
             overdue = of(overdue.data!!),
             slipped = of(list.candidates.slipped),
             open = of(list.candidates.openWindows),
@@ -521,27 +521,36 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
     private val thoughts = reads.watch(Queries.inbox).stateIn(scope, SharingStarted.Eagerly, ReadState())
     val inboxCount: StateFlow<Int> = thoughts.map { it.data?.size ?: if (it.error == null) last?.inbox ?: 0 else 0 }.stateIn(scope, SharingStarted.Eagerly, last?.inbox ?: 0)
 
-    /** Looking for what each thought repeats is work, so it is done only while the Inbox is on screen. The thoughts do not wait for it. */
-    private val closest: Flow<Map<String, String>> = thoughts.map { it.data?.size }.distinctUntilChanged().flatMapLatest { size ->
+    /** A null title is an answered match. Wait for the answer before measuring a new row, since a title can wrap. */
+    private val closest: Flow<ReadState<Map<String, String?>>> = thoughts.map { it.data?.size }.distinctUntilChanged().flatMapLatest { size ->
         val runs = maxOf(1, ((size ?: 0) + Queries.INBOX_RUN - 1) / Queries.INBOX_RUN)
         combine(List(runs) { reads.watch(Queries.inboxMatches(it)) }) { found ->
-            found.flatMap { it.data.orEmpty() }.mapNotNull { one -> one.closest?.let { one.thoughtId to it.node.address } }.toMap()
+            val titles = found.flatMap { it.data.orEmpty() }.associate { it.thoughtId to it.closest?.node?.title }
+            ReadState(titles, found.firstNotNullOfOrNull { it.error })
         }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    }
 
     val inbox: StateFlow<View<List<InboxEntry>>> = combine(rows, thoughts, closest) { rows, thoughts, closest ->
-        withRows(rows, thoughts) { context ->
-            thoughts.data!!.map {
-                InboxEntry(it.id, it.text, context.format.instant(it.capturedAt), it.text == ERASED, it.privacy == "none", it.note, closest[it.id])
-            }
-        }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), View.Loading)
+        inboxOf(rows, thoughts, closest)
+    }.reviewSteady { it }.stateIn(scope, SharingStarted.WhileSubscribed(5000), View.Loading)
 
     val capture = Capture(this, drafts)
 
     // -------------------------------------------------------- where it syncs
 
     suspend fun host(name: String, input: JsonObject? = null): HostConnection = json.decodeFromJsonElement(HostConnection.serializer(), engine.host(name, input))
+}
+
+internal fun inboxOf(
+    rows: View<RowContext>, thoughts: ReadState<List<Thought>>, closest: ReadState<Map<String, String?>>,
+): View<List<InboxEntry>> {
+    val titles = closest.data.orEmpty()
+    if (closest.error == null && thoughts.data?.any { it.text != ERASED && it.id !in titles } == true) return View.Loading
+    return withRows(rows, thoughts, closest) { context ->
+        thoughts.data!!.map {
+            InboxEntry(it.id, it.text, context.format.instant(it.capturedAt), it.text == ERASED, it.privacy == "none", it.note, titles[it.id])
+        }
+    }
 }
 
 internal inline fun <T : Any> withRows(rows: View<RowContext>, vararg reads: ReadState<*>, build: (RowContext) -> T): View<T> = when (rows) {

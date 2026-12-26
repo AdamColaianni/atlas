@@ -5,8 +5,8 @@ import { markDone, reopen } from './doing.js';
 import { startBatch } from './events.js';
 import { buildFixture, buildHiddenWorld, ruleCode } from './fixtures.js';
 import { promoteTopic } from './levels.js';
+import { addStep } from './made-before.js';
 import { setSetting } from './settings.js';
-import { addStep } from './steps.js';
 import { setWindow } from './time.js';
 import { archiveNode, createItem, createTopic, editNode, mergeNodes, promoteItem, renameNode, trashNode } from './tree.js';
 import { undoBatch, undoOperation } from './undo.js';
@@ -188,6 +188,19 @@ describe('what changed between two dates', () => {
     expect(titles(listChangesBetween(f.db, { ...EARLY, limit: 2 }, NOW).added)).toEqual(['Made 5', 'Made 4']);
   });
 
+  test('every row can be reached, however many there are, and the totals say how many', () => {
+    const f = buildFixture();
+    const at = f.at('2025-07-15T10:00:00Z');
+    const first = createItem(f.db, f.at('2025-07-15T09:00:00Z'), { topicId: f.topics.boatUpkeep, title: 'The first of them' });
+    for (let i = 1; i <= 2004; i++) createItem(f.db, at, { topicId: f.topics.boatUpkeep, title: `Made ${i}` });
+    const usual = listChangesBetween(f.db, EARLY, NOW);
+    expect(usual.added).toHaveLength(500);
+    expect(usual.totals).toEqual({ added: 2005, finished: 0, slipped: 0, agentBatches: 0 });
+    const all = listChangesBetween(f.db, { ...EARLY, limit: 2005 }, NOW).added;
+    expect(all).toHaveLength(2005);
+    expect(all.at(-1)?.node.id).toBe(first.id);
+  }, 30_000);
+
   test('the input is checked', () => {
     const f = buildFixture();
     expect(ruleCode(() => listChangesBetween(f.db, { from: '2025-07-19', to: '2025-07-13' }))).toBe('invalid_input');
@@ -241,5 +254,10 @@ describe('what changed, for an agent', () => {
     const tight = listChangesBetween(f.db, { ...range, limit: 1 }, { ...NOW, viewer: 'agent' });
     expect(tight.added).toHaveLength(1);
     expect(tight.slipped).toHaveLength(1);
+    // Nor do the totals count anything hidden.
+    const counted = { added: agent.added.length, finished: 1, slipped: agent.slipped.length, agentBatches: 1 };
+    expect(agent.totals).toEqual(counted);
+    expect(tight.totals).toEqual(counted);
+    expect(user.totals.added).toBeGreaterThan(counted.added);
   });
 });

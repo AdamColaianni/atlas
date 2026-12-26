@@ -3,7 +3,7 @@ import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { asPhone } from '../test/phone.js';
 import { button, noDialog, openShell, panel, settle, type, use } from '../test/shell.js';
-import { createWorld, made, type World } from '../test/world.js';
+import { createWorld, earlierStep, type World } from '../test/world.js';
 import { enter, click } from './screen-fixture.js';
 import Inbox from './Inbox.js';
 
@@ -19,7 +19,7 @@ const BELL = 'new bell for the bike';
 const bell = () => world.facade.read('getThought', { thoughtId: world.ids.thoughts.bikeBell });
 const inbox = () => within(document.getElementById('view')!);
 
-it('places and archives thoughts without leaving the queue after retry and reconnect', async () => {
+it('places and trashes thoughts without leaving the queue after retry and reconnect', async () => {
   const router = await enter(world, { name: 'inbox' }, <Inbox />);
   fireEvent.click(screen.getByText(BELL));
   expect(router.location().selected).toBe(world.ids.thoughts.bikeBell);
@@ -29,14 +29,14 @@ it('places and archives thoughts without leaving the queue after retry and recon
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(router.location().route.name).toBe('inbox');
   expect(await world.facade.read('listInbox')).toHaveLength(2);
-  fireEvent.click(screen.getAllByText('Archive')[0]!);
-  await waitFor(() => expect(screen.getAllByText('Archive')).toHaveLength(1));
+  fireEvent.click(screen.getAllByText('Move to Trash')[0]!);
+  await waitFor(() => expect(screen.getAllByText('Move to Trash')).toHaveLength(1));
 });
 
-it('names Place, Archive, and the switch by their thought', async () => {
+it('names Place, Move to Trash, and the switch by their thought', async () => {
   await openShell({ world, at: { name: 'inbox' }, selected: world.ids.thoughts.bikeBell });
   expect(inbox().getByRole('button', { name: 'Place ' + BELL })).toBeTruthy();
-  expect(inbox().getByRole('button', { name: 'Archive ' + BELL })).toBeTruthy();
+  expect(inbox().getByRole('button', { name: 'Move to Trash · ' + BELL })).toBeTruthy();
   const toggle = await screen.findByRole('switch', { name: 'AI agents can read · ' + BELL });
   fireEvent.click(toggle);
   await waitFor(async () => expect((await bell()).privacy).toBe('none'));
@@ -45,10 +45,10 @@ it('names Place, Archive, and the switch by their thought', async () => {
   await waitFor(async () => expect((await bell()).privacy).toBeNull());
 });
 
-it('moves focus to the next thought when one is archived', async () => {
+it('moves focus to the next thought when one is trashed', async () => {
   await openShell({ world, at: { name: 'inbox' } });
   const [first, second] = (await world.facade.read('listInbox')).map((one) => one.text);
-  use(inbox().getByRole('button', { name: 'Archive ' + first }));
+  use(inbox().getByRole('button', { name: 'Move to Trash · ' + first }));
   await waitFor(() => expect(document.activeElement?.textContent).toContain(second));
 });
 
@@ -66,7 +66,7 @@ it.each([false, true])('erases a thought from its panel, for good, and marks it 
     await waitFor(() => expect(within(panel()).getByText(/^Scrubbed · .*Mar 10/)).toBeTruthy());
     expect(inbox().getByText(/^Scrubbed · .*Mar 10/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/\[scrubbed\]|new bell/);
-    expect(inbox().getByRole('button', { name: 'Archive scrubbed thought' })).toBeTruthy();
+    expect(inbox().getByRole('button', { name: 'Move to Trash · scrubbed thought' })).toBeTruthy();
     expect(inbox().queryByRole('button', { name: 'Place scrubbed thought' })).toBeNull();
     // There is no wording left to edit, and nothing to undo.
     expect(within(panel()).queryByText('Edit wording…')).toBeNull();
@@ -77,8 +77,8 @@ it.each([false, true])('erases a thought from its panel, for good, and marks it 
 });
 
 it('says what a place is, with no word of a checklist', async () => {
-  const { runtime, ids } = world;
-  made(await runtime.run('addStep', { itemId: ids.items.raisedBed, title: BELL }));
+  const { ids } = world;
+  earlierStep(world, ids.items.raisedBed, BELL);
   await openShell({ world, at: { name: 'inbox' }, selected: ids.thoughts.bikeBell });
   fireEvent.click(await screen.findByText(/^Erase a secret/));
   const dialog = await screen.findByRole('dialog', { name: /for good/ });

@@ -1,28 +1,28 @@
 import { describe, expect, test } from 'vitest';
-import { captureThought, doAgain, resolveAsNew, resolveAsSame, archiveThought } from './capture.js';
+import { captureThought, doAgain, resolveAsNew, resolveAsSame, trashThought } from './capture.js';
 import { DO_NEXT_LIST_ID } from './db.js';
 import { logRoutine, markDone } from './doing.js';
 import { latestEventSeq, listEvents, selectRow, selectRows, startBatch, type AtlasDb } from './events.js';
 import { FIXTURE_NOW, buildFixture, buildHiddenWorld, ruleCode, type Fixture } from './fixtures.js';
 import { ulid } from './ids.js';
-import { demoteArea, promoteTopic } from './levels.js';
+import { promoteTopic } from './levels.js';
 import { addLink, linkRelated } from './links.js';
 import { addListEntry, addToDoNext, archiveList, createList, pinList, removeListEntry, renameList } from './lists.js';
+import { addStep, demoteArea, demoteTopic } from './made-before.js';
 import { operationNames, type OperationName } from './operations.js';
 import { listVisibleBatches, listVisibleEvents } from './privacy.js';
 import { getDoNext, getNode, getThought, listInbox, listLists } from './queries.js';
 import { setSetting } from './settings.js';
-import { addStep, editStep, removeStep, tickStep } from './steps.js';
+import { editStep, removeStep, tickStep } from './steps.js';
 import { applyForSync, type SyncResult } from './sync-policy.js';
 import { agentFinds } from './sync-sweep-cases.js';
 import { typedTextOf } from './sync-text.js';
-import { archivePeriod, carryPeriod, editPeriod, resolveSlip, setDeadline, setWindow } from './time.js';
+import { archivePeriod, carryPeriod, editPeriod, resolveSlip, restorePeriod, setDeadline, setWindow } from './time.js';
 import {
   archiveNode,
   changeItemType,
   createItem,
   createTopic,
-  demoteTopic,
   editNode,
   emptyTrash,
   mergeNodes,
@@ -1284,30 +1284,87 @@ cells('2.8 Thoughts', [
       expect(getThought(f.db, thought)).toMatchObject({ resolution: 'same', nodeId: f.items.refreshVarnish });
     },
   }),
-  cell('Resolved first: a second archiveThought is dropped (U6)', {
+  cell('Resolved first: a second trashThought is dropped (U6)', {
     other: (f) => {
       const thought = captured(f);
-      archiveThought(f.db, f.ctx, { thoughtId: thought });
+      trashThought(f.db, f.ctx, { thoughtId: thought });
       return thought;
     },
-    send: (_f, thought) => ['archiveThought', { thoughtId: thought }],
+    send: (_f, thought) => ['trashThought', { thoughtId: thought }],
     outcome: 'dropped',
     code: 'thought_resolved',
   }),
-  cell('Archived first: a second resolution that makes an item keeps it unmarked (U6)', {
+  cell('Trashed first: a filing applies in full and takes the thought out of the trash (R5)', {
     other: (f) => {
       const thought = captured(f);
-      archiveThought(f.db, f.ctx, { thoughtId: thought });
+      trashThought(f.db, f.ctx, { thoughtId: thought });
       return thought;
     },
     send: (f, thought) => ['resolveAsNew', { thoughtId: thought, as: { kind: 'item', topicId: f.topics.boatUpkeep } }],
-    outcome: 'redirected',
-    code: 'thought_resolved',
+    outcome: 'applied',
     check: (f, thought) => {
       expect(getWarnings(f.db).possibleDuplicates).toEqual([]);
-      expect(getThought(f.db, thought).status).toBe('archived');
-      expect(selectRow(f.db, `SELECT 1 AS found FROM nodes WHERE title = 'sand the oars'`)).toBeDefined();
+      const made = selectRow(f.db, `SELECT id FROM nodes WHERE title = 'sand the oars'`)?.['id'];
+      expect(getThought(f.db, thought)).toMatchObject({ status: 'resolved', resolution: 'new', nodeId: made });
     },
+  }),
+  cell('Trashed first: resolveAsSame counts the repeat (R5, R6)', {
+    other: (f) => {
+      const thought = captured(f);
+      trashThought(f.db, f.ctx, { thoughtId: thought });
+      return thought;
+    },
+    send: (f, thought) => ['resolveAsSame', { thoughtId: thought, nodeId: f.items.fenderRopes }],
+    outcome: 'applied',
+    check: (f, thought) => {
+      expect(nodeRow(f.db, f.items.fenderRopes)?.['repeat_count']).toBe(1);
+      expect(getThought(f.db, thought)).toMatchObject({ status: 'resolved', resolution: 'same', nodeId: f.items.fenderRopes });
+    },
+  }),
+  cell('Trashed first, and the item a step now: resolveAsSame is filed under the item holding it (R5, U4)', {
+    other: (f) => {
+      const thought = captured(f);
+      trashThought(f.db, f.ctx, { thoughtId: thought });
+      demoteTopic(f.db, f.ctx, { topicId: f.topics.boatUpkeep, intoTopicId: f.topics.boatChandlery });
+      return thought;
+    },
+    send: (f, thought) => ['resolveAsSame', { thoughtId: thought, nodeId: f.items.refreshVarnish }],
+    outcome: 'redirected',
+    code: 'not_found',
+    check: (f, thought) =>
+      expect(getThought(f.db, thought)).toMatchObject({ status: 'resolved', resolution: 'part', nodeId: f.topics.boatUpkeep, stepId: f.items.refreshVarnish }),
+  }),
+  cell('Trashed first, and the target trashed too: the thought is back in the Inbox with a note (R5, R3)', {
+    other: (f) => {
+      const thought = captured(f);
+      trashThought(f.db, f.ctx, { thoughtId: thought });
+      trashNode(f.db, f.ctx, { nodeId: f.topics.boatUpkeep });
+      return thought;
+    },
+    send: (f, thought) => ['resolveAsNew', { thoughtId: thought, as: { kind: 'item', topicId: f.topics.boatUpkeep, title: 'Sand both oars' } }],
+    outcome: 'redirected',
+    code: 'is_trashed',
+    typed: ['Sand both oars'],
+    check: (f, thought) =>
+      expect(getThought(f.db, thought)).toMatchObject({
+        status: 'inbox',
+        resolution: null,
+        note: 'A new item for Boat › Upkeep.\nIt is in the trash.\nTyped with it: Sand both oars',
+      }),
+  }),
+  cell('Capture undone with its batch, and a filing sent into that batch: back in the Inbox with a note (R5, SD)', {
+    other: (f) => {
+      const batch = startBatch(f.db, 'user', 'Sorting', FIXTURE_NOW).id;
+      const thought = captureThought(f.db, { ...f.ctx, batchId: batch }, { text: 'sand the oars', matchLimit: 0 }).thought.id;
+      undoBatch(f.db, f.ctx, batch);
+      return { thought, batch };
+    },
+    ctx: (_f, { batch }) => device({ batchId: batch }),
+    send: (f, { thought }) => ['resolveAsSame', { thoughtId: thought, nodeId: f.items.fenderRopes }],
+    outcome: 'redirected',
+    code: 'batch_closed',
+    check: (f, { thought }) =>
+      expect(getThought(f.db, thought)).toMatchObject({ status: 'inbox', note: expect.stringContaining('Same as Boat › Chandlery › Fender ropes.') }),
   }),
   cell('Resolved, then returned to the Inbox: applies', {
     other: (f) => {
@@ -2107,6 +2164,15 @@ cells('2.10 Periods, carrying, slips', [
     outcome: 'dropped',
     code: 'is_archived',
   }),
+  cell('Period restored: restorePeriod again is dropped', {
+    other: (f) => {
+      archivePeriod(f.db, f.ctx, { periodId: f.periods.autumn });
+      restorePeriod(f.db, f.ctx, { periodId: f.periods.autumn });
+    },
+    send: (f) => ['restorePeriod', { periodId: f.periods.autumn }],
+    outcome: 'dropped',
+    code: 'not_archived',
+  }),
   cell('Period dates edited on both, different ends: both stand', {
     other: (f) => editPeriod(f.db, f.ctx, { periodId: f.periods.autumn, startDate: '2025-08-12' }),
     send: (f) => ['editPeriod', { periodId: f.periods.autumn, endDate: '2025-12-08' }],
@@ -2697,7 +2763,9 @@ describe('an agent near hidden things: no redirect reaches or reveals them', () 
     trashNode(f.db, f.ctx, { nodeId: f.topics.workbench });
     const r = applyForSync(f.db, agent(), 'resolveAsNew', { thoughtId: thought, as: { kind: 'item', topicId: f.topics.workbench } });
     expect(r.outcome).toBe('redirected');
-    expect(getThought(f.db, thought, { viewer: 'agent' }).note).toBe('A new item for Puppet theater › On the workbench.\nIt is in the trash.');
+    expect(getThought(f.db, thought).note).toBe('A new item for Puppet theater › On the workbench.\nIt is in the trash.');
+    // An agent is given no note, whatever it names.
+    expect(getThought(f.db, thought, { viewer: 'agent' }).note).toBeNull();
     expectNothingHiddenShown(f, world.marker, r);
   });
 

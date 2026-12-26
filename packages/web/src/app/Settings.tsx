@@ -299,6 +299,16 @@ export default function Settings({ phone }: { phone: boolean }) {
                 </div>
               ))}
             </Card>
+            {!!data.shorthand.length && (
+              <Card label="Shorthand" header="Shorthand">
+                {data.shorthand.map(({ term, expansion }) => (
+                  <div className="lineup shorthand" key={JSON.stringify([term, expansion])}>
+                    <b>{term}</b>
+                    <span>{expansion}</span>
+                  </div>
+                ))}
+              </Card>
+            )}
           </div>
         </div>
       )}

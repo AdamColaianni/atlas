@@ -361,7 +361,7 @@ describe('operations', () => {
     const device = await connect(h.app.syncHub, h.phone);
     // Renaming something trashed on another device still applies (U1); renaming something removed for good cannot.
     await h.user.ok('POST', `/nodes/${h.f.items.plumber}/trash`);
-    await h.user.ok('POST', '/trash/empty');
+    await h.user.ok('POST', '/trash/empty', { body: { nodeIds: [h.f.items.plumber] } });
     const message = op('renameNode', { nodeId: h.f.items.plumber, title: 'Book the plumber for October' });
     device.send(message);
     const result = await resultFor(device, message.opId);

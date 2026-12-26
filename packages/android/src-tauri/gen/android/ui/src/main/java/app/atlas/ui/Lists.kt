@@ -103,6 +103,7 @@ private fun LazyListScope.listContent(state: ListState, actions: ListActions, ov
                             Column(Modifier.weight(1f)) {
                                 Line(gap = 5) { PrivacyMark(row.locked != null); Words(row.title, weight = 500) }
                                 Words(row.home, 13, colors.mute)
+                                EntryNote(row)
                             }
                             Link("Remove", size = 13) { actions.remove(row.id) }
                             if (i > 0) TapIcon(Mark.Up, "Move ${row.title} up") { actions.shift(row.id, -1) }
@@ -227,6 +228,7 @@ internal fun Options(
                 PrivacyMark(line.private)
                 Column {
                     Words(line.title, weight = 500)
+                    ThoughtNote(line.note)
                     if (line.meta.isNotBlank()) Words(line.meta, 13, colors.mute)
                 }
             }

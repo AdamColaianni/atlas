@@ -1,7 +1,7 @@
 import { areaKindSchema, itemTypeSchema, type MatchCandidate, type NodeView, type Thought } from '@atlas/core';
 import { z } from 'zod';
 import { path } from '../atlas.js';
-import { clip, compactMatch, compactNode, compactStep, page, type Compact } from '../compact.js';
+import { clip, compactMatch, compactNode, page, type Compact } from '../compact.js';
 import type { Call } from '../session.js';
 import { defineTool, fail, type Tool } from '../tool.js';
 import { each, id, single } from './common.js';
@@ -11,11 +11,11 @@ import { each, id, single } from './common.js';
  * checks every rule; this only picks the route and assembles its body.
  */
 const placeFields = {
-  how: z.enum(['same', 'part', 'related', 'new', 'archive', 'inbox']),
+  how: z.enum(['same', 'part', 'related', 'new', 'trash', 'inbox']),
   nodeId: id.optional().describe('same/part/related: the existing node'),
   parentId: id.optional().describe("new item: its topic; new topic: its area; related: the new item's topic (default: the node's)"),
-  as: z.enum(['item', 'topic', 'area', 'step', 'note']).optional().describe('new: item (default), topic, area; part: step (default), note'),
-  title: z.string().trim().min(1).max(500).optional().describe("Default: the thought's first line"),
+  as: z.enum(['item', 'topic', 'area', 'note']).optional().describe('new: item (default), topic, area'),
+  title: z.string().trim().min(1).max(500).optional().describe("new/related: default the thought's first line"),
   itemType: itemTypeSchema.optional(),
   areaKind: areaKindSchema.optional().describe('Needed for a new area'),
   isProject: z.boolean().optional(),
@@ -25,8 +25,8 @@ const placeSchema = z.object(placeFields);
 type Place = z.output<typeof placeSchema>;
 
 const PLACE_HELP =
-  'same: repeats nodeId (counts a repeat). part: inside nodeId as a step or note. related: new item linked to nodeId. ' +
-  'new: a new item in parentId (a topic), topic in parentId (an area), or area. archive: keep out of sight. inbox: send a placed thought back.';
+  'same: repeats nodeId (counts a repeat). part: adds its text to the notes of nodeId. related: new item linked to nodeId. ' +
+  'new: a new item in parentId (a topic), topic in parentId (an area), or area. trash: move to the trash. inbox: send a placed or trashed thought back.';
 
 function need(value: string | undefined, what: string): string {
   if (value === undefined) throw fail('invalid_input', `Give ${what}.`);
@@ -47,13 +47,12 @@ export async function resolve(call: Call, thoughtId: string, place: Place): Prom
       return { resolved: 'same', node: compactNode(result.node), ...(result.wasDone ? { note: 'Already finished; repeat counted. doAgain opens a new occurrence.' } : {}) };
     }
     case 'part': {
-      if (place.as !== undefined && place.as !== 'step' && place.as !== 'note') throw fail('invalid_input', 'part takes as: step or note.');
-      const result = await call.write<{ node: NodeView; step: Parameters<typeof compactStep>[0] | null }>('POST', thought('resolve', 'part'), {
+      if (place.as !== undefined && place.as !== 'note') throw fail('invalid_input', "part adds to the node's notes; leave out as.");
+      const result = await call.write<{ node: NodeView }>('POST', thought('resolve', 'part'), {
         nodeId: need(place.nodeId, 'nodeId: the node it belongs inside'),
-        as: place.as ?? 'step',
-        title: place.title,
+        as: 'note',
       });
-      return { resolved: 'part', node: compactNode(result.node), ...(result.step ? { step: compactStep(result.step) } : {}) };
+      return { resolved: 'part', node: compactNode(result.node) };
     }
     case 'related': {
       const result = await call.write<{ node: NodeView }>('POST', thought('resolve', 'related'), {
@@ -78,9 +77,9 @@ export async function resolve(call: Call, thoughtId: string, place: Place): Prom
       const result = await call.write<{ node: NodeView }>('POST', thought('resolve', 'new'), { as });
       return { resolved: 'new', node: compactNode(result.node) };
     }
-    case 'archive':
-      await call.write('POST', thought('archive'), {});
-      return { resolved: 'archived' };
+    case 'trash':
+      await call.write('POST', thought('trash'), {});
+      return { resolved: 'trashed' };
     case 'inbox':
       await call.write('POST', thought('return'), {});
       return { resolved: 'inbox' };

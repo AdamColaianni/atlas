@@ -1,6 +1,7 @@
 import { useContext, useRef, useState } from 'react';
 import {
   useRoutineState,
+  useRowContext,
   useDoNextView,
   useNavigation,
   type CarryGroup,
@@ -46,7 +47,7 @@ function Carry({ groups, actions, close }: { groups: readonly CarryGroup[]; acti
 }
 
 type Section = 'today' | 'overdue' | 'slipped' | 'candidate';
-function DayRow({ row, section, actions, full }: { row: NodeRow; section: Section; actions: DoNextActions; full: (title: string) => void }) {
+function DayRow({ row, note, section, actions, full }: { row: NodeRow; note?: string | null; section: Section; actions: DoNextActions; full: (title: string) => void }) {
   const { selected } = useNavigation();
   const { id } = row;
   const visit = useVisit();
@@ -73,7 +74,7 @@ function DayRow({ row, section, actions, full }: { row: NodeRow; section: Sectio
   useCommandWithin(cursor, 'item.schedule', reschedule, section === 'slipped' && row.kind !== 'item');
   useCommandWithin(cursor, 'item.doNext', add, section === 'candidate');
   return (
-    <Row row={row} selected={selected === id} open={open} finish={finish} routine={routine} problem={problem} ref={cursor}>
+    <Row row={row} note={note} selected={selected === id} open={open} finish={finish} routine={routine} problem={problem} ref={cursor}>
       {row.itemType === 'routine' && <RoutineDone routine={routine} log={finish} busy={busy} />}
       {section === 'today' && (
         <IconButton
@@ -111,6 +112,7 @@ function DayRow({ row, section, actions, full }: { row: NodeRow; section: Sectio
 /** How many "Keeps coming back" shows: the most repeated ones. */
 const RETURNING = 8;
 function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
+  const { context } = useRowContext();
   const [carry, setCarry] = useState(false);
   const [all, setAll] = useState(false);
   const [full, setFull] = useState('');
@@ -120,7 +122,14 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
   const rows = (list: readonly NodeRow[], section: Section, empty = 'None.') =>
     list.length ? (
       list.map((row) => (
-        <DayRow key={row.id} row={row} actions={actions} section={section} full={setFull} />
+        <DayRow
+          key={row.id}
+          row={row}
+          note={section === 'today' && !row.flags.pulledForward ? context?.doNext.get(row.id) : null}
+          section={section}
+          actions={actions}
+          full={setFull}
+        />
       ))
     ) : (
       <Empty>{empty}</Empty>

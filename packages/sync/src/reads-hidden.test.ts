@@ -1,7 +1,6 @@
 import {
   DO_NEXT_LIST_ID,
   RuleError,
-  addStep,
   captureThought,
   closeDatabase,
   createDevice,
@@ -18,10 +17,11 @@ import {
   setWindow,
   startBatch,
   trashNode,
+  trashThought,
   ulid,
   type AtlasDb,
 } from '@atlas/core';
-import { FIXTURE_NOW, FIXTURE_TODAY, UNKNOWN_ID, buildFixture, buildHiddenWorld, type Fixture, type HiddenWorld } from '@atlas/core/fixtures';
+import { FIXTURE_NOW, FIXTURE_TODAY, UNKNOWN_ID, addStep, buildFixture, buildHiddenWorld, type Fixture, type HiddenWorld } from '@atlas/core/fixtures';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { readNames, runRead, type ReadContext, type ReadName } from './reads.js';
 
@@ -145,6 +145,9 @@ beforeEach(() => {
   // An Inbox thought the agent may read, worded like nodes it may not: its closest match must not be one of them.
   captureThought(db, f.ctx, { text: 'varnish refresh', matchLimit: 0 });
   resolveAsSame(db, f.ctx, { thoughtId: privateThought, nodeId: f.items.plumber });
+  // A private thought in the trash, beside one the agent may read.
+  const trashedThought = captureThought(db, f.ctx, { text: named('private in the trash'), privacy: 'none', matchLimit: 0 }).thought.id;
+  for (const thoughtId of [trashedThought, captureThought(db, f.ctx, { text: 'never mind this', matchLimit: 0 }).thought.id]) trashThought(db, f.ctx, { thoughtId });
 
   // Dropped changes: every way a row could name something hidden, and one the agent may read.
   const hiddenRefs = { refs: { nodes: [refreshVarnish] }, ids: [refreshVarnish] };
@@ -164,7 +167,7 @@ beforeEach(() => {
   const dropped = insertDropped({ actor: AGENT, target: f.items.plumber, title: 'Book the plumber', refs: { refs: { nodes: [f.items.plumber] }, ids: [f.items.plumber] }, readable: 1, by: otherDevice });
 
   more = [hiddenStep, hiddenProject, inHiddenProject, underProject, hiddenUnderTrash, hiddenStepUnderTrash, otherDevice, ...droppedRows];
-  more.push(phoneHidden, tabletHidden, hiddenSince, agentHiddenBatch, intoHidden, privateLoser, movedIn, privateThought);
+  more.push(phoneHidden, tabletHidden, hiddenSince, agentHiddenBatch, intoHidden, privateLoser, movedIn, privateThought, trashedThought);
   open = { dropped, trashedTopic, project: f.topics.stageBuild, items: [seen, twin, reopened, movedOut, phoneDone], phoneDone, movedOut, agentBatch };
   // Last: from here on the database is this device's copy, and takes no more operations directly.
   setDeviceId(db, thisDevice);
@@ -196,9 +199,11 @@ function inputsFor(name: ReadName): unknown[] {
     getNodes: [{ ids: visible.slice(0, 100) }, { ids: hiddenIds().slice(0, 100) }, { ids: [...visible, ...hiddenIds()].slice(0, 100) }],
     listByType: ['task', 'fact', 'idea', 'date', 'routine'].map((itemType) => ({ itemType, includeArchived: true, includeDone: true })),
     listTrash: [undefined],
+    listTrashedThoughts: [undefined],
     listRemovedSteps: [undefined],
     listProjects: [undefined, { includeArchived: true, includeDone: true }, { includeDone: false }],
     search: [`${w.marker}`, 'varnish', 'valuation', 'papers', 'brush', 'removed step', 'budget', 'project', 'cable', 'rack', 'adapters', 'room'].map((query) => ({ query, includeTrashed: true })),
+    searchPage: [w.marker, 'varnish', 'papers', 'brush'].flatMap((query) => [{ query, includeTrashed: true }, { query, limit: 1, offset: 1 }]),
     getWarnings: [undefined],
     listInbox: [undefined],
     getThought: each('thoughtId'),
@@ -217,6 +222,7 @@ function inputsFor(name: ReadName): unknown[] {
     listLists: [undefined, { includeArchived: true }],
     listVisibleEvents: [
       { limit: 5000 },
+      { all: true },
       ...['nodes', 'thoughts', 'steps', 'links', 'lists', 'list_entries', 'batches', 'devices'].map((entity) => ({ entity, limit: 5000 })),
       ...ids.map((entityId) => ({ entityId })),
       ...[...w.hidden.batches, ...w.visible.batches].map((batchId) => ({ batchId })),
@@ -224,7 +230,7 @@ function inputsFor(name: ReadName): unknown[] {
       ...[thisDevice, phone, otherDevice].map((deviceId) => ({ deviceId })),
     ],
     listVisibleEventsForNode: ids.map((nodeId) => ({ nodeId, limit: 5000 })),
-    listVisibleBatches: [undefined, { limit: 500 }],
+    listVisibleBatches: [undefined, { limit: 500 }, { limit: 1001 }],
     getBatch: each('batchId'),
     listChangesBetween: [
       { from: addMonths(FIXTURE_TODAY, -2), to: addMonths(FIXTURE_TODAY, 6), limit: 2000 },
@@ -293,6 +299,7 @@ describe('every facade read, as an agent, over a world with hidden things of eve
       ['listDropped', wide],
       ['listDevices', undefined],
       ['listTrash', undefined],
+      ['listTrashedThoughts', undefined],
       ['findInboxMatches', undefined],
     ] as const) {
       expect(user(name, input).toLowerCase(), name).toContain(w.marker.toLowerCase());

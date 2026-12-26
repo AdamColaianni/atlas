@@ -104,7 +104,7 @@ test('capture → match → new → schedule → period moves → slip → resol
   expect(() => getNode(f.db, node.id)).toThrow(/No node/);
   expect(getNode(f.db, f.items.refreshVarnish).node.repeatCount).toBe(0);
   expect(listSlipped(f.db, { now: new Date('2025-08-14T09:00:00Z') })).toEqual([]);
-  expect(getThought(f.db, thought.id)).toMatchObject({ text: 'sand the oars', status: 'archived', nodeId: null });
+  expect(getThought(f.db, thought.id)).toMatchObject({ text: 'sand the oars', status: 'trashed', nodeId: null });
   expect(getTimeline(f.db, { from: '2025-08-04', to: '2025-08-10' }).periods.map((p) => p.endDate)).toEqual(['2025-08-10']);
 
   const everything = listEvents(f.db, { afterSeq: seqAtStart, limit: 5000 });
@@ -112,6 +112,7 @@ test('capture → match → new → schedule → period moves → slip → resol
   const undoEvents = everything.filter((event) => event.op === 'batch.undo');
   // The reversal runs newest first: done is taken back first, the capture last.
   expect(undoEvents[0]).toMatchObject({ entity: 'nodes', before: { status: 'done' }, after: { status: 'open' } });
+  // The stored word for a thought in the trash.
   expect(undoEvents.at(-2)).toMatchObject({ entity: 'thoughts', after: { status: 'archived' } });
   expect(undoEvents.at(-1)).toMatchObject({ entity: 'batches', after: { undone_at: '2025-08-14T09:00:00.000Z' } });
   // The node's own history survives its removal.

@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { captureThought, resolveAsSame } from './capture.js';
+import { captureThought, editThought, resolveAsSame, trashThought } from './capture.js';
 import { logRoutine, markDone, setWaiting } from './doing.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
+import { addLink, linkRelated } from './links.js';
 import { addToDoNext } from './lists.js';
+import { addStep } from './made-before.js';
 import {
   getAreaTree,
   getDoNext,
@@ -19,12 +21,15 @@ import {
   listTrash,
   listWaiting,
   search,
+  searchPage,
 } from './queries.js';
 import { getSettings, setSetting } from './settings.js';
 import { findMatches } from './matching.js';
-import { addStep, removeStep, restoreStep, tickStep } from './steps.js';
+import { removeStep, restoreStep, tickStep } from './steps.js';
 import { setDeadline, setWindow } from './time.js';
-import { archiveNode, createArea, createItem, createTopic, editNode, emptyTrash, mergeNodes, setProject, trashNode } from './tree.js';
+import { archiveNode, changeItemType, createArea, createItem, createTopic, editNode, emptyTrash, mergeNodes, setProject, trashNode } from './tree.js';
+import { SCRUBBED_MARK, scrubThought } from './scrub.js';
+import { undoOperation } from './undo.js';
 
 const NOW = { now: new Date('2025-07-19T15:00:00Z') };
 
@@ -267,6 +272,58 @@ describe('search', () => {
     expect(zebra[0]?.snippet).toContain('[zebra]');
     expect(search(f.db, { query: '' })).toEqual([]);
     expect(search(f.db, { query: '"AND" (* NEAR' })).toEqual([]);
+  });
+
+  test('any number of trashed thoughts that match do not push a live match out', () => {
+    const f = buildFixture();
+    const capture = (text: string): string => captureThought(f.db, f.ctx, { text, matchLimit: 0 }).thought.id;
+    for (let n = 0; n < 100; n++) trashThought(f.db, f.ctx, { thoughtId: capture('zebra') });
+    // Longer, so it ranks below every one of them.
+    const live = capture('the one about the zebra crossing by the harbor, which is still in the Inbox');
+    for (const options of [NOW, AGENT]) {
+      expect(search(f.db, { query: 'zebra' }, options).map((hit) => (hit.kind === 'thought' ? hit.thought.id : hit.node.id))).toEqual([live]);
+      expect(search(f.db, { query: 'zebra', includeTrashed: true }, options)).toHaveLength(30);
+    }
+  });
+
+  test('any number of trashed or hidden matches push no visible one out, and an agent is told of none', () => {
+    const f = buildFixture();
+    const make = (title: string, privacy?: 'none'): string =>
+      createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title, ...(privacy !== undefined ? { privacy } : {}) }).id;
+    for (let n = 0; n < 100; n++) {
+      trashNode(f.db, f.ctx, { nodeId: make('zebra') });
+      make('zebra', 'none');
+      captureThought(f.db, f.ctx, { text: 'zebra', matchLimit: 0, privacy: 'none' });
+    }
+    // Under something trashed, and a thought filed there: out of view with it.
+    const gone = createTopic(f.db, f.ctx, { areaId: f.areas.boat, title: 'Old jobs' });
+    const under = createItem(f.db, f.ctx, { topicId: gone.id, title: 'zebra' });
+    const filed = captureThought(f.db, f.ctx, { text: 'zebra', matchLimit: 0 }).thought.id;
+    resolveAsSame(f.db, f.ctx, { thoughtId: filed, nodeId: under.id });
+    trashNode(f.db, f.ctx, { nodeId: gone.id });
+    // Longer, so it ranks below every one of them.
+    const live = make('The one about the zebra crossing by the harbor, which anyone may read');
+    const ids = (hits: ReturnType<typeof search>): string[] => hits.map((hit) => (hit.kind === 'thought' ? hit.thought.id : hit.node.id));
+
+    expect(ids(search(f.db, { query: 'zebra' }, AGENT))).toEqual([live]);
+    expect(searchPage(f.db, { query: 'zebra', limit: 1 }, AGENT)).toMatchObject({ total: 1, hasMore: false });
+    expect(searchPage(f.db, { query: 'zebra', offset: 1 }, AGENT)).toEqual({ hits: [], total: 1, hasMore: false });
+    // In the trash, an agent finds what it could read before: the hundred, the item, its thought, and the live one.
+    expect(searchPage(f.db, { query: 'zebra', includeTrashed: true }, AGENT).total).toBe(103);
+    expect(searchPage(f.db, { query: 'zebra' }, NOW)).toMatchObject({ total: 201, hasMore: true });
+    expect(searchPage(f.db, { query: 'zebra', includeTrashed: true }, NOW).total).toBe(303);
+    expect(searchPage(f.db, { query: ' ' }, NOW)).toEqual({ hits: [], total: 0, hasMore: false });
+
+    // Every hit is on one page and no other, and the last page says it is the last.
+    const seen: string[] = [];
+    for (let offset = 0; ; offset += 90) {
+      const page = searchPage(f.db, { query: 'zebra', limit: 90, offset }, NOW);
+      seen.push(...ids(page.hits));
+      if (!page.hasMore) break;
+    }
+    expect(seen).toHaveLength(201);
+    expect(new Set(seen).size).toBe(201);
+    expect(seen.at(-1)).toBe(live);
   });
 });
 
@@ -520,5 +577,102 @@ describe('what sits under a trashed thing', () => {
     // A hidden trashed topic is not listed for an agent at all.
     editNode(f.db, f.ctx, { nodeId: f.areas.house, privacy: 'none' });
     expect(listTrash(f.db, { ...NOW, viewer: 'agent' })).toEqual([]);
+  });
+});
+
+/** What an agent reads beside what the user does. */
+const AGENT = { ...NOW, viewer: 'agent' } as const;
+
+describe('what was merged into a node', () => {
+  test('each one comes with what it had, through a chain, and leaves with the undo', () => {
+    const f = buildFixture();
+    const survivorId = f.items.refreshVarnish;
+    setDeadline(f.db, f.ctx, { nodeId: survivorId, deadline: '2025-09-01' });
+    editNode(f.db, f.ctx, { nodeId: f.items.fenderRopes, body: 'Eight metres', fields: { shop: 'the chandler' } });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.fenderRopes, deadline: '2025-08-01' });
+    mergeNodes(f.db, f.at('2025-07-19T16:00:00Z'), { loserId: f.items.fenderRopes, survivorId: f.items.plumber });
+    mergeNodes(f.db, { ...f.at('2025-07-19T17:00:00Z'), opId: UNKNOWN_ID }, { loserId: f.items.plumber, survivorId });
+    const merged = getNode(f.db, survivorId, NOW).mergedFrom;
+    expect(merged.map((entry) => [entry.node.title, entry.node.mergedInto, entry.mergedAt])).toEqual([
+      ['Book the plumber', survivorId, '2025-07-19T17:00:00.000Z'],
+      ['Fender ropes', f.items.plumber, '2025-07-19T16:00:00.000Z'],
+    ]);
+    // The deadline the survivor did not take, and the fields, are still to be read.
+    expect(merged[1]?.node).toMatchObject({ deadline: '2025-08-01', body: 'Eight metres', fields: { shop: 'the chandler' }, itemType: 'task' });
+    undoOperation(f.db, f.ctx, UNKNOWN_ID);
+    expect(getNode(f.db, survivorId, NOW).mergedFrom).toEqual([]);
+    expect(getNode(f.db, f.items.plumber, NOW).mergedFrom).toHaveLength(1);
+  });
+
+  test('an agent does not see one that is hidden, nor what came in through it', () => {
+    const f = buildFixture();
+    const { houseJobs } = f.topics;
+    const make = (title: string, extra: { privacy?: 'none' } = {}): string => createItem(f.db, f.ctx, { topicId: houseJobs, title, ...extra }).id;
+    const [first, hidden, open, survivorId] = [make('First'), make('ZQHIDDEN between', { privacy: 'none' }), make('Open'), make('Survivor')];
+    mergeNodes(f.db, f.ctx, { loserId: first, survivorId: hidden });
+    mergeNodes(f.db, f.ctx, { loserId: hidden, survivorId });
+    mergeNodes(f.db, f.ctx, { loserId: open, survivorId });
+    // The merge made the survivor private; the user opened it again.
+    editNode(f.db, f.ctx, { nodeId: survivorId, privacy: 'any' });
+    expect(getNode(f.db, survivorId, NOW).mergedFrom.map((entry) => entry.node.id).sort()).toEqual([first, hidden, open].sort());
+    const seen = getNode(f.db, survivorId, AGENT).mergedFrom;
+    expect(seen.map((entry) => entry.node.id)).toEqual([open]);
+    expect(JSON.stringify(seen)).not.toContain(hidden);
+  });
+});
+
+describe('links both ways', () => {
+  test('on an area, a topic, and an item, without those that lead to something hidden', () => {
+    const f = buildFixture();
+    const hidden = createItem(f.db, f.ctx, { topicId: f.topics.houseJobs, title: 'ZQHIDDEN visit', privacy: 'none' }).id;
+    for (const nodeId of [f.areas.boat, f.topics.boatUpkeep, f.items.refreshVarnish]) {
+      addLink(f.db, f.ctx, { fromNode: nodeId, toKind: 'node', toRef: f.items.lampfest });
+      addLink(f.db, f.ctx, { fromNode: f.items.plumber, toKind: 'node', toRef: nodeId });
+      linkRelated(f.db, f.ctx, { nodeId, otherId: hidden });
+      const both = (links: ReturnType<typeof getNode>['links']) => [links.outgoing.map((entry) => entry.target?.id), links.incoming.map((entry) => entry.source.id)];
+      expect(both(getNode(f.db, nodeId, NOW).links)).toEqual([[f.items.lampfest, hidden], [f.items.plumber, hidden]]);
+      expect(both(getNode(f.db, nodeId, AGENT).links)).toEqual([[f.items.lampfest], [f.items.plumber]]);
+    }
+    const user = getAreaTree(f.db, f.areas.boat, NOW);
+    expect(user.links).toEqual(getNode(f.db, f.areas.boat, NOW).links);
+    expect(user.topics.find((entry) => entry.topic.id === f.topics.boatUpkeep)?.links).toEqual(getNode(f.db, f.topics.boatUpkeep, NOW).links);
+    const agent = getAreaTree(f.db, f.areas.boat, AGENT);
+    expect(agent.links.outgoing).toHaveLength(1);
+    expect(JSON.stringify(agent)).not.toContain('ZQHIDDEN');
+    expect(JSON.stringify(agent)).not.toContain(hidden);
+  });
+});
+
+describe('the log and the wording of a node are whole', () => {
+  test('every time a routine was done is there, also when the item is no routine any more', () => {
+    const f = buildFixture();
+    for (let i = 0; i < 130; i++) logRoutine(f.db, f.ctx, { itemId: f.items.watering, doneAt: new Date(Date.UTC(2025, 0, 1 + i, 9)).toISOString() });
+    changeItemType(f.db, f.ctx, { itemId: f.items.watering, itemType: 'task' });
+    const log = getNode(f.db, f.items.watering, NOW).routineLog;
+    expect(log).toHaveLength(130);
+    expect([log[0]?.doneAt, log[129]?.doneAt]).toEqual(['2025-05-10T09:00:00.000Z', '2025-01-01T09:00:00.000Z']);
+  });
+
+  test('a wording a thought had before it was filed is in the history of its node: not for an agent when the thought is hidden, and not after a scrub', () => {
+    const f = buildFixture();
+    const nodeId = f.items.refreshVarnish;
+    const reworded = (options: typeof NOW | typeof AGENT) =>
+      getNode(f.db, nodeId, options)
+        .history.filter((event) => event.op === 'thought.edit')
+        .map((event) => [event.before?.['text'], event.after?.['text']]);
+    const filed = (privacy?: 'none'): string => {
+      const { id } = captureThought(f.db, f.ctx, { text: 'first wording', matchLimit: 0, ...(privacy ? { privacy } : {}) }).thought;
+      editThought(f.db, f.ctx, { thoughtId: id, text: 'second wording' });
+      resolveAsSame(f.db, f.ctx, { thoughtId: id, nodeId });
+      return id;
+    };
+    const open = filed();
+    expect(reworded(NOW)).toEqual([['first wording', 'second wording']]);
+    expect(reworded(AGENT)).toEqual([['first wording', 'second wording']]);
+    filed('none');
+    expect(reworded(NOW)).toHaveLength(2);
+    expect(reworded(AGENT)).toHaveLength(1);
+    scrubThought(f.db, f.ctx, { thoughtId: open });
+    expect(reworded(AGENT).flat().filter((text) => text !== SCRUBBED_MARK)).toEqual([]);
   });
 });

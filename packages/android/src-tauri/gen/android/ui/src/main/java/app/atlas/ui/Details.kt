@@ -14,11 +14,18 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
 data class Privacy(val readable: Boolean, val inheritedFrom: String? = null)
-data class LinkLine(val id: String, val label: String, val kind: String)
-data class Original(val id: String, val words: String, val date: String, val private: Boolean = false, val erased: Boolean = false)
+data class LinkLine(val id: String, val label: String, val kind: String, val direction: String = "Links to",
+    val target: Node? = null, val ref: String? = null)
+data class MergedLine(val title: String, val type: String, val date: String?, val fields: List<Pair<String, String>>,
+    val notes: String?, val window: String?, val deadline: String?,
+    val droppedEntries: List<ItemListed> = emptyList(), val droppedLinks: List<LinkLine> = emptyList())
+data class Original(val id: String, val words: String, val date: String, val private: Boolean = false, val erased: Boolean = false, val note: String? = null)
+data class WordingEdit(val field: String, val before: String?, val after: String?)
+data class HistoryChange(val title: String, val edits: List<WordingEdit> = emptyList())
 data class HistoryLine(
-    val id: String, val title: String, val by: String, val changes: List<String> = emptyList(),
+    val id: String, val title: String, val by: String, val changes: List<HistoryChange> = emptyList(),
     val undone: Boolean = false, val refusal: String? = null, val expanded: Boolean = false,
+    val edits: List<WordingEdit> = emptyList(),
 )
 data class ItemState(
     val row: Row, val area: Choice, val topic: Choice, val status: String, val privacy: Privacy,
@@ -28,9 +35,11 @@ data class ItemState(
     val lastDone: LocalDate? = null, val historyOpen: Boolean = false,
     val inProject: Boolean = false, val archivedThrough: String? = null,
     val showNext: Boolean = true,
+    val merged: List<MergedLine> = emptyList(),
+    val routineLog: List<String> = emptyList(),
 )
 data class ThoughtState(val original: Original, val privacy: Privacy, val history: List<HistoryLine>, val historyOpen: Boolean = false,
-    val archived: Boolean = false, val problem: String? = null,
+    val trashed: Boolean = false, val problem: String? = null,
 )
 
 enum class NodeAction { Edit, Move, Promote, Demote, Merge, Archive, Restore, Delete, Wait, Resume, AddLink, ToggleNext, Log }
@@ -75,7 +84,7 @@ internal fun Access(privacy: Privacy, change: (Boolean) -> Unit, compact: Boolea
 @Composable
 internal fun NodeControls(kind: String, archived: Boolean, routine: Boolean = false, act: (NodeAction) -> Unit) {
     Wrap(gap = 12) {
-        if (kind != "item") Link("Rename…") { act(NodeAction.Edit) }
+        if (kind != "item") Link("Edit details", modifier = Modifier.heightIn(min = 48.dp)) { act(NodeAction.Edit) }
         if (kind == "item") Link("Move…") { act(NodeAction.Move) }
         if (kind != "area" && !routine) Link(if (kind == "item") "Make this a topic" else "Make area…") { act(NodeAction.Promote) }
         if (kind != "item") Link(if (kind == "topic") "Make item…" else "Make topic…") { act(NodeAction.Demote) }
@@ -89,15 +98,16 @@ internal fun NodeControls(kind: String, archived: Boolean, routine: Boolean = fa
 
 @Composable
 internal fun History(entries: List<HistoryLine>, initiallyOpen: Boolean, undo: (String) -> Unit) {
+    if (entries.isEmpty()) return
     var all by remember { mutableStateOf(initiallyOpen) }
     Line {
         Title("History", 15, Modifier.weight(1f))
         if (entries.size > 2) Link(if (all) "Show recent" else "Show all ${entries.size}", if (all) Mark.Up else Mark.Down) { all = !all }
     }
-    if (entries.isEmpty()) Empty("No history yet.")
     for (entry in if (all) entries else entries.take(2)) {
         Line(Modifier.padding(vertical = 6.dp)) {
-            Spacer(Modifier.size(7.dp).background(colors.acc, CircleShape))
+            val align = if (entry.edits.isEmpty()) Modifier else Modifier.align(Alignment.Top).padding(top = 7.dp)
+            Spacer(align.size(7.dp).background(colors.acc, CircleShape))
             HistoryEntry(entry, undo)
         }
     }
@@ -113,19 +123,49 @@ internal fun HistoryEntry(entry: HistoryLine, undo: (String) -> Unit, batch: Boo
                 Words(entry.title, 14, colors.mute, 600, Modifier.weight(1f).padding(start = 23.dp))
                 if (entry.undone) Pill("Undone") else Spacer(Modifier.width(48.dp))
             }
-        } else if (entry.changes.isEmpty()) Words(entry.title)
-        else {
+        } else if (entry.changes.isEmpty()) {
+            Words(entry.title)
+            Wording(entry.edits)
+        } else {
             Line {
-                Link(entry.title, if (expanded) Mark.Down else Mark.Right, Modifier.weight(1f)) { expanded = !expanded }
-                if (entry.undone) Pill("Undone") else Button("Undo", compact = true) { undo(entry.id) }
+                Link(entry.title, if (expanded) Mark.Down else Mark.Right, Modifier.weight(1f).heightIn(min = 48.dp)) { expanded = !expanded }
+                if (entry.undone) Pill("Undone") else Button("Undo", Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), compact = true) { undo(entry.id) }
             }
-            if (expanded) entry.changes.forEachIndexed { i, text ->
-                Words("${i + 1}. $text", 14, modifier = Modifier.padding(start = 17.dp, bottom = 6.dp))
+            if (expanded) entry.changes.forEachIndexed { i, change ->
+                Column(Modifier.padding(start = 17.dp, bottom = 6.dp)) {
+                    Words("${i + 1}. ${change.title}", 14)
+                    Wording(change.edits)
+                }
             }
         }
         entry.refusal?.let { Problem(it) }
         Words(entry.by, 13, colors.mute)
     }
+}
+
+private const val PREVIEW = 180
+
+@Composable
+private fun Wording(edits: List<WordingEdit>) {
+    if (edits.isEmpty()) return
+    var full by remember(edits) { mutableStateOf(false) }
+    fun shown(text: String?): String = when {
+        text.isNullOrEmpty() -> "None"
+        full || text.length <= PREVIEW -> text
+        else -> text.take(PREVIEW).dropLastWhile { it.isHighSurrogate() } + "…"
+    }
+    for (edit in edits) {
+        Space(6)
+        Words("${edit.field} before", 13, colors.mute, 600)
+        Words(shown(edit.before))
+        Space(4)
+        Words("${edit.field} after", 13, colors.mute, 600)
+        Words(shown(edit.after))
+    }
+    if (edits.any { it.before.orEmpty().length > PREVIEW || it.after.orEmpty().length > PREVIEW }) {
+        Link(if (full) "Show less" else "Show full text", if (full) Mark.Up else Mark.Down,
+            Modifier.heightIn(min = 48.dp)) { full = !full }
+    } else Space(6)
 }
 
 @Composable
@@ -135,6 +175,7 @@ private fun OriginalBlock(value: Original, edit: (String) -> Unit) {
             if (value.private) Glyph(Mark.Lock, size = 16, label = "Private")
             Words(if (value.erased) "Scrubbed" else value.words)
         }
+        ThoughtNote(value.note)
         if (value.date.isNotBlank()) Words(value.date, 13, colors.mute)
         if (!value.erased) Link("Edit wording…", modifier = Modifier.align(Alignment.End), size = 13) { edit(value.id) }
     }
@@ -146,10 +187,29 @@ internal fun Links(links: List<LinkLine>, add: () -> Unit, follow: (LinkLine) ->
         Title("Links", 15, Modifier.weight(1f))
         Link("Add link", Mark.Plus, click = add)
     }
+    LinkRows(links, follow, unlink)
+}
+
+@Composable
+internal fun ThoughtNote(note: String?) {
+    if (!note.isNullOrBlank()) {
+        Space(6)
+        Words("Note from Atlas", 13, colors.mute, 650)
+        Words(note)
+    }
+}
+
+@Composable
+internal fun LinkRows(links: List<LinkLine>, follow: (LinkLine) -> Unit, unlink: ((String) -> Unit)? = null) {
     links.forEach { link ->
         Line {
-            Link(link.label, if (link.kind == "folder") Mark.Folder else Mark.Link, Modifier.weight(1f)) { follow(link) }
-            TapIcon(Mark.Close, "Remove link to ${link.label}") { unlink(link.id) }
+            val text = "${link.direction} · ${link.label}"
+            if (link.target != null || link.kind == "url" && isWebAddress(link.ref.orEmpty())) {
+                Link(text, Mark.Link, Modifier.weight(1f).heightIn(min = 48.dp), size = 15) { follow(link) }
+            } else Words(text, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+            if (unlink != null && link.direction != "Linked from") {
+                TapIcon(Mark.Close, "Remove link to ${link.label}", size = 48.dp) { unlink(link.id) }
+            }
         }
     }
 }
@@ -174,7 +234,7 @@ private fun SheetBar(actions: DetailActions, title: @Composable RowScope.() -> U
 @Composable
 internal fun ThoughtSheet(state: ThoughtState, actions: DetailActions) {
     Sheet(actions.close, detail = true, problem = state.problem, undo = actions.undo) {
-        SheetBar(actions) { Title(if (state.archived) "Archived thought" else "Inbox thought", 21, Modifier.weight(1f)) }
+        SheetBar(actions) { Title(if (state.trashed) "Trashed thought" else "Inbox thought", 21, Modifier.weight(1f)) }
         OriginalBlock(state.original, actions.editWords)
         Space(18); Rule(); Space(14)
         Access(state.privacy, actions.privacy)
@@ -185,11 +245,20 @@ internal fun ThoughtSheet(state: ThoughtState, actions: DetailActions) {
 }
 
 @Composable
-private fun Property(name: String, value: @Composable () -> Unit) {
+internal fun Property(name: String, value: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
         Words(name, 14, colors.mute, modifier = Modifier.width(84.dp))
         Column(Modifier.weight(1f)) { value() }
     }
+}
+
+@Composable
+internal fun RoutineLog(id: String, log: List<String>) {
+    if (log.isEmpty()) return
+    var open by remember(id) { mutableStateOf(false) }
+    Link("Routine log · ${log.size}", if (open) Mark.Down else Mark.Right,
+        Modifier.heightIn(min = 48.dp)) { open = !open }
+    if (open) log.chunked(24).forEach { dates -> Words(dates.joinToString("\n")) }
 }
 
 @Composable
@@ -269,8 +338,9 @@ internal fun ItemSheet(state: ItemState, actions: ItemActions) {
                 if (row.routine.doneToday) Pill("Done today", colors.acc, colors.tint)
                 else Button("Done today", filled = true) { actions.act(NodeAction.Log) }
             }
-            Space(16); Rule(); Space(10)
         }
+        RoutineLog(row.id, state.routineLog)
+        if (row.routine != null || state.routineLog.isNotEmpty()) { Space(16); Rule(); Space(10) }
         val showNext = state.showNext && !state.archived && state.archivedThrough == null && !row.done &&
             (row.onNext || row.kind == "task" && row.doable && row.waiting == null && row.routine == null)
         Line(Modifier.fillMaxWidth()) {
@@ -292,12 +362,13 @@ internal fun ItemSheet(state: ItemState, actions: ItemActions) {
             Property("Window") { if (row.window == null) Words("No window") else WindowBadge(row.copy(waiting = null)) }
         }
         row.deadline?.let { Property("Deadline") { Words(it, color = if (row.overdue) colors.warn else colors.ink) } }
-        Property("On lists") { Words(state.lists.joinToString(", ").ifBlank { "None" }) }
+        Property("On lists") { Words(state.lists.joinToString("\n").ifBlank { "None" }) }
         Space(9); Rule(); Space(8)
         key(row.id) { Schedule(state.schedule.copy(warning = null), actions.schedule) }
         Space(20); Rule(); Space(14)
         Links(state.links, { actions.act(NodeAction.AddLink) }, actions.follow, actions.unlink)
         key(row.id) {
+            Merged(state.merged)
             Sources(state.originals, state.history, detail.editWords, detail.undoBatch, state.historyOpen) {
                 row.routineOffer?.let { RoutineOffer(row.title, it) }
             }
@@ -318,4 +389,38 @@ internal fun Sources(
     afterOriginals()
     Space(18); Rule(); Space(14)
     History(history, historyOpen, undo)
+}
+
+@Composable
+internal fun Merged(nodes: List<MergedLine>) {
+    if (nodes.isEmpty()) return
+    Space(14); Rule(); Space(18)
+    Title("Merged into this", 15)
+    nodes.forEach { node ->
+        Space(10)
+        Column(Modifier.fillMaxWidth().background(colors.soft, control).padding(12.dp)) {
+            Words(node.title, weight = 650)
+            Words(listOfNotNull(node.type, node.date?.let { "Merged $it" }).joinToString(" · "), 13, colors.mute)
+            node.fields.forEach { (key, value) -> Property(key) { Words(value) } }
+            node.notes?.takeIf { it.isNotBlank() }?.let { Property("Notes") { Words(it) } }
+            node.window?.let { Property("Window") { Words(it) } }
+            node.deadline?.let { Property("Deadline") { Words(it) } }
+            if (node.droppedEntries.isNotEmpty() || node.droppedLinks.isNotEmpty()) {
+                Space(10); Rule(); Space(10)
+                Words("Left out of the merge", 14, colors.mute, 650)
+                node.droppedEntries.forEach { (list, entry) ->
+                    Property("List") {
+                        Words(list.title, weight = 600)
+                        entry.note?.let { Words(it) }
+                    }
+                }
+                node.droppedLinks.forEach { link ->
+                    Property(link.direction) {
+                        Words(link.target?.title ?: link.ref.orEmpty(), weight = 600)
+                        Words(link.label)
+                    }
+                }
+            }
+        }
+    }
 }

@@ -51,6 +51,7 @@ function queriesFor(path: string): string[] {
     '/nodes/:id/events': ['?limit=5000'],
     '/waiting': [''],
     '/trash': [''],
+    '/trash/thoughts': [''],
     '/inbox': [''],
     '/inbox/matches': ['', '?offset=1&limit=200'],
     '/thoughts/:id': [''],
@@ -346,14 +347,13 @@ describe('an answer does not tell whether a hidden thing exists', () => {
       ['node', w.hidden.items[0] ?? '', (id) => `/nodes/${id}`],
       ['thought', w.hidden.thoughts[0] ?? '', (id) => `/thoughts/${id}`],
       ['filed thought', w.hidden.thoughts[1] ?? '', (id) => `/thoughts/${id}`],
-      ['step', w.hidden.steps[0] ?? '', (id) => `/steps/${id}`, { title: 'x' }],
       ['link', w.hidden.links[0] ?? '', (id) => `/links/${id}`],
       ['list', w.hidden.lists[0] ?? '', (id) => `/lists/${id}`],
       ['batch', w.hidden.batches[0] ?? '', (id) => `/batches/${id}`],
       ['operation', w.hidden.ops[0] ?? '', (id) => `/operations/${id}/undo`],
     ];
     for (const [what, id, url, body] of asks) {
-      const method = what === 'step' ? 'PATCH' : what === 'link' ? 'DELETE' : what === 'operation' ? 'POST' : 'GET';
+      const method = what === 'link' ? 'DELETE' : what === 'operation' ? 'POST' : 'GET';
       const call = (target: string): Promise<Reply> => h.agent.call(method, url(target), body === undefined ? {} : { body });
       const hidden = await call(id);
       const unknown = await call(UNKNOWN_ID);

@@ -1,8 +1,9 @@
-import { addDays, createDevice, type Batch } from '@atlas/core';
+import { addDays, createDevice, createItem, type Batch } from '@atlas/core';
+import { addAttachment, addStep } from '@atlas/core/fixtures';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { AtlasError, path } from './atlas.js';
 import { startAgentTools } from './host.js';
-import { connectAgent, events, SECRET, setup, type Setup } from './test/harness.js';
+import { connectAgent, events, onCopy, SECRET, setup, type Setup } from './test/harness.js';
 import { mondayOf } from './windows.js';
 
 /** Every tool group, through a real MCP client, the agent tools, and the real server over HTTP. */
@@ -46,6 +47,19 @@ describe('orientation', () => {
     const hits = await s.agent.ok('search', { query: 'varnish', kinds: ['item'] });
     expect(hits.items.map((hit: Node) => hit.id)).toContain(f.items.refreshVarnish);
   });
+
+  test('a filtered search reads past the first 200 hits, and nothing hidden is counted', async () => {
+    const { f } = s.atlas;
+    for (let n = 0; n < 210; n++) {
+      createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'zebra' });
+      createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'zebra', privacy: 'none' });
+    }
+    // Longer, so it ranks below every one of them.
+    const fact = createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'The zebra crossing is by the harbor', itemType: 'fact' });
+    const found = await s.agent.ok('search', { query: 'zebra', itemType: 'fact' });
+    expect(found).toMatchObject({ total: 1, items: [{ id: fact.id }] });
+    expect(found.more).toBeUndefined();
+  });
 });
 
 describe('the Inbox', () => {
@@ -65,14 +79,16 @@ describe('the Inbox', () => {
       placements: [
         { thoughtId: varnish, how: 'same', nodeId: f.items.refreshVarnish },
         { thoughtId: mats, how: 'new', parentId: f.topics.boatChandlery },
-        { thoughtId: noise, how: 'archive' },
-        { thoughtId: '01ZZZZZZZZZZZZZZZZZZZZZZZZ', how: 'archive' },
+        { thoughtId: noise, how: 'trash' },
+        { thoughtId: '01ZZZZZZZZZZZZZZZZZZZZZZZZ', how: 'trash' },
       ],
     });
     expect(placed).toMatchObject({ ok: 3, failed: 1 });
     expect(placed.results[0]).toMatchObject({ resolved: 'same', node: { id: f.items.refreshVarnish, repeats: 1 } });
     expect(placed.results[1].node).toMatchObject({ title: 'new seat cushions', address: 'Boat › Chandlery' });
+    expect(placed.results[2]).toMatchObject({ resolved: 'trashed' });
     expect(placed.results[3].error.code).toBe('not_found');
+    expect(await s.agent.ok('place', { placements: [{ thoughtId: noise, how: 'inbox' }] })).toMatchObject({ resolved: 'inbox' });
     const left = await s.agent.ok('inbox');
     expect(left.items.map((item: { id: string }) => item.id)).not.toContain(varnish);
   });
@@ -104,7 +120,9 @@ describe('the Inbox', () => {
       ],
     });
     expect(results.failed).toBe(0);
-    expect(results.results[0]).toMatchObject({ resolved: 'part', step: { title: 'buy a brush' } });
+    expect(results.results[0]).toMatchObject({ resolved: 'part', node: { id: f.items.refreshVarnish } });
+    const varnish = await s.agent.ok('get_node', { id: f.items.refreshVarnish });
+    expect([varnish.node.body, varnish.steps]).toEqual(['buy a brush', undefined]);
     expect(results.results[1].node).toMatchObject({ kind: 'area', title: 'Garden' });
     expect(results.results[2].node).toMatchObject({ kind: 'topic', address: 'House' });
     const back = await s.agent.ok('place', { placements: [{ thoughtId: results.results[2].thoughtId, how: 'inbox' }] });
@@ -112,8 +130,43 @@ describe('the Inbox', () => {
   });
 });
 
+describe('checklist steps and attachments, which were withdrawn', () => {
+  test('no tool makes, ticks, or removes one, over HTTP and on the copy; those made before are still read', async () => {
+    const { db, f } = s.atlas;
+    const step = addStep(db, { actor: 'user' }, { itemId: f.items.fenderRopes, title: 'Measure the old ones' }).id;
+    addAttachment(db, { actor: 'user' }, { nodeId: f.items.fenderRopes, filename: 'receipt.pdf', mime: 'application/pdf', sha256: 'a'.repeat(64), path: '2026/receipt.pdf' });
+    const copy = await onCopy(s.atlas);
+    try {
+      for (const [where, agent, data] of [['http', s.agent, db], ['copy', copy.agent, copy.db]] as const) {
+        const rows = (): unknown[] => ['steps', 'attachments'].map((table) => data.prepare(`SELECT * FROM ${table}`).all());
+        const before = rows();
+        const { tools } = await agent.client.listTools();
+        expect([where, tools.map((tool) => tool.name).filter((name) => /step|attach/.test(name))]).toEqual([where, []]);
+        expect(agent.client.getInstructions()).not.toMatch(/step|checklist|attach/i);
+        const captured = await agent.ok('capture', { thoughts: [{ text: `splice the ends (${where})` }] });
+        const asStep = await agent.call('place', { placements: [{ thoughtId: captured.thoughtId, how: 'part', nodeId: f.items.fenderRopes, as: 'step' }] });
+        expect([where, asStep.code]).toEqual([where, 'invalid_input']);
+        for (const [nodeId, targetId] of [[f.topics.houseJobs, f.topics.workbench], [f.areas.boat, f.areas.house]]) {
+          expect([where, (await agent.call('reshape', { action: 'demote', nodeId, targetId })).code]).toEqual([where, 'not_simple']);
+        }
+        const begun = await agent.ok('batch', { action: 'begin', summary: 'File it' });
+        const placed = await agent.ok('place', { placements: [{ thoughtId: captured.thoughtId, how: 'part', nodeId: f.items.fenderRopes }] });
+        expect(placed).toMatchObject({ resolved: 'part', batchId: begun.batchId });
+        await agent.ok('batch', { action: 'end' });
+        expect([where, rows()]).toEqual([where, before]);
+        const read = await agent.ok('get_node', { id: f.items.fenderRopes });
+        expect(read.node.body).toMatch(new RegExp(`splice the ends \\(${where}\\)$`));
+        expect(read.steps).toEqual([{ id: step, title: 'Measure the old ones', done: false }]);
+        expect(read.attachments).toMatchObject([{ filename: 'receipt.pdf' }]);
+      }
+    } finally {
+      await copy.close();
+    }
+  });
+});
+
 describe('structure', () => {
-  test('create with children, edit, move, reshape, archive, steps, links', async () => {
+  test('create with children, edit, move, reshape, archive, links', async () => {
     const { f } = s.atlas;
     const area = await s.agent.ok('create', { kind: 'area', title: 'Bike', areaKind: 'asset', children: ['Repairs', 'Rides'] });
     expect(area.children.map((child: Node) => child.title)).toEqual(['Repairs', 'Rides']);
@@ -139,18 +192,10 @@ describe('structure', () => {
     expect(moved.results[0].moved.address).toBe('Bike › Repairs');
     expect(moved.results[2].error.code).toBeTruthy();
 
-    await s.agent.ok('steps', { itemId: f.items.refreshVarnish, add: ['Buy varnish', 'Buy a brush'] });
     const promoted = await s.agent.ok('reshape', { action: 'promote', nodeId: f.items.refreshVarnish });
     expect(promoted.topic).toMatchObject({ kind: 'topic', title: 'Varnish refresh' });
     const demoted = await s.agent.ok('reshape', { action: 'demote', nodeId: promoted.topic.id, targetId: f.topics.boatUpkeep });
     expect(demoted.item.kind).toBe('item');
-    const withSteps = await s.agent.ok('get_node', { id: demoted.item.id });
-    expect(withSteps.steps.map((step: { title: string }) => step.title)).toEqual(['Buy varnish', 'Buy a brush']);
-    // Demoting removes the item rows that became steps; the batch still takes the next change.
-    const ticked = await s.agent.ok('steps', { tick: [withSteps.steps[0].id] });
-    expect(ticked.steps[0].ticked.done).toBe(true);
-    expect(ticked.batchId).toBe(demoted.batchId);
-    expect(ticked.batchNote).toBeUndefined();
 
     const copy = await s.agent.ok('create', { kind: 'item', title: 'Fender ropes again', parentId: repairs });
     const merged = await s.agent.ok('reshape', { action: 'merge', nodeId: copy.created.id, targetId: f.items.fenderRopes });
@@ -174,7 +219,7 @@ describe('structure', () => {
     const { f } = s.atlas;
     const topic = await s.agent.ok('create', { kind: 'topic', title: 'Garden', parentId: f.areas.boat, children: ['Mulch', 'Prune', 'Seeds'] });
     const [mulch, prune] = topic.children.map((child: Node) => child.id);
-    await s.agent.ok('steps', { itemId: prune, add: ['Sharpen shears', 'Cut back roses'] });
+    for (const line of ['Sharpen shears', 'Cut back roses']) addStep(s.atlas.db, { actor: 'user' }, { itemId: prune, title: line });
 
     const promoted = await s.agent.ok('reshape', { action: 'promote', nodeId: topic.created.id });
     expect(promoted.area).toMatchObject({ id: topic.created.id, kind: 'area', title: 'Garden', areaState: 'current' });
@@ -338,6 +383,9 @@ describe('scheduling', () => {
     expect(carried.carried.items.map((node: Node) => node.id)).toEqual([f.items.readCues]);
     const list = await s.agent.ok('periods', { action: 'list' });
     expect(list.periods.find((period: { title: string }) => period.title === 'Repair week')).toMatchObject({ end: '2025-08-25' });
+    await s.agent.ok('periods', { action: 'archive', period: 'Repair week' });
+    expect((await s.agent.ok('periods', { action: 'restore', period: 'Repair week' })).period).toMatchObject({ id: created.period.id });
+    expect((await s.agent.ok('periods', { action: 'list' })).periods.map((period: { id: string }) => period.id)).toContain(created.period.id);
   });
 });
 
@@ -397,18 +445,21 @@ describe('batches', () => {
     expect(batches).toEqual([first.batchId, first.batchId, third.batchId]);
   });
 
-  test('a batch whose demote removed rows keeps taking changes, reads back, and undoes', async () => {
-    const { f } = s.atlas;
-    const begun = await s.agent.ok('batch', { action: 'begin', summary: 'Fold the chandlery list' });
-    const topic = await s.agent.ok('create', { kind: 'topic', title: 'Polishing', parentId: f.areas.boat, children: ['Wax', 'Vacuum'] });
-    const demoted = await s.agent.ok('reshape', { action: 'demote', nodeId: topic.created.id, targetId: f.topics.boatUpkeep });
-    expect(demoted.batchId).toBe(begun.batchId);
-    const renamed = await s.agent.ok('edit', { nodeId: topic.created.id, title: 'Polish the boat' });
+  test('a batch whose promote removed rows keeps taking changes, reads back, and undoes', async () => {
+    const { db, f } = s.atlas;
+    // Steps from before they were withdrawn: promoting their item removes the step rows and makes items of them.
+    for (const title of ['Buy varnish', 'Buy a brush']) addStep(db, { actor: 'user' }, { itemId: f.items.refreshVarnish, title });
+    const before = db.prepare('SELECT * FROM steps ORDER BY position').all();
+    const begun = await s.agent.ok('batch', { action: 'begin', summary: 'Make the varnish a topic' });
+    const promoted = await s.agent.ok('reshape', { action: 'promote', nodeId: f.items.refreshVarnish });
+    expect(promoted.batchId).toBe(begun.batchId);
+    expect((await s.agent.ok('get_node', { id: f.items.refreshVarnish })).children.items.map((child: Node) => child.title)).toEqual(['Buy varnish', 'Buy a brush']);
+    const renamed = await s.agent.ok('edit', { nodeId: f.items.refreshVarnish, title: 'Varnish the boat' });
     expect(renamed.batchId).toBe(begun.batchId);
     expect(renamed.batchNote).toBeUndefined();
-    expect((await s.agent.ok('batch', { action: 'show', batchId: begun.batchId })).operations).toBeGreaterThanOrEqual(5);
+    expect((await s.agent.ok('batch', { action: 'show', batchId: begun.batchId })).operations).toBe(2);
     expect((await s.agent.ok('batch', { action: 'undo', batchId: begun.batchId })).undone).toBe(true);
-    expect((await s.agent.call('get_node', { id: topic.created.id })).code).toBe('not_found');
+    expect(db.prepare('SELECT * FROM steps ORDER BY position').all()).toEqual(before);
   });
 
   test('a batch the owner undid sends the next change to a new automatic batch, and says so', async () => {

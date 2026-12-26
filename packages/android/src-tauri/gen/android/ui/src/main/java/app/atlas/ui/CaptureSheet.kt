@@ -34,7 +34,10 @@ internal fun CaptureSheet(state: CaptureState, matches: Matches, place: Place, a
         Line(Modifier.fillMaxWidth().clip(control).background(colors.soft)
             .drawBehind { drawRect(accent, size = size.copy(width = 3.dp.toPx())) }.padding(14.dp), 12) {
             Glyph(Mark.Pen, colors.acc)
-            Words(state.text, 17, lines = if (picker == null) Int.MAX_VALUE else 2)
+            Column {
+                Words(state.text, 17, lines = if (picker == null) Int.MAX_VALUE else 2)
+                ThoughtNote(state.placing?.note)
+            }
         }
         Space(16)
     }

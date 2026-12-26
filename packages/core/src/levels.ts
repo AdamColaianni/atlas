@@ -5,7 +5,7 @@ import { movePinnedLists } from './lists.js';
 import { positionsAfter } from './position.js';
 import { followMergedAnchor, hiddenNodeTest, loadNode, nodeSiblings, positionFor, requireNode, selectNodes } from './rows.js';
 import { rememberedDestination } from './tree.js';
-import { demoteTopicIn, firstNotSimple, guardContents, mergeNodesIn } from './tree.js';
+import { demoteTopicIn, firstInTheWay, firstNotSimple, guardContents, mergeNodesIn } from './tree.js';
 import {
   areaKindSchema,
   areaStateSchema,
@@ -185,7 +185,7 @@ export interface DemoteAreaResult {
   readonly topic: NodeView;
   /** Set when the area had one topic: that topic was merged into the new topic, and its id now leads there. */
   readonly mergedTopicId: string | null;
-  /** Ids of the area's topics that became items, their items now steps. */
+  /** Ids of the area's topics that became items. */
   readonly becameItems: string[];
   /** Lists that were pinned to the area and are now pinned to the area the topic went into. */
   readonly listsRepinned: number;
@@ -204,11 +204,11 @@ export interface DemoteAreaResult {
  * 2. An area with exactly one topic (not archived, not trashed) always
  *    works: that topic is merged into the new topic, as `mergeNodes` does,
  *    so its items become the new topic's items and its id redirects.
- * 3. Otherwise every topic must be able to become an item: each of its
- *    items has to be simple enough to be a step (the test `demoteTopic`
- *    uses). Each topic then becomes an item with its items as steps. If
- *    any topic fails the test the whole change is refused with
- *    `not_simple` and nothing is touched.
+ * 3. Otherwise every topic must be able to become an item, which it can
+ *    when it holds no items (the test `demoteTopic` uses). If any topic
+ *    fails the test the whole change is refused with `not_simple` and
+ *    nothing is touched. Replayed from before checklist steps were
+ *    withdrawn, a topic's items become steps when they are simple enough.
  *
  * The area's kind and state are kept in `fields.wasArea`.
  */
@@ -235,7 +235,15 @@ export function demoteArea(db: AtlasDb, ctx: OperationContext, input: DemoteArea
     const single = only !== undefined && only.archivedAt === null && only.trashedAt === null ? only : null;
     if (single === null) {
       for (const topic of topics) {
-        const blocker = firstNotSimple(tx, topic.id);
+        const inTheWay = firstInTheWay(tx, topic);
+        if (inTheWay !== null) {
+          throw new RuleError(
+            'not_simple',
+            `"${area.title}" cannot become a topic: its topic "${topic.title}" would have to become an item, and ${inTheWay.message}`,
+            { nodeId: area.id, topicId: topic.id, childId: inTheWay.childId },
+          );
+        }
+        const blocker = firstNotSimple(tx, topic);
         if (blocker !== null) {
           throw new RuleError(
             'not_simple',

@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { captureThought, resolveAsSame } from './capture.js';
 import { RuleError } from './errors.js';
-import { addAttachment } from './attachments.js';
 import { logRoutine } from './doing.js';
 import { listBatches, selectRows, startBatch, type AtlasDb } from './events.js';
 import { FIXTURE_NOW, buildFixture, ruleCode } from './fixtures.js';
 import { createIdFactory, ulid } from './ids.js';
 import { addLink } from './links.js';
+import { addAttachment } from './made-before.js';
 import { getAreaTree, getNode, listInbox } from './queries.js';
 import { positionFor } from './rows.js';
 import { createItem, createTopic, moveNode, reorderNode } from './tree.js';

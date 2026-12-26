@@ -44,7 +44,7 @@ interface Shown {
 /** They rewrite what was typed, in the log too. Nothing is told of them early. */
 const ERASING = new Set(['scrubThought', 'emptyTrash']);
 /** They compare texts, which takes a while. A tap does not wait for them: the screens ask afterwards. */
-const SLOW: ReadonlySet<string> = new Set<ReadName>(['findMatches', 'findInboxMatches', 'findScrubTargets', 'search', 'getWarnings']);
+const SLOW: ReadonlySet<string> = new Set<ReadName>(['findMatches', 'findInboxMatches', 'findScrubTargets', 'search', 'searchPage', 'getWarnings']);
 
 const isShown = (one: unknown): one is Shown => typeof one === 'object' && one !== null && typeof (one as Shown).key === 'string' && typeof (one as Shown).name === 'string';
 

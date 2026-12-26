@@ -198,6 +198,7 @@ const keyOf = (command: 'item.moveUp' | 'item.moveDown') => SHORTCUTS.find((shor
 const REORDER_HINT = keyOf('item.moveDown') + ' moves it down, ' + keyOf('item.moveUp') + ' moves it up.';
 export function Ordered({
   row,
+  note,
   index,
   count,
   drag,
@@ -206,6 +207,7 @@ export function Ordered({
   children,
 }: {
   row: NodeRow;
+  note?: string | null;
   index: number;
   count: number;
   step: (direction: 'up' | 'down') => Promise<DropResult>;
@@ -278,6 +280,7 @@ export function Ordered({
         <span>
           <RowLock row={row} />
           {row.title}
+          {note && <span className="entry-note">{note}</span>}
         </span>
         <div className="arrows">
           <IconButton name="up" data-arrow="up" label={'Move ' + row.title + ' up'} disabled={!index || action.busy} onClick={() => move('up', true)} />

@@ -31,8 +31,8 @@ How the pieces of the model affect each other.
 ## Moving, promoting, merging
 
 1. **Move** changes the address. History records the old one. Lists, Do next, and windows follow the item.
-2. **Promote an item to a topic:** its steps become items, its window becomes the topic's window, and pointers now lead to the topic.
-3. **Promote a topic to an area:** every item moves, unchanged, into one new topic named "General" under the new area. Nothing is re-levelled. A topic with no items becomes an area with no topics. Demoting that area while General is its only topic gives back the same topic with the same items and ids. If General was renamed in between, the new name is lost; if a second topic was added, each topic becomes an item and the usual demote rules apply.
+2. **Promote an item to a topic:** its window becomes the topic's window, and pointers now lead to the topic.
+3. **Promote a topic to an area:** every item moves, unchanged, into one new topic named "General" under the new area. Nothing is re-levelled. A topic with no items becomes an area with no topics. Demoting that area while General is its only topic gives back the same topic with the same items and ids. If General was renamed in between, the new name is lost; if a second topic was added, each topic would become an item, which a topic can do only when it holds no items.
 4. **Merge two things that turn out to be the same:** one survives. It keeps both sets of original thoughts, the summed repeat count, and every list entry. The other address redirects.
 5. **Change type** at any time, for example an idea into a task. Fields that no longer apply are kept in history.
 

@@ -32,14 +32,14 @@ One table holds all three levels. `kind` and `parent_id` enforce the depth.
 | `privacy` | `any` (an agent may read it) or `none` (only the user may). Null means it takes its parents' privacy |
 | `archived_at` | set when archived; the node stays in place |
 | `trashed_at` | set when "deleted"; emptied only by a separate action |
-| `merged_into` | set on the losing side of a merge; lookups follow it |
+| `merged_into` | set on the losing side of a merge; lookups follow it. The row keeps the title, fields, window, and deadline it had, which the survivor's detail lists (`mergedFrom`) |
 | `created_at`, `updated_at` | |
 
 Rules the code enforces on every write:
 
 1. A topic's parent is an area. An item's parent is a topic. Nothing else.
 2. Item-only columns are null on areas and topics, and so on for each kind.
-3. Promoting an item creates a topic in the same area, turns the item's steps into items, and carries its window, deadline, links, list entries, thoughts, and history. Demoting is the reverse and is refused if the topic holds items that are not simple. Promoting a topic puts all its items, unchanged, under one new topic named "General".
+3. Promoting an item creates a topic in the same area, turns any steps the item has from before into items, and carries its window, deadline, links, list entries, thoughts, and history. Demoting is the reverse and is refused while the topic holds items. Promoting a topic puts all its items, unchanged, under one new topic named "General".
 4. A window with a kind has consistent dates. A period window has a `period_id`. A relative window has an anchor and a number of days above zero, and a node cannot be its own anchor.
 5. Archived and trashed nodes keep their parent. Archiving an area or topic hides what is under it without touching the children's own flags. Archiving an area does not change its state, so restoring it brings it back as current or reference, whichever it was.
 6. A node that changes level keeps its id. See "Changing level" below.
@@ -67,16 +67,18 @@ In the code this is the `NodeView` type: the node, plus `address`, `effectivePri
 
 | Change | What happens to what is inside |
 |---|---|
-| Item to topic | Its steps become items, keeping their ids. Refused for a routine. |
-| Topic to item | Its items become steps, keeping their ids. Refused (`not_simple`) if any item holds more than a step can: a type other than task, notes, fields, a window, a deadline, links, list entries, files, its own privacy, repeat or slip counts. |
+| Item to topic | Steps it has from before become items, keeping their ids. Refused for a routine. |
+| Topic to item | Refused (`not_simple`) while the topic holds any item, archived and trashed ones included: move them out first. The row of an item that was merged away does not count. It moves to the topic its survivor is in (or, when the survivor is no item any more, to the topic the new item goes into), so undoing the merge brings it back there. Before checklist steps were withdrawn its items became steps, keeping their ids, and a change made then still replays so. That was refused if any item held more than a step can: a type other than task, notes, fields, a window, a deadline, links, list entries, files, its own privacy, repeat or slip counts. |
 | Topic to area | Every item, whatever it holds (steps, a routine, archived or trashed), moves unchanged into one new topic named "General" under the new area. No item changes level. A topic with no items becomes an area with no topics. An archived topic becomes an archived area. The result names the General topic and the items moved into it, in order. |
-| Area to topic | With no topics: an empty topic. With exactly one topic (not archived, not trashed): that topic is merged into the new topic, as a merge does, so its items become the new topic's items and its id redirects. Promoting a topic and then demoting it this way gives back the same topic with the same items, in the same order, with the same ids; only General's id is left as a redirect. If General was renamed in between, the new name is lost with it. Otherwise (several topics, for example after a second one was added) every topic must pass the topic-to-item test above and each becomes an item with its items as steps; if one fails, the whole change is refused (`not_simple`) and nothing is touched. |
+| Area to topic | With no topics: an empty topic. With exactly one topic (not archived, not trashed): that topic is merged into the new topic, as a merge does, so its items become the new topic's items and its id redirects. Promoting a topic and then demoting it this way gives back the same topic with the same items, in the same order, with the same ids; only General's id is left as a redirect. If General was renamed in between, the new name is lost with it. Otherwise (several topics, for example after a second one was added) every topic must pass the topic-to-item test above and each becomes an item; if one fails, the whole change is refused (`not_simple`) and nothing is touched. |
 
 In every case the node itself keeps its id, so its window, deadline, privacy, links, list entries, thoughts, and history follow it. What one level holds and the other cannot is kept in the node's `fields` so that going back restores it: `promotedFromType` and `promotedFromTopic` (item to topic), `wasTopic` (the area a topic came from, its project status, and its default type, when it becomes an area), and `wasArea` (the area's kind and its state, `current` or `reference`, when it becomes a topic). Archived needs no key: `archived_at` stays on the node at every level. Only promote and demote write these keys. An edit or a create that tries to set or change one is refused with `invalid_input`. A default demote goes back to the remembered place only when the actor can see it. Lists pinned to an area that becomes a topic are re-pinned to the area it went into, except when agents could not read the area and can read that one: then they are unpinned and archived (see Lists).
 
 ## Steps inside an item: `steps`
 
 `id`, `item_id`, `title`, `done_at`, `position`, `removed_at`. A checklist, not a tree level.
+
+The table holds steps made before the feature was withdrawn, and nothing creates new ones. No screen shows them and no tool changes them. An agent reading a node is still given them, and a search for text to scrub covers them. An operation from before that made one still replays from a device's queue or another device, and a stored event that made one still applies.
 
 A removed step is not deleted: `removed_at` is set, the step leaves every view, and it can be restored. It is deleted only when the trash is emptied.
 
@@ -89,19 +91,19 @@ A removed step is not deleted: `removed_at` is set, the step leaves every view, 
 | `captured_at` | when it was written; a caller can pass an earlier time for a note written before it reached Atlas |
 | `device` | the name of the device it came from, as text; the server fills it in. Events record the device by id (see History) |
 | `source` | `app` or `agent`. An agent's thought is always `agent`; anyone else's defaults to `app` |
-| `status` | `inbox`, `resolved`, `archived` |
-| `resolution` | `same`, `part`, `related`, `new`, `archived` |
+| `status` | `inbox`, `resolved`, `trashed`. In the trash the column holds `archived`, the word from before thoughts could be trashed; every read gives `trashed` |
+| `resolution` | `same`, `part`, `related`, `new`; null in the Inbox and in the trash (where the column holds `archived`) |
 | `node_id` | the node it became or attached to |
-| `step_id` | when it became a step |
+| `step_id` | when it became a step, before those were withdrawn |
 | `privacy` | the thought's own `any` or `none`. Null counts as `any` |
 
-Rules: an item shows its thoughts as its originals. A `same` resolution adds one to the node's `repeat_count`. A thought is removed only by emptying the trash, together with the node it is filed under. Undoing a capture archives the thought.
+Rules: an item shows its thoughts as its originals. A `same` resolution adds one to the node's `repeat_count`. A thought in the Inbox can be moved to the trash (`trashThought`). It is then filed under nothing, left out of search and matching, and listed with when it was trashed (`listTrashedThoughts`, which reads the time from the event log). `returnThoughtToInbox` restores it. A thought is removed only by emptying the trash: when it is in the trash itself, or together with the node it is filed under. Undoing a capture moves the thought to the trash. On the sync path a filing that arrives for a trashed thought takes it out of the trash.
 
 ## Time
 
-- `periods`: `id`, `title`, `start_date`, `end_date`, `archived_at`. Items point at a period by id, so editing its dates moves them. A period exists only when the user or an agent creates one.
+- `periods`: `id`, `title`, `start_date`, `end_date`, `archived_at`. Items point at a period by id, so editing its dates moves them. A period exists only when the user or an agent creates one. Archiving one archives its list too. Restoring it brings the list back when the two were archived together; a list archived by itself before stays archived. Restoring the list of an archived period restores the period with it.
 - Built-in windows (this week, next week, coming months) are computed, never stored as choices. A single date is a `day` window.
-- `routine_log`: `id`, `item_id`, `done_at`. A routine is marked done many times; its status stays open.
+- `routine_log`: `id`, `item_id`, `done_at`. A routine is marked done many times; its status stays open. The log stays with the item when its type changes, and is read whole.
 
 There is no calendar table. Atlas does not read a calendar; its timeline flags come from its own deadlines and date items (below).
 
@@ -155,7 +157,7 @@ A project topic's window is a span. An item under it that is open or waiting and
 
 ## Files: `attachments`
 
-`id`, `thought_id` or `node_id`, `filename`, `mime`, `sha256`, `path`. The bytes are meant to live in a folder beside the database. The core records only this metadata; storing the bytes is left to the caller, and the apps do not store any.
+`id`, `thought_id` or `node_id`, `filename`, `mime`, `sha256`, `path`. The table holds records made before the feature was withdrawn, and nothing creates new ones. A record is only this metadata: Atlas never stored the bytes, and no screen shows it. Reads still return existing records, and an operation or event from before that made one still replays.
 
 ## History: `events` and `batches`
 
@@ -166,7 +168,7 @@ A project topic's window is a span. An item under it that is open or waiting and
 - `batches`: `id`, `actor`, `device_id` (the device that opened it, or null), `summary`, `started_at`, `undone_at`. Everything an agent does for one request is one batch. Undo applies the inverse of each event in reverse order and records that as new events. It restores only the columns the batch changed, and is refused whole (`undo_conflict`) if something later changed the same columns or depends on something the undo would remove. An event about a table or column that a migration removed also gives `undo_conflict`.
 - **A batch takes changes only from the writer that started it.** A change that names another writer's batch is refused with `forbidden`, so undoing a batch undoes one writer's work and nobody else's. An agent is the same writer only under the same name on the same device: `agent:claude` and `agent:helper` are different writers, and so is `agent:claude` on two desktops. The user is one writer on all their devices, so a batch opened on one may take the user's changes from another. The system is one writer. An agent may not add to the user's batch, nor the user to an agent's. A batch that was undone takes no more changes (`batch_closed`).
 - **Who may undo.** The user may undo any batch or operation, from any device. An agent may read only a batch or operation whose every event it may read; otherwise it is `not_found`. An agent may undo only its own: every event, and for a batch the batch itself, must have been written under its name from the same device, or the undo is refused with `forbidden`. Core checks this inside the undo's own transaction, so no caller can leave it out. A node that no longer exists (removed by an operation, such as an item that became a step) is judged by its last stored row, so an agent can still read and undo its own batch after such an operation. Undoing a change to privacy needs the `user` actor (`forbidden` otherwise). Adding or revoking a device cannot be undone.
-- Undoing a capture archives the thought; it does not remove it.
+- Undoing a capture moves the thought to the trash; it does not remove it. Events about a thought in the trash hold the stored word, `archived` (see Thoughts).
 - Devices keep in step by these events, numbered by the server's `seq`. See [sync.md](sync.md).
 - Two operations are deliberate exceptions to append-only. A scrub replaces a captured secret's text in the thought and in its events with a "scrubbed" mark, and emptying the trash does the same with the text of everything it removes. Only the `user` actor may run either. See [sync.md](sync.md).
 
@@ -195,7 +197,8 @@ Any other key is stored as given, for the clients' own use. An agent may set onl
 Privacy has two levels: an agent can read a thing or it cannot. In the code that is `any` and `none`. There are two readers: `user` (who sees everything) and `agent` (sees only what is `any`).
 
 - **Nodes.** A node's effective privacy is `none` when its own value, its topic's, or its area's is `none`. A private parent hides everything in it, and an item marked `any` under a private topic stays hidden.
-- **Thoughts** have their own `privacy`. A thought filed under a node is as private as the stricter of its own value and the node's effective privacy. A thought in the Inbox belongs to no node, so agents can read it unless it is marked `none`. A thought that leaves its node (returned to the Inbox, archived, or undone) keeps the stricter of its own and its former node's privacy, so leaving never reveals it.
+- **Thoughts** have their own `privacy`. A thought filed under a node is as private as the stricter of its own value and the node's effective privacy. A thought in the Inbox belongs to no node, so agents can read it unless it is marked `none`. A thought that leaves its node (returned to the Inbox, or undone) keeps the stricter of its own and its former node's privacy, so leaving never reveals it.
+- **The note sync writes on a thought** (`note`, and `note_about`, the id of what it names) is never given to an agent, in a read, a result, or history: it can name a place that was made private after it was written.
 - **Only the user changes privacy.** Setting privacy on a node or a thought, creating one with privacy, undoing a privacy change, and emptying the trash need the `user` actor. An agent or `system` gets `forbidden`.
 - **Reads** take the reader and leave out what it may not see: every list, count, search, match, timeline flag, list entry, and history. Naming a hidden thing directly is refused with `not_found`, worded exactly as for an id that does not exist. `private` is kept for the container rule and the dates rule below, whose messages name nothing hidden.
 - **Writes** are checked for the ids a request names. The API calls `assertCanSeeAll` (built from `assertCanSee` and its equivalents for thoughts, steps, links, lists, batches, and single operations) before the operation runs, and refuses the whole request with `not_found` if any id is hidden. That includes a relative window's anchor, a placement's sibling, a rule list's ids, the area a list is pinned to, and the batch a request writes into.
@@ -251,16 +254,16 @@ Every client, the HTTP API, and the agent tools call the same functions. Each op
 
 | Group | Operations |
 |---|---|
-| Capture | capture a thought (with matches); find matches; resolve as same, part, related, new, or archived; edit a thought; set a thought's privacy; return a thought to the Inbox; do a finished item again |
+| Capture | capture a thought (with matches); find matches; resolve as same, part, related, or new; move a thought to the trash; edit a thought; set a thought's privacy; return a thought to the Inbox; do a finished item again |
 | Tree | create area, topic, item; rename; edit body, fields, default type, area kind, and privacy; set an area's state; make a topic a project; move; reorder; change type; promote an item or a topic; demote a topic or an area; merge; archive; restore; trash; empty the trash |
-| Steps | add, edit, tick, reorder, remove, restore |
+| Steps | edit, tick, reorder, remove, restore a step made before they were withdrawn; adding one is refused except in a replay |
 | Doing | mark done; reopen; log a routine; set waiting |
-| Time | set or clear a window; set or clear a deadline; create, edit, archive a period; carry a period's unfinished items forward; resolve a slip |
+| Time | set or clear a window; set or clear a deadline; create, edit, archive, restore a period; carry a period's unfinished items forward; resolve a slip |
 | Lists | create (by hand, from a selection, or by a rule, a period rule included), rename, pin to an area or make global, archive, restore; add and remove entries; reorder; Do next add and remove with its limit |
 | Links | add, link two nodes as related, remove |
-| Files | record an attachment |
+| Files | record an attachment: withdrawn, and refused except in a replay |
 | History | list events, all or for one node, as a reader sees them, optionally from one device; start a batch (recording its device); read one batch or the batches a reader may see; undo a batch; undo one operation |
 | Settings and shorthand | read and set settings (the read also reports `today` and whether the time zone came from the setting or the default); read the time zone in effect; add and remove an alias |
 | Devices | add, list, revoke; authenticate a token |
 | Privacy | check that a reader may see a node, thought, step, link, list, batch, or operation, or everything inside a node or scheduled to a period |
-| Read | area list with counts (topics, items, open, waiting, done, slipped, and scheduled: open or waiting with a window that is not someday); one area's tree; one node with its thoughts, steps, children, links, lists, anchor, and history; several nodes by id; Inbox; one thought; Do next with its room and candidates (open windows, slipped, often repeated); slipped; everything waiting; everything overdue; repeats; timeline for a date range with its flags; flags alone; a list; all lists; by type; search; trash, each entry with a count of the topics, items, and steps under it that the reader may see; removed steps of live items; every project topic with its items; what changed between two dates in the user's time zone (added, finished, slipped, and agents' batches); the changes the server dropped that this device had shown (device copies only); devices as the screens list them; periods; aliases; structure warnings |
+| Read | area list with counts (topics, items, open, waiting, done, slipped, and scheduled: open or waiting with a window that is not someday); one area's tree, with the links of the area and of each topic; one node with its thoughts, steps, children, links both ways, lists, anchor, routine log, what was merged into it, and history; several nodes by id; Inbox; one thought; Do next with its room and candidates (open windows, slipped, often repeated); slipped; everything waiting; everything overdue; repeats; timeline for a date range with its flags; flags alone; a list; all lists; by type; search; trash, each entry with a count of the topics, items, and steps under it that the reader may see; removed steps of live items; every project topic with its items; what changed between two dates in the user's time zone (added, finished, slipped, and agents' batches); the changes the server dropped that this device had shown (device copies only); devices as the screens list them; periods; aliases; structure warnings |

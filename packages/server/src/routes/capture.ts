@@ -1,4 +1,5 @@
 import * as core from '@atlas/core';
+import { z } from 'zod';
 import { bare, refs, route, type Input, type RouteDef } from './types.js';
 
 /** Thoughts: capture, the Inbox, matching, and the ways a thought is resolved. */
@@ -10,6 +11,13 @@ const thought = { params: { id: 'thoughtId' } } as const;
  * not among it: it is always the device whose token the request carries.
  */
 const captureInput = core.captureThoughtInputSchema.omit({ device: true });
+
+/**
+ * The text of a thought placed inside a node goes to the node's notes. Core
+ * keeps another way, as a checklist step, for replaying what was made before
+ * steps were withdrawn; it cannot be asked for here.
+ */
+const partInput = core.resolveAsPartInputSchema.omit({ title: true }).extend({ as: z.literal('note').default('note') });
 
 /** Where a new node goes, when a thought is resolved as new. */
 function newNodeParents(input: Input): string[] {
@@ -88,8 +96,8 @@ export const captureRoutes: readonly RouteDef[] = [
   route('POST', '/thoughts/:id/resolve/part', {
     group: 'thoughts',
     op: 'resolveAsPart',
-    summary: 'The thought belongs inside an existing node, as a step or a note.',
-    input: core.resolveAsPartInputSchema,
+    summary: "The thought belongs inside an existing node: its text is added to the node's notes.",
+    input: partInput,
     ...thought,
     refs: refs({ thoughts: ['thoughtId'], nodes: ['nodeId'] }),
     run: (c, i) => core.resolveAsPart(c.db, c.ctx, i),
@@ -112,19 +120,19 @@ export const captureRoutes: readonly RouteDef[] = [
     refs: (i) => ({ ...refs({ thoughts: ['thoughtId'] })(i), nodes: newNodeParents(i) }),
     run: (c, i) => core.resolveAsNew(c.db, c.ctx, i),
   }),
-  route('POST', '/thoughts/:id/archive', {
+  route('POST', '/thoughts/:id/trash', {
     group: 'thoughts',
-    op: 'archiveThought',
-    summary: 'Resolve a thought as archived. It stays in search.',
+    op: 'trashThought',
+    summary: 'Move a thought from the Inbox to the trash. Returning it to the Inbox restores it.',
     input: core.thoughtIdInputSchema,
     ...thought,
     refs: refs({ thoughts: ['thoughtId'] }),
-    run: (c, i) => core.archiveThought(c.db, c.ctx, i),
+    run: (c, i) => core.trashThought(c.db, c.ctx, i),
   }),
   route('POST', '/thoughts/:id/return', {
     group: 'thoughts',
     op: 'returnThoughtToInbox',
-    summary: 'Put a resolved or archived thought back in the Inbox.',
+    summary: 'Put a resolved or trashed thought back in the Inbox.',
     input: core.thoughtIdInputSchema,
     ...thought,
     refs: refs({ thoughts: ['thoughtId'] }),
@@ -149,13 +157,5 @@ export const captureRoutes: readonly RouteDef[] = [
     ...thought,
     userOnly: true,
     run: (c, i) => core.scrubThought(c.db, c.ctx, i),
-  }),
-  route('POST', '/attachments', {
-    group: 'attachments',
-    op: 'addAttachment',
-    summary: 'Record a file that belongs to a thought or a node. The bytes are stored by the caller.',
-    input: core.addAttachmentInputSchema,
-    refs: refs({ thoughts: ['thoughtId'], nodes: ['nodeId'] }),
-    run: (c, i) => core.addAttachment(c.db, c.ctx, i),
   }),
 ];

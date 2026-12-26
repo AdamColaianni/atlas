@@ -1,5 +1,6 @@
 import { closeDatabase, listPending, openDatabase, type AtlasDb } from '@atlas/core';
-import { SyncClient, type ChangeNotice, type SnapshotFetcher, type SyncClientOptions, type SyncState } from '../client.js';
+import { asMadeBefore } from '@atlas/core/fixtures';
+import { SyncClient, type ChangeNotice, type RunOptions, type SnapshotFetcher, type SyncClientOptions, type SyncState } from '../client.js';
 import type { MemoryTransport } from '../memory.js';
 import type { TimerHandle, Timers } from '../timers.js';
 import { START, TestServer, settle } from './server.js';
@@ -79,6 +80,17 @@ export interface DeviceOptions {
   readonly engine?: Partial<SyncClientOptions>;
 }
 
+/**
+ * The engine as an app of an earlier version ran it: it takes checklist steps
+ * and attachments from its user, which are refused now. Queues and other
+ * devices still hold those, so sync has to go on carrying them.
+ */
+export function asEarlierVersion(engine: SyncClient): SyncClient {
+  const run = engine.run.bind(engine) as (name: string, input: unknown, options?: RunOptions) => unknown;
+  engine.run = ((name: string, input: unknown, options?: RunOptions) => asMadeBefore(() => run(name, input, options))) as SyncClient['run'];
+  return engine;
+}
+
 export function device(server: TestServer, name: string, options: DeviceOptions = {}): TestDevice {
   const { id, token } = server.addDevice(name, options.kind ?? 'phone');
   const db = openDatabase(':memory:', { now: START, timeZone: 'UTC' });
@@ -119,7 +131,7 @@ export function device(server: TestServer, name: string, options: DeviceOptions 
     });
     engine.onChange((notice) => made.notices.push(notice));
     engine.subscribe((state) => made.states.push(state));
-    return engine;
+    return asEarlierVersion(engine);
   };
   made.engine = build();
   return made;

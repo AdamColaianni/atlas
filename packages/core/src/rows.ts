@@ -1,5 +1,5 @@
 import { NotFoundError, RuleError } from './errors.js';
-import { getRow, selectRow, selectRows, type AtlasDb } from './events.js';
+import { TRASHED_THOUGHT, getRow, selectRow, selectRows, type AtlasDb } from './events.js';
 import { NoRoomError, positionBetween } from './position.js';
 import { replayAllows } from './sync-replay.js';
 import type {
@@ -241,15 +241,17 @@ export function toStep(row: Row): Step {
   };
 }
 
+/** The thought as stored. What a reader is given goes through `thoughtFor`. */
 export function toThought(row: Row): Thought {
+  const trashed = row['status'] === TRASHED_THOUGHT;
   return {
     id: text(row, 'id'),
     text: text(row, 'text'),
     capturedAt: text(row, 'captured_at'),
     device: textOrNull(row, 'device'),
     source: text(row, 'source') as Thought['source'],
-    status: text(row, 'status') as Thought['status'],
-    resolution: textOrNull(row, 'resolution') as Thought['resolution'],
+    status: trashed ? 'trashed' : (text(row, 'status') as Thought['status']),
+    resolution: trashed ? null : (textOrNull(row, 'resolution') as Thought['resolution']),
     nodeId: textOrNull(row, 'node_id'),
     stepId: textOrNull(row, 'step_id'),
     privacy: textOrNull(row, 'privacy') as Thought['privacy'],
@@ -554,13 +556,35 @@ export function privacyClause(viewer: Viewer | undefined, alias = 'v'): string {
   return isAgentViewer(viewer) ? `${alias}.effective_privacy = 'any'` : '1';
 }
 
-/** A function that tells whether a node id is hidden from the viewer: missing counts as hidden. */
+/**
+ * A function that tells whether a node id is hidden from the viewer: missing
+ * counts as hidden, and a merged-away node is hidden when it is private itself
+ * or when any node it leads to is.
+ */
 export function hiddenNodeTest(db: AtlasDb, viewer: Viewer | undefined): (id: string) => boolean {
   if (!isAgentViewer(viewer)) return () => false;
   return (id) => {
-    const row = selectRow(db, `SELECT effective_privacy FROM node_view WHERE id = :id`, { id });
-    return row?.['effective_privacy'] !== 'any';
+    let next: unknown = id;
+    for (let hops = 0; typeof next === 'string' && hops < 50; hops++) {
+      const row = selectRow(db, `SELECT effective_privacy, merged_into FROM node_view WHERE id = :id`, { id: next });
+      if (row?.['effective_privacy'] !== 'any') return true;
+      next = row['merged_into'];
+    }
+    return false;
   };
+}
+
+/**
+ * A thought as the viewer may read it: `toThought`, and for an agent without
+ * the note the server wrote on it. A note can name more places than the one id
+ * in `note_about`, so whether an agent may read all of them cannot be told
+ * from the row, and none is given. Every thought a read or an operation hands
+ * back goes through here. An operation that adds to a note reads the row
+ * itself (`requireThought`).
+ */
+export function thoughtFor(row: Row, viewer: Viewer | undefined): Thought {
+  const thought = toThought(row);
+  return isAgentViewer(viewer) ? { ...thought, note: null, noteAbout: null } : thought;
 }
 
 /**
@@ -595,6 +619,19 @@ export function dateColumns(viewer: Viewer | undefined, alias = 'v'): {
   };
 }
 
+/** SQL test, on a `thoughts` alias, for the thoughts whose own privacy lets the viewer in. The node one is filed under can still hide it. */
+export function thoughtOwnPrivacyClause(viewer: Viewer | undefined, thought = 't'): string {
+  return isAgentViewer(viewer) ? `COALESCE(${thought}.privacy, 'any') = 'any'` : '1';
+}
+
+/**
+ * SQL for the node behind a document of the search index (`search_docs` as
+ * `d`): the node itself, or the one a thought is filed under, or null for a
+ * thought filed nowhere. Test it with `EXISTS` on `node_view`: a `LEFT JOIN`
+ * to that view builds all of it for every document tested.
+ */
+export const NODE_OF_DOC = `(CASE d.kind WHEN 'node' THEN d.ref_id ELSE (SELECT node_id FROM thoughts WHERE id = d.ref_id) END)`;
+
 /**
  * SQL test for the thoughts a viewer may read, on a `thoughts` alias joined
  * to `node_view` on its `node_id` (`LEFT JOIN node_view v ON v.id = t.node_id`).
@@ -602,7 +639,7 @@ export function dateColumns(viewer: Viewer | undefined, alias = 'v'): {
  */
 export function thoughtPrivacyClause(viewer: Viewer | undefined, thought = 't', node = 'v'): string {
   if (!isAgentViewer(viewer)) return '1';
-  return `(COALESCE(${thought}.privacy, 'any') = 'any' AND (${thought}.node_id IS NULL OR ${node}.effective_privacy = 'any'))`;
+  return `(${thoughtOwnPrivacyClause(viewer, thought)} AND (${thought}.node_id IS NULL OR ${node}.effective_privacy = 'any'))`;
 }
 
 export function canView(node: NodeView, viewer: Viewer | undefined): boolean {

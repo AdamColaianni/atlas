@@ -101,6 +101,7 @@ export interface ListsActions extends NodeActions {
   createRule(title: string, rule: ListRule, options?: { areaId?: string }): Promise<RunOutcome<'createList'>>;
   renameList(listId: string, title: string): Promise<RunOutcome<'renameList'>>;
   archiveList(listId: string): Promise<RunOutcome<'archiveList'>>;
+  /** Brings an archived list back. A period's list brings its archived period back too. */
   restoreList(listId: string): Promise<RunOutcome<'restoreList'>>;
   addEntry(listId: string, nodeId: string, note?: string): Promise<RunOutcome<'addListEntry'>>;
   /** "Add entries…": several at once, one batch. */

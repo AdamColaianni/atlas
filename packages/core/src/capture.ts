@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { RuleError } from './errors.js';
-import { insertRow, keepThoughtPrivate, mutate, parseInput, selectRow, updateRow, type AtlasDb, type Tx } from './events.js';
+import { THOUGHT_IN_TRASH, insertRow, keepThoughtPrivate, mutate, parseInput, selectRow, updateRow, type AtlasDb, type Tx } from './events.js';
 import { linkRelatedIn } from './links.js';
 import { findMatches, type MatchCandidate } from './matching.js';
 import { requireThought } from './privacy.js';
-import { loadNode, requireNode, requireRow, requireUserForPrivacy, stricterViewer, toStep, toThought } from './rows.js';
+import { loadNode, requireNode, requireRow, requireUserForPrivacy, stricterViewer, thoughtFor, toStep, toThought } from './rows.js';
 import { addStepIn } from './steps.js';
+import { replayAllows } from './sync-replay.js';
 import {
   createAreaIn,
   createAreaInputSchema,
@@ -35,8 +36,9 @@ import {
 /**
  * Capture and resolution. A thought goes in as typed and waits in the Inbox
  * until it is resolved as the same as something, part of something, related
- * to something, something new, or archived. Nothing here removes a thought:
- * only emptying the trash does, for the thoughts filed under what it removes.
+ * to something, or something new, or is moved to the trash. Nothing here
+ * removes a thought: only emptying the trash does, for the thoughts in it and
+ * the thoughts filed under what it removes.
  */
 
 const thoughtTextSchema = z.string().max(100_000).refine((text) => text.trim() !== '', 'A thought needs some text.');
@@ -59,8 +61,27 @@ function inboxThought(tx: Tx, thoughtId: string): Thought {
   return thought;
 }
 
+/**
+ * The thought a filing is about: one in the Inbox. Replayed from a device, one
+ * the other device put in the trash (or whose capture it undid) is filed all
+ * the same, and `resolveThought` takes it out of the trash.
+ */
+function thoughtToFile(tx: Tx, thoughtId: string): Thought {
+  if (replayAllows('trashedThought')) {
+    const thought = requireThought(tx, thoughtId);
+    if (thought.status === 'trashed') return thought;
+  }
+  return inboxThought(tx, thoughtId);
+}
+
+/** A thought as whoever made the change may read it, for the result. */
+function shown(tx: Tx, row: Row): Thought {
+  return thoughtFor(row, tx.viewer);
+}
+
 function resolveThought(tx: Tx, thoughtId: string, resolution: string, nodeId: string, stepId: string | null = null): Thought {
-  return toThought(
+  return shown(
+    tx,
     updateRow(tx, 'thoughts', { id: thoughtId }, { status: 'resolved', resolution, node_id: nodeId, step_id: stepId }),
   );
 }
@@ -129,7 +150,7 @@ export function editThought(db: AtlasDb, ctx: OperationContext, input: EditThoug
   const parsed = parseInput(editThoughtInputSchema, input);
   return mutate(db, ctx, 'thought.edit', (tx) => {
     requireThought(tx, parsed.thoughtId);
-    return toThought(updateRow(tx, 'thoughts', { id: parsed.thoughtId }, { text: parsed.text }));
+    return shown(tx, updateRow(tx, 'thoughts', { id: parsed.thoughtId }, { text: parsed.text }));
   });
 }
 
@@ -157,7 +178,7 @@ export interface ResolveAsSameResult {
 export function resolveAsSame(db: AtlasDb, ctx: OperationContext, input: ResolveAsSameInput): ResolveAsSameResult {
   const parsed = parseInput(resolveAsSameInputSchema, input);
   return mutate(db, ctx, 'thought.resolve.same', (tx) => {
-    inboxThought(tx, parsed.thoughtId);
+    thoughtToFile(tx, parsed.thoughtId);
     const node = requireNode(tx.db, parsed.nodeId, tx);
     updateRow(tx, 'nodes', { id: node.id }, { repeat_count: node.repeatCount + 1 });
     const thought = resolveThought(tx, parsed.thoughtId, 'same', node.id);
@@ -170,9 +191,13 @@ export function resolveAsSame(db: AtlasDb, ctx: OperationContext, input: Resolve
 export const resolveAsPartInputSchema = z.object({
   thoughtId: idSchema,
   nodeId: idSchema,
-  /** `step` adds a checklist line to an item; `note` appends to the node's body. */
+  /**
+   * `note` appends the thought's text to the node's body. `step` added a
+   * checklist line; it is refused now, and kept, as the default too, so that
+   * an operation made before steps were withdrawn still replays as it ran.
+   */
   as: z.enum(['step', 'note']).default('step'),
-  /** The step's title. Defaults to the thought's first line. */
+  /** For `step`: its title. Defaults to the thought's first line. */
   title: titleSchema.optional(),
 });
 export type ResolveAsPartInput = z.input<typeof resolveAsPartInputSchema>;
@@ -183,11 +208,11 @@ export interface ResolveAsPartResult {
   readonly step: Step | null;
 }
 
-/** The thought belongs inside an existing node, as a step or as a note. */
+/** The thought belongs inside an existing node: its text goes to the node's notes. */
 export function resolveAsPart(db: AtlasDb, ctx: OperationContext, input: ResolveAsPartInput): ResolveAsPartResult {
   const parsed = parseInput(resolveAsPartInputSchema, input);
   return mutate(db, ctx, 'thought.resolve.part', (tx) => {
-    const thought = inboxThought(tx, parsed.thoughtId);
+    const thought = thoughtToFile(tx, parsed.thoughtId);
     const node = requireNode(tx.db, parsed.nodeId, tx);
     const step = addPartIn(tx, node, parsed, thought);
     const resolved = resolveThought(tx, thought.id, 'part', node.id, step?.id ?? null);
@@ -238,7 +263,7 @@ export interface ResolveAsNodeResult {
 export function resolveAsRelated(db: AtlasDb, ctx: OperationContext, input: ResolveAsRelatedInput): ResolveAsNodeResult {
   const parsed = parseInput(resolveAsRelatedInputSchema, input);
   return mutate(db, ctx, 'thought.resolve.related', (tx) => {
-    const thought = inboxThought(tx, parsed.thoughtId);
+    const thought = thoughtToFile(tx, parsed.thoughtId);
     const node = createRelatedIn(tx, parsed, thought);
     return { thought: resolveThought(tx, thought.id, 'related', node.id), node };
   });
@@ -303,7 +328,7 @@ export type ResolveAsNewInput = z.input<typeof resolveAsNewInputSchema>;
 export function resolveAsNew(db: AtlasDb, ctx: OperationContext, input: ResolveAsNewInput): ResolveAsNodeResult {
   const parsed = parseInput(resolveAsNewInputSchema, input);
   return mutate(db, ctx, 'thought.resolve.new', (tx) => {
-    const thought = inboxThought(tx, parsed.thoughtId);
+    const thought = thoughtToFile(tx, parsed.thoughtId);
     const node = createNewIn(tx, parsed.as, thought);
     return { thought: resolveThought(tx, thought.id, 'new', node.id), node };
   });
@@ -336,17 +361,20 @@ function createNewIn(tx: Tx, target: z.output<typeof newNodeTargetSchema>, thoug
   );
 }
 
-// --------------------------------------------------------------- archived
+// ------------------------------------------------------------------ trash
 
 export const thoughtIdInputSchema = z.object({ thoughtId: idSchema });
 export type ThoughtIdInput = z.input<typeof thoughtIdInputSchema>;
 
-/** Keeps the thought out of sight. It stays in search. */
-export function archiveThought(db: AtlasDb, ctx: OperationContext, input: ThoughtIdInput): Thought {
+/**
+ * Moves a thought from the Inbox to the trash. `returnThoughtToInbox` brings
+ * it back as it was; `emptyTrash` deletes it for good.
+ */
+export function trashThought(db: AtlasDb, ctx: OperationContext, input: ThoughtIdInput): Thought {
   const parsed = parseInput(thoughtIdInputSchema, input);
-  return mutate(db, ctx, 'thought.resolve.archived', (tx) => {
+  return mutate(db, ctx, 'thought.trash', (tx) => {
     inboxThought(tx, parsed.thoughtId);
-    return toThought(updateRow(tx, 'thoughts', { id: parsed.thoughtId }, { status: 'archived', resolution: 'archived' }));
+    return shown(tx, updateRow(tx, 'thoughts', { id: parsed.thoughtId }, THOUGHT_IN_TRASH));
   });
 }
 
@@ -363,12 +391,12 @@ export function setThoughtPrivacy(db: AtlasDb, ctx: OperationContext, input: Set
   return mutate(db, ctx, 'thought.privacy', (tx) => {
     requireThought(tx, parsed.thoughtId);
     requireUserForPrivacy(tx.actor, 'a thought');
-    return toThought(updateRow(tx, 'thoughts', { id: parsed.thoughtId }, { privacy: parsed.privacy }));
+    return shown(tx, updateRow(tx, 'thoughts', { id: parsed.thoughtId }, { privacy: parsed.privacy }));
   });
 }
 
 /**
- * Puts a resolved or archived thought back in the Inbox to be resolved
+ * Puts a resolved or trashed thought back in the Inbox to be resolved
  * again. It keeps the stricter of its own privacy and the node's, so taking
  * it out of a private node never exposes it.
  */
@@ -384,7 +412,7 @@ export function returnThoughtToInbox(db: AtlasDb, ctx: OperationContext, input: 
     const current = requireRow(tx.db, 'thoughts', thought.id);
     const patch: Row = { status: 'inbox', resolution: null, node_id: null, step_id: null };
     keepThoughtPrivate(tx, current, patch);
-    return toThought(updateRow(tx, 'thoughts', { id: thought.id }, patch));
+    return shown(tx, updateRow(tx, 'thoughts', { id: thought.id }, patch));
   });
 }
 
@@ -415,7 +443,7 @@ export function doAgain(db: AtlasDb, ctx: OperationContext, input: DoAgainInput)
   const parsed = parseInput(doAgainInputSchema, input);
   return mutate(db, ctx, 'node.again', (tx) => {
     const previous = finishedItem(tx, parsed.nodeId);
-    if (parsed.thoughtId !== undefined) inboxThought(tx, parsed.thoughtId);
+    if (parsed.thoughtId !== undefined) thoughtToFile(tx, parsed.thoughtId);
     const node = occurrenceIn(tx, previous);
     const thought = parsed.thoughtId === undefined ? null : resolveThought(tx, parsed.thoughtId, 'new', node.id);
     return { node, previous: loadNode(tx.db, previous.id, tx), thought };
@@ -469,9 +497,9 @@ export type SecondResolution =
  * U6). The first stands: the thought is left as it left it. The node this one
  * makes is kept, with its links, and marked as a possible duplicate of the
  * node the first filed the thought under, by a link each way. When the first
- * filed it under nothing (it archived the thought), or under something this
- * actor may not see, the node is kept unmarked. Runs inside the conflict
- * policy's transaction.
+ * filed it under something this actor may not see, the node is kept unmarked.
+ * A trashing is no first resolution: the filing then runs as sent
+ * (`thoughtToFile`). Runs inside the conflict policy's transaction.
  */
 export function resolveAgainIn(tx: Tx, second: SecondResolution): ResolveAsNodeResult {
   let thoughtId: string;
@@ -533,7 +561,7 @@ export function partAgainIn(tx: Tx, input: ResolveAsPartInput): ResolveAsPartRes
  * policy's transaction.
  */
 export function fileUnderStepIn(tx: Tx, thoughtId: string, stepId: string, keep?: KeptNote): ResolveAsPartResult {
-  const thought = inboxThought(tx, thoughtId);
+  const thought = thoughtToFile(tx, thoughtId);
   const step = toStep(requireRow(tx.db, 'steps', stepId));
   const item = requireNode(tx.db, step.itemId, tx);
   resolveThought(tx, thought.id, 'part', item.id, step.id);

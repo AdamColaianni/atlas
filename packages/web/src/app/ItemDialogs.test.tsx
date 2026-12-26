@@ -121,7 +121,7 @@ describe('a change made elsewhere while a dialog is open', () => {
       () => ({ name: 'area', areaId: world.ids.areas.garden }) as const,
       () => {
         fireEvent.click(screen.getByLabelText('Settings for Tools'));
-        return waitFor(() => click('Rename…'));
+        return waitFor(() => click('Edit details'));
       },
       () => run('renameNode', { nodeId: world.ids.topics.tools, title: 'Shed' }),
       async () => (await node(world, world.ids.topics.tools)).title,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeDatabase, createDevice, listEvents, listInbox, openDatabase, runOperation, ulid, type AtlasDb } from '@atlas/core';
+import { closeDatabase, createDevice, listEvents, listInbox, listTrashedThoughts, openDatabase, runOperation, ulid, type AtlasDb } from '@atlas/core';
 import { PROTOCOL_VERSION, currentSchemaVersion, getDeviceId, getLastSeq, holdPending, listPending } from '@atlas/core/browser';
 import { buildApp, defaultConfig } from '@atlas/server';
 import { JournalFile } from './fake-journal.ts';
@@ -58,7 +58,7 @@ describe('the webview clears the copy', () => {
     // Two that need an earlier one: they come back only in order.
     const first = (await app.facade.read('listInbox')).find((thought) => thought.text === 'thought 0')!;
     await app.facade.run('editThought', { thoughtId: first.id, text: 'thought 0, reworded' });
-    await app.facade.run('archiveThought', { thoughtId: (await app.facade.read('listInbox')).find((thought) => thought.text === 'thought 1')!.id });
+    await app.facade.run('trashThought', { thoughtId: (await app.facade.read('listInbox')).find((thought) => thought.text === 'thought 1')!.id });
     const before = await inbox(app);
     const queue = listPending(app.db);
 
@@ -75,6 +75,28 @@ describe('the webview clears the copy', () => {
     expect(texts(server.db)).toEqual(before);
     expect(await inbox(app)).toEqual(before);
     await until('the journal is empty', () => journal.text() === '');
+  });
+
+  test('a file written before thoughts could be trashed: a change queued under the old name comes back under the new one, and arrives', async () => {
+    const journal = new JournalFile();
+    let app = await launch(new FakeStorage(), OFFLINE, 0, journal);
+    await capture(app, 'not this one');
+    await app.facade.run('trashThought', { thoughtId: (await app.facade.read('listInbox'))[0]!.id });
+    cleared(app);
+    // As that version wrote it. The stand-in keeps the file as lines; the shell's own file cannot be edited here.
+    const file = journal as unknown as { lines: (readonly [string, string])[] };
+    file.lines = file.lines.map(([id, text]) => [id, text.replace('"trashThought"', '"archiveThought"')] as const);
+    app = await launch(new FakeStorage(), OFFLINE, 0, journal);
+    expect(listPending(app.db).map((op) => op.name)).toEqual(['captureThought', 'trashThought']);
+    expect(await inbox(app)).toEqual([]);
+    expect((await app.facade.read('listTrashedThoughts')).map((thought) => thought.text)).toEqual(['not this one']);
+    expect(journal.text()).not.toContain('archiveThought');
+
+    const server = await serve();
+    app = await launch(cleared(app), server.settings, 0, journal);
+    await settled(app);
+    expect(texts(server.db)).toEqual([]);
+    expect(listTrashedThoughts(server.db).map((thought) => thought.text)).toEqual(['not this one']);
   });
 
   test('after it synced: five changes made offline are back, also those that need what only the server has', async () => {
@@ -193,9 +215,9 @@ describe('a kill between the two writes', () => {
     killed(app, storage);
     app = await launch(storage, { serverUrl: 'http://127.0.0.1:9', token: server.settings.token }, 0, journal);
     await capture(app, 'applied');
-    // This one the server drops: the thought is archived there meanwhile. A drop leaves no event in the copy.
-    await app.facade.run('archiveThought', { thoughtId });
-    runOperation(server.db, { actor: 'user' }, 'archiveThought', { thoughtId });
+    // This one the server drops: the thought is trashed there meanwhile. A drop leaves no event in the copy.
+    await app.facade.run('trashThought', { thoughtId });
+    runOperation(server.db, { actor: 'user' }, 'trashThought', { thoughtId });
     killed(app, storage);
     journal.lost = (write) => (write.remove.length > 0 ? 'before' : null);
     app = await launch(storage, server.settings, 0, journal);
@@ -328,7 +350,7 @@ describe('a change is shown before it is on disk', () => {
     const app = await launch(new FakeStorage(), OFFLINE, 0, journal);
     await capture(app, 'the secret words');
     const from = app.heard.length;
-    tap(app, 900, 'archiveThought', { thoughtId: ulid() });
+    tap(app, 900, 'trashThought', { thoughtId: ulid() });
     await until('it is refused', () => told(app, from).length === 1);
     expect(told(app, from)).toEqual(['not_found']);
     tap(app, 901, 'scrubThought', { thoughtId: (await app.facade.read('listInbox'))[0]!.id });

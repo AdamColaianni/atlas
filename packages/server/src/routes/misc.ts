@@ -10,9 +10,9 @@ export const miscRoutes: readonly RouteDef[] = [
   route('GET', '/search', {
     group: 'search',
     op: 'search',
-    summary: 'Full-text search over node titles, node bodies, and thought text.',
+    summary: 'Full-text search over node titles, node bodies, and thought text. `limit` (30, at most 200) and `offset` page through the hits.',
     input: core.searchInputSchema,
-    query: { q: { kind: 'string', as: 'query' }, limit: 'int', includeTrashed: 'bool' },
+    query: { q: { kind: 'string', as: 'query' }, limit: 'int', offset: 'int', includeTrashed: 'bool' },
     run: (c, i) => core.search(c.db, i, c.read),
   }),
   bare('GET', '/warnings', {

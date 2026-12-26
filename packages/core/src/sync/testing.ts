@@ -4,6 +4,7 @@ import { RuleError } from '../errors.js';
 import { listEvents, selectRows, type AtlasDb } from '../events.js';
 import { FIXTURE_NOW } from '../fixtures.js';
 import { ulid } from '../ids.js';
+import { asMadeBefore } from '../made-before.js';
 import { runOperation } from '../operations.js';
 import { applyForSync } from '../sync-policy.js';
 import { isReplicaDivergedError } from './errors.js';
@@ -70,18 +71,23 @@ export function createWorld(serverPath: string = ':memory:'): SyncWorld {
   };
 }
 
-/** Runs an operation on a device's copy and queues it. Returns the error code when core refuses it. */
+/**
+ * Runs an operation on a device's copy and queues it. Returns the error code when core refuses it.
+ * The device may run an earlier version, so steps and attachments are taken (`asMadeBefore`).
+ */
 export function local(world: SyncWorld, device: TestDevice, name: string, input: unknown, batchId?: string): string | null {
   try {
-    runLocalOperation(device.db, {
-      opId: ulid(),
-      name,
-      input,
-      at: world.tick(),
-      actor: 'user',
-      deviceId: device.id,
-      ...(batchId !== undefined ? { batchId } : {}),
-    });
+    asMadeBefore(() =>
+      runLocalOperation(device.db, {
+        opId: ulid(),
+        name,
+        input,
+        at: world.tick(),
+        actor: 'user',
+        deviceId: device.id,
+        ...(batchId !== undefined ? { batchId } : {}),
+      }),
+    );
     return null;
   } catch (error) {
     if (error instanceof RuleError) return error.code;
@@ -89,10 +95,10 @@ export function local(world: SyncWorld, device: TestDevice, name: string, input:
   }
 }
 
-/** Runs an operation straight on the server, as the HTTP API would. Returns the error code when refused. */
+/** Runs an operation straight on the server, as an earlier version's HTTP API would. Returns the error code when refused. */
 export function onServer(world: SyncWorld, name: string, input: unknown): string | null {
   try {
-    runOperation(world.server, { actor: 'user', now: world.tick() }, name, input);
+    asMadeBefore(() => runOperation(world.server, { actor: 'user', now: world.tick() }, name, input));
     return null;
   } catch (error) {
     if (error instanceof RuleError) return error.code;

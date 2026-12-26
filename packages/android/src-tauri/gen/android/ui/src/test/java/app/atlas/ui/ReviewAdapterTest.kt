@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -24,7 +25,14 @@ class ReviewAdapterTest {
 
     private class App(val engine: SampleEngine, main: kotlinx.coroutines.CoroutineDispatcher) {
         val scope = CoroutineScope(SupervisorJob() + main)
-        val atlas = Atlas(engine, MemoryDrafts(), scope)
+        var refuseNextPage = false
+        val atlas = Atlas(EngineLink { request ->
+            if (refuseNextPage && "searchPage" in request && "\"offset\":30" in request) {
+                refuseNextPage = false
+                val id = json.parseToJsonElement(request).jsonObject["id"]
+                engine.say("""{"kind":"reply","id":$id,"ok":false,"error":{"code":"refused","message":"Try again."}}""")
+            } else engine.post(request)
+        }, MemoryDrafts(), scope)
         var refusal: String? = null
         private val change: (String, suspend () -> Outcome) -> Unit = { _, work -> scope.launch { (work() as? Outcome.Failed)?.let { refusal = ReviewWords.failure(it) } } }
         val lists = ListsAdapter(atlas, change)
@@ -98,18 +106,127 @@ class ReviewAdapterTest {
         until("both are back") { page?.all?.map { it.title } == held }
     }
 
+    private suspend fun App.addItems(count: Int, name: String, person: Boolean = false) {
+        val topic = atlas.reads.answerOf(ReviewReads.ofType("task")).first().topicId!!
+        for (i in (if (person) 0 else 1)..count) {
+            val made = atlas.run("createItem", buildJsonObject {
+                put("topicId", topic)
+                put("title", if (i == 0) name else "$name $i")
+                put("itemType", if (i == 0) "person" else "task")
+            })
+            check(made is Outcome.Applied) { made.toString() }
+        }
+    }
+
+    @Test
+    fun `search retries the same page and appends to the last hit without moving earlier hits`() = with {
+        addItems(63, "Seedlings")
+        scope.launch { review.found.collect {} }
+        review.query.value = "Seedlings"
+        fun results() = (review.found.value as? View.Ready)?.data?.state
+        until("the first 30") { results()?.results?.size == 30 }
+        val first = results()!!
+        assertEquals(63, first.total)
+        assertTrue(first.hasMore)
+        refuseNextPage = true
+        review.moreResults()
+        until("the same control can retry") { results()?.retry == true }
+        assertEquals(first.results, results()!!.results)
+        review.moreResults()
+        until("the next 30") { results()?.results?.size == 60 }
+        val next = results()!!
+        assertEquals(first.results, next.results.take(30))
+        review.moreResults()
+        until("the final three") { results()?.hasMore == false }
+        assertEquals(next.results, results()!!.results.take(60))
+        assertEquals((1..63).map { "Seedlings $it" }.toSet(), results()!!.results.map { it.title }.toSet())
+    }
+
+    @Test
+    fun `show all reaches past 500 changes and preserves the prefix`() = with {
+        addItems(503, "Orchard")
+        scope.launch { review.changed.collect {} }
+        fun week() = (review.changed.value as? View.Ready)?.data?.state
+        until("the first 500") { week()?.added?.size == 500 }
+        val first = week()!!
+        val total = first.totals!!.added
+        assertTrue(total >= 503)
+        review.showAll(total)
+        until("the whole week") { week()?.added?.size == total }
+        assertEquals(first.added, week()!!.added.take(500))
+        assertEquals(503, week()!!.added.count { it.title.startsWith("Orchard ") })
+    }
+
+    @Test
+    fun `a person first appears with every mention across search and node lookup pages`() = with {
+        addItems(501, "Linnea", person = true)
+        val id = atlas.reads.answerOf(ReviewReads.ofType("person")).single { it.title == "Linnea" }.id
+        val sizes = mutableListOf<Int>()
+        scope.launch { lists.shown.collect { (it.view as? View.Ready)?.data?.page?.let { sizes.add(it.all.size) } } }
+        lists.open(ListPlace.Person(id))
+        until("every open mention") { page?.all?.size == 501 && sizes.isNotEmpty() }
+        assertEquals(listOf(501), sizes.distinct())
+        assertEquals((1..501).map { "Linnea $it" }.toSet(), page!!.all.map { it.title }.toSet())
+        assertTrue(engine.reads.any { "searchPage" in it && "400" in it })
+    }
+
+    @Test
+    fun `an original thought in search shows the archive state of its item`() = with {
+        val id = atlas.reads.answerOf(ReviewReads.search("hose splitter")).hits.first { it.thought != null }.node!!.node.id
+        assertTrue(atlas.run("archiveNode", buildJsonObject { put("nodeId", id) }) is Outcome.Applied)
+        scope.launch { review.found.collect {} }
+        review.query.value = "hose splitter"
+        fun hits() = (review.found.value as? View.Ready)?.data?.state?.results.orEmpty()
+        until("the archived item's original thoughts are found") { hits().any { it.meta.startsWith("Original thought") } }
+        assertTrue(hits().filter { it.meta.startsWith("Original thought") }.all { it.id == id && it.archived })
+    }
+
+    @Test
+    fun `moving a private thought to Trash keeps its words and hides it from search and Inbox`() = with {
+        val thought = atlas.reads.answerOf(Queries.inbox).first { it.privacy == "none" }
+        val search = ReviewReads.search("folders")
+        assertTrue(atlas.reads.answerOf(search).hits.any { it.thought?.id == thought.id })
+        assertTrue(atlas.trashThought(thought.id) is Outcome.Applied)
+        until("the thought is in the trash") { trashed?.entries?.firstOrNull()?.line?.id == thought.id }
+        val row = trashed!!.entries.first()
+        assertEquals(TrashKind.Thought, row.kind)
+        assertEquals(thought.text, row.line.title)
+        assertTrue(row.line.private)
+        assertNotNull(row.line.date)
+        assertEquals("trashed", atlas.reads.answerOf(ItemQueries.thought(thought.id)).status)
+        assertTrue(atlas.reads.answerOf(Queries.inbox).none { it.id == thought.id })
+        assertTrue(atlas.reads.answerOf(search).hits.none { it.thought?.id == thought.id })
+    }
+
+    @Test
+    fun `restoring a thought returns it to the Inbox and leaves the item in Trash`() = with {
+        val thought = atlas.reads.answerOf(Queries.inbox).first { it.text == ERASED }
+        assertTrue(atlas.trashThought(thought.id) is Outcome.Applied)
+        until("both are listed") { trashed?.entries?.size == 2 }
+        val entry = trashed!!.entries.single { it.kind == TrashKind.Thought }
+        assertEquals("Scrubbed", entry.line.title)
+        review.restore(entry)
+        until("only the item remains") { trashed?.entries?.singleOrNull()?.kind == TrashKind.Node }
+        assertEquals(thought, atlas.reads.answerOf(Queries.inbox).single { it.id == thought.id })
+        assertNull(refusal)
+    }
+
     @Test
     fun `emptying the trash removes what was listed when it was asked for, and nothing trashed since`() = with {
-        until("the trash is there") { trashed?.entries?.size == 1 }
+        val thoughts = atlas.reads.answerOf(Queries.inbox)
+        for (thought in thoughts.take(2)) assertTrue(atlas.trashThought(thought.id) is Outcome.Applied)
+        until("an item and two thoughts are there") { trashed?.entries?.size == 3 }
         review.askToEmpty(true)
         until("it asks") { trashed?.confirming == true }
         val late = atlas.reads.answerOf(ReviewReads.ofType("task")).first { it.title == "Order compost" }
         assertTrue(atlas.run("trashNode", buildJsonObject { put("nodeId", late.id) }) is Outcome.Applied)
+        assertTrue(atlas.trashThought(thoughts.last().id) is Outcome.Applied)
         delay(200)
-        assertEquals(1, trashed!!.entries.size)
+        assertEquals(3, trashed!!.entries.size)
         review.emptyTrash()
         until("it is emptied") { trashed?.confirming == false }
         assertEquals(listOf("Order compost"), atlas.reads.answerOf(ReviewReads.trash).map { it.node.title })
+        assertEquals(listOf(thoughts.last().id), atlas.reads.answerOf(ReviewReads.trashedThoughts).map { it.id })
         assertNull(atlas.undoable.value)
     }
 }

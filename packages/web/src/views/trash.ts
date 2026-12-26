@@ -3,12 +3,12 @@ import { useAtlas, useRead, useRun } from '../data/hooks.js';
 import type { BatchOutcome, RunOutcome } from '../data/runtime.js';
 import type { InstantValue } from '../format/dates.js';
 import { useRowContext } from './context.js';
-import { rowOf, viewModel, type NodeRow, type ViewModel } from './shapes.js';
+import { rowOf, thoughtCard, viewModel, type NodeRow, type ThoughtCard, type ViewModel } from './shapes.js';
 
 /**
  * What is in the trash. Emptying it is the one change that cannot be undone.
  *
- * The screens show no checklist, so the trash lists nodes only: a removed
+ * It lists nodes and thoughts. The screens show no checklist, so a removed
  * checklist step (one an agent's tool removed) is neither shown, restored,
  * nor emptied from here.
  */
@@ -23,9 +23,17 @@ export interface TrashRow extends NodeRow {
   readonly under: { readonly topics: number; readonly items: number };
 }
 
+/** A thought moved to the trash from the Inbox: its words, its privacy, and when it was trashed. */
+export interface TrashedThoughtRow extends ThoughtCard {
+  readonly trashedAt: InstantValue;
+}
+
 export interface TrashData {
   /** Nodes trashed themselves, most recent first. What sits under a trashed topic or area goes with it and is counted in `under`. */
   readonly nodes: readonly TrashRow[];
+  /** Thoughts in the trash themselves, most recent first. One filed under a trashed node goes with the node and is not here. */
+  readonly thoughts: readonly TrashedThoughtRow[];
+  /** Nodes and thoughts together. */
   readonly count: number;
   /** For the confirm step: "The listed entry" or "All 3 listed entries", which "and everything inside will be permanently deleted" follows. Null when the trash is empty and there is nothing to confirm. */
   readonly emptyLabel: string | null;
@@ -36,13 +44,15 @@ export interface TrashData {
 export interface TrashActions {
   restore(nodeId: string): Promise<RunOutcome<'restoreNode'>>;
   restoreMany(nodeIds: readonly string[]): Promise<BatchOutcome>;
+  /** Puts a trashed thought back in the Inbox. */
+  restoreThought(thoughtId: string): Promise<RunOutcome<'returnThoughtToInbox'>>;
   /**
-   * Deletes for good the nodes given, which must be the ones shown, so that
+   * Deletes for good the nodes and thoughts given, which must be the ones shown, so that
    * something another device trashed a moment ago is not swept along. With
-   * them go everything inside, the thoughts filed there, and their text in
+   * the nodes go everything inside, the thoughts filed there, and their text in
    * history. Cannot be undone.
    */
-  empty(shown: { readonly nodeIds: readonly string[] }): Promise<RunOutcome<'emptyTrash'>>;
+  empty(shown: { readonly nodeIds: readonly string[]; readonly thoughtIds: readonly string[] }): Promise<RunOutcome<'emptyTrash'>>;
 }
 
 export type TrashView = ViewModel<TrashData, TrashActions>;
@@ -58,10 +68,11 @@ const KIND_LABELS = { area: 'Area', topic: 'Topic', item: 'Item' } as const;
 export function useTrashView(): TrashView {
   const { context, reads } = useRowContext();
   const trash = useRead('listTrash');
+  const trashedThoughts = useRead('listTrashedThoughts');
   const { run, runBatch } = useRun();
   const { reads: store } = useAtlas();
   const [unsure, setUnsure] = useState(false);
-  const readAgain = trash.status === 'ready' && !trash.refreshing;
+  const readAgain = [trash, trashedThoughts].every((read) => read.status === 'ready' && !read.refreshing);
   useEffect(() => {
     if (unsure && readAgain) setUnsure(false);
   }, [unsure, readAgain]);
@@ -73,12 +84,13 @@ export function useTrashView(): TrashView {
           `Restore ${nodeIds.length} from the trash`,
           nodeIds.map((nodeId) => ({ name: 'restoreNode', input: { nodeId } })),
         ),
+      restoreThought: (thoughtId) => run('returnThoughtToInbox', { thoughtId }),
       // No removed step is named, so none is removed: the screens never showed one.
       empty: async (shown) => {
-        const outcome = await run('emptyTrash', { nodeIds: [...shown.nodeIds], stepIds: [] });
+        const outcome = await run('emptyTrash', { nodeIds: [...shown.nodeIds], stepIds: [], thoughtIds: [...shown.thoughtIds] });
         if (!outcome.ok && outcome.uncertain) {
           setUnsure(true);
-          store.refresh(['listTrash']);
+          store.refresh(['listTrash', 'listTrashedThoughts']);
         }
         return outcome;
       },
@@ -87,8 +99,8 @@ export function useTrashView(): TrashView {
   );
   return useMemo(
     () =>
-      viewModel([...reads, trash], actions, (): TrashData | null => {
-        if (context === null || trash.data === undefined) return null;
+      viewModel([...reads, trash, trashedThoughts], actions, (): TrashData | null => {
+        if (context === null || trash.data === undefined || trashedThoughts.data === undefined) return null;
         const nodes = trash.data.map((node): TrashRow => {
           const row = rowOf(node, context);
           return {
@@ -99,8 +111,12 @@ export function useTrashView(): TrashView {
             under: { topics: node.under.topics, items: node.under.items },
           };
         });
-        return { nodes, count: nodes.length, emptyLabel: emptyTrashLabel(nodes.length), canEmpty: !unsure };
+        const thoughts = trashedThoughts.data.map(
+          (thought): TrashedThoughtRow => ({ ...thoughtCard(thought, context), trashedAt: context.format.instant(thought.trashedAt) }),
+        );
+        const count = nodes.length + thoughts.length;
+        return { nodes, thoughts, count, emptyLabel: emptyTrashLabel(count), canEmpty: !unsure };
       }),
-    [reads, context, trash, unsure, actions],
+    [reads, context, trash, trashedThoughts, unsure, actions],
   );
 }

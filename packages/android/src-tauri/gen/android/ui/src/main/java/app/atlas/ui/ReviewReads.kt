@@ -11,7 +11,6 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -36,13 +35,22 @@ internal object SeenSerializer : KSerializer<Seen> {
     override fun serialize(encoder: Encoder, value: Seen) = throw UnsupportedOperationException("A node is only read.")
 }
 
+@Serializable
+data class Alias(val term: String, val expansion: String)
+
+@Serializable
+data class ChangeTotals(val added: Int, val finished: Int, val slipped: Int, val agentBatches: Int)
+
 /** What search, By type, What changed, the trash, and Settings read, as far as they use it. */
 internal object ReviewReads {
     @Serializable
     data class Hit(val kind: String, val snippet: String = "", val node: Seen? = null, val thought: Found? = null)
 
     @Serializable
-    data class Found(val id: String, val text: String, val status: String, val privacy: String? = null)
+    data class SearchPage(val hits: List<Hit>, val total: Int, val hasMore: Boolean)
+
+    @Serializable
+    data class Found(val id: String, val text: String, val privacy: String? = null, val note: String? = null)
 
     @Serializable
     data class Change(val node: Node, val date: String)
@@ -57,13 +65,10 @@ internal object ReviewReads {
     data class Batch(val id: String, val actor: String, val device: From? = null, val summary: String, val startedAt: String, val undoneAt: String? = null)
 
     @Serializable
-    data class Week(val added: List<Change>, val finished: List<Change>, val slipped: List<Slip>, val agentBatches: List<Batch>)
+    data class Week(val added: List<Change>, val finished: List<Change>, val slipped: List<Slip>, val agentBatches: List<Batch>, val totals: ChangeTotals)
 
     @Serializable
     data class Dropped(val title: String? = null)
-
-    @Serializable
-    data class Event(val opId: String, val op: String, val entity: String, val entityId: String, val before: JsonObject? = null, val after: JsonObject? = null)
 
     @Serializable
     data class Preferences(val timezone: String, @SerialName("do_next_limit") val limit: Int, @SerialName("timeline_opens") val opens: String)
@@ -79,16 +84,26 @@ internal object ReviewReads {
     data class Owned(val name: String, val kind: String, val lastSeenAt: String? = null, val revokedAt: String? = null, val thisDevice: Boolean = false)
 
     val trash = Query("listTrash", null, ListSerializer(Seen.serializer()))
+    val trashedThoughts = Query("listTrashedThoughts", null, ListSerializer(Thought.serializer()))
     val preferences = Query("getSettings", null, Preferences.serializer())
+    val aliases = Query("listAliases", null, ListSerializer(Alias.serializer()))
     val devices = Query("listDevices", buildJsonObject { put("includeRevoked", true) }, ListSerializer(Owned.serializer()))
 
-    /** `limit` null: as many as the engine gives by itself. */
-    fun search(query: String, limit: Int? = null) = Query("search", buildJsonObject { put("query", query); if (limit != null) put("limit", limit) }, ListSerializer(Hit.serializer()))
+    const val SEARCH_SIZE = 30
+    fun search(query: String, limit: Int = SEARCH_SIZE, offset: Int = 0) = Query("searchPage", buildJsonObject {
+        put("query", query)
+        put("limit", limit)
+        put("offset", offset)
+        put("includeTrashed", false)
+    }, SearchPage.serializer())
     fun ofType(type: String) = Query("listByType", buildJsonObject { put("itemType", type) }, ListSerializer(Node.serializer()))
     val projects = Query("listProjects", null, ListSerializer(Project.serializer()))
-    fun week(from: String, to: String) = Query("listChangesBetween", buildJsonObject { put("from", from); put("to", to) }, Week.serializer())
+    fun week(from: String, to: String, limit: Int? = null) = Query("listChangesBetween", buildJsonObject {
+        put("from", from)
+        put("to", to)
+        if (limit != null) put("limit", limit)
+    }, Week.serializer())
     fun dropped(from: String, to: String) = Query("listDropped", buildJsonObject { put("from", from); put("to", to) }, ListSerializer(Dropped.serializer()))
-    fun inBatch(batchId: String) = Query("listVisibleEvents", buildJsonObject { put("batchId", batchId); put("limit", 5000) }, ListSerializer(Event.serializer()))
 
     /** The engine takes this many ids at a time (core's `getNodesInputSchema`). */
     const val NODES_RUN = 500

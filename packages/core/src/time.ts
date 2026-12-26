@@ -248,15 +248,38 @@ export function editPeriod(db: AtlasDb, ctx: OperationContext, input: EditPeriod
 export const periodIdInputSchema = z.object({ periodId: idSchema });
 export type PeriodIdInput = z.input<typeof periodIdInputSchema>;
 
-/** Archives a period and its list. Items scheduled to it keep pointing at it. */
+/**
+ * Archives a period and its list. Items scheduled to it keep pointing at it.
+ * A list that was archived already keeps its own date, which is how
+ * `restorePeriod` tells it from one archived with the period.
+ */
 export function archivePeriod(db: AtlasDb, ctx: OperationContext, input: PeriodIdInput): Period {
   const parsed = parseInput(periodIdInputSchema, input);
   return mutate(db, ctx, 'period.archive', (tx) => {
     const period = requirePeriod(tx, parsed.periodId);
     if (period.archivedAt !== null) throw new RuleError('is_archived', `"${period.title}" is already archived.`);
     const row = updateRow(tx, 'periods', { id: period.id }, { archived_at: tx.now });
-    const list = selectRow(tx.db, `SELECT id FROM lists WHERE period_id = :id`, { id: period.id });
+    const list = selectRow(tx.db, `SELECT id FROM lists WHERE period_id = :id AND archived_at IS NULL`, { id: period.id });
     if (list) updateRow(tx, 'lists', { id: list['id'] ?? null }, { archived_at: tx.now });
+    return toPeriod(row);
+  });
+}
+
+/**
+ * Brings back an archived period, and its list when the two were archived
+ * together. A list that was archived by itself before the period stays
+ * archived, and `restoreList` brings it back. The other way round,
+ * `restoreList` on the list of an archived period brings back the period too,
+ * so no current list belongs to an archived period.
+ */
+export function restorePeriod(db: AtlasDb, ctx: OperationContext, input: PeriodIdInput): Period {
+  const parsed = parseInput(periodIdInputSchema, input);
+  return mutate(db, ctx, 'period.restore', (tx) => {
+    const period = requirePeriod(tx, parsed.periodId);
+    if (period.archivedAt === null) throw new RuleError('not_archived', `"${period.title}" is not archived.`);
+    const row = updateRow(tx, 'periods', { id: period.id }, { archived_at: null });
+    const list = selectRow(tx.db, `SELECT id FROM lists WHERE period_id = :id AND archived_at = :at`, { id: period.id, at: period.archivedAt });
+    if (list) updateRow(tx, 'lists', { id: list['id'] ?? null }, { archived_at: null });
     return toPeriod(row);
   });
 }

@@ -48,8 +48,8 @@ export const changesBetweenInputSchema = z
     /** The first and last day, as dates in the user's time zone. */
     from: dateSchema,
     to: dateSchema,
-    /** The most rows in each list. The newest are kept. */
-    limit: z.number().int().min(1).max(2000).default(500),
+    /** The most rows in each list. The newest are kept, and `totals` says how many there are. No largest: any row can be reached. */
+    limit: z.number().int().min(1).default(500),
   })
   .strict()
   .refine((range) => range.from <= range.to, 'The range ends before it starts.')
@@ -103,6 +103,8 @@ export interface ChangesBetween {
   readonly slipped: SlippedRow[];
   /** Batches an agent started in the range, newest first, with `undoneAt` set on those already undone. */
   readonly agentBatches: Batch[];
+  /** How many rows each list has in all, whatever the limit. Like the lists, only what the reader may see. */
+  readonly totals: { readonly added: number; readonly finished: number; readonly slipped: number; readonly agentBatches: number };
 }
 
 function rowFor(event: AtlasEvent, node: NodeView, date: string, here: string | null): ChangeRow {
@@ -181,13 +183,13 @@ export function listChangesBetween(db: AtlasDb, input: ChangesBetweenInput, opti
     }
   }
   const newestFirst = (rows: Iterable<ChangeRow>): ChangeRow[] =>
-    [...rows].sort((a, b) => b.at.localeCompare(a.at) || b.node.id.localeCompare(a.node.id)).slice(0, range.limit);
+    [...rows].sort((a, b) => b.at.localeCompare(a.at) || b.node.id.localeCompare(a.node.id));
   const added = newestFirst(firstAdded.values());
   const finished = newestFirst(finishedRows.values());
 
   const dates = dateColumns(viewer);
   const lastSlipDay = range.to < today ? range.to : addDays(today, -1);
-  const slipped: SlippedRow[] =
+  const slippedRows =
     lastSlipDay < range.from
       ? []
       : selectRows(
@@ -196,13 +198,14 @@ export function listChangesBetween(db: AtlasDb, input: ChangesBetweenInput, opti
            WHERE v.status = 'open' AND v.is_trashed = 0 AND v.merged_into IS NULL AND v.is_archived = 0
              AND ${privacyClause(viewer)}
              AND ${dates.effectiveEnd} BETWEEN :from AND :last
-           ORDER BY ended_on DESC, v.position, v.id LIMIT :limit`,
-          { from: range.from, last: lastSlipDay, limit: range.limit },
-        ).flatMap((row) => {
-          // Read again through `selectNodes`, which drops what the viewer may not read.
-          const [node] = selectNodes(db, `v.id = :id`, { id: String(row['id']) }, at);
-          return node === undefined ? [] : [{ node, endedOn: String(row['ended_on']) }];
-        });
+           ORDER BY ended_on DESC, v.position, v.id`,
+          { from: range.from, last: lastSlipDay },
+        );
+  const slipped = slippedRows.slice(0, range.limit).flatMap((row): SlippedRow[] => {
+    // Read again through `selectNodes`, which drops what the viewer may not read.
+    const [node] = selectNodes(db, `v.id = :id`, { id: String(row['id']) }, at);
+    return node === undefined ? [] : [{ node, endedOn: String(row['ended_on']) }];
+  });
 
   const agentBatches = filterVisibleBatches(
     db,
@@ -215,8 +218,17 @@ export function listChangesBetween(db: AtlasDb, input: ChangesBetweenInput, opti
       bounds,
     ).map(toBatch),
   )
-    .filter((batch) => dateOf(batch.startedAt) !== null)
-    .slice(0, range.limit);
+    .filter((batch) => dateOf(batch.startedAt) !== null);
 
-  return { from: range.from, to: range.to, today, timeZone, added, finished, slipped, agentBatches };
+  return {
+    from: range.from,
+    to: range.to,
+    today,
+    timeZone,
+    added: added.slice(0, range.limit),
+    finished: finished.slice(0, range.limit),
+    slipped,
+    agentBatches: agentBatches.slice(0, range.limit),
+    totals: { added: added.length, finished: finished.length, slipped: slippedRows.length, agentBatches: agentBatches.length },
+  };
 }

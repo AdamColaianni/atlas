@@ -72,7 +72,7 @@ export const localRoutes: readonly LocalRoute[] = [
   run('POST', '/thoughts/:thoughtId/resolve/part', 'resolveAsPart'),
   run('POST', '/thoughts/:thoughtId/resolve/related', 'resolveAsRelated'),
   run('POST', '/thoughts/:thoughtId/resolve/new', 'resolveAsNew'),
-  run('POST', '/thoughts/:thoughtId/archive', 'archiveThought'),
+  run('POST', '/thoughts/:thoughtId/trash', 'trashThought'),
   run('POST', '/thoughts/:thoughtId/return', 'returnThoughtToInbox'),
   // The tree
   run('POST', '/areas', 'createArea'),
@@ -87,9 +87,6 @@ export const localRoutes: readonly LocalRoute[] = [
   run('POST', '/items/:itemId/promote', 'promoteItem'),
   run('POST', '/items/:nodeId/again', 'doAgain'),
   run('POST', '/items/:itemId/routine-log', 'logRoutine'),
-  run('POST', '/items/:itemId/steps', 'addStep'),
-  run('POST', '/steps/:stepId/tick', 'tickStep'),
-  run('DELETE', '/steps/:stepId', 'removeStep'),
   run('PATCH', '/nodes/:nodeId', 'editNode'),
   run('PUT', '/nodes/:nodeId/title', 'renameNode'),
   run('POST', '/nodes/:nodeId/move', 'moveNode'),
@@ -113,6 +110,7 @@ export const localRoutes: readonly LocalRoute[] = [
   run('POST', '/periods', 'createPeriod'),
   run('PATCH', '/periods/:periodId', 'editPeriod'),
   run('POST', '/periods/:periodId/archive', 'archivePeriod'),
+  run('POST', '/periods/:periodId/restore', 'restorePeriod'),
   run('POST', '/periods/:fromPeriodId/carry', 'carryPeriod'),
   // Lists
   run('POST', '/lists', 'createList'),

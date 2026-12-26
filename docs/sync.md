@@ -38,7 +38,7 @@ A device holds everything. Privacy hides things from agents, not from the user's
 | An edit to something archived or trashed on the other device | The edit applies. The thing stays archived or trashed. |
 | A new item added under something that was trashed, removed, or turned into an item on the other device | The new item goes to the Inbox with a note naming where it was aimed. |
 | The same item moved to two different places | The later move wins. |
-| The same Inbox thought resolved two different ways | The first to reach the server stands. If the second created a new item, that item is kept and marked as a possible duplicate. |
+| The same Inbox thought resolved two different ways | The first to reach the server stands. If the second created a new item, that item is kept and marked as a possible duplicate. Moving the thought to the trash is not such a way: a filing that arrives later takes it out of the trash and applies in full. |
 | Counts, such as repeats | They add up. Neither overwrites the other. |
 | Do next goes over its limit | Both additions are kept and the list shows it is over. |
 | Two items inserted at the same spot | A fixed tie-break by id, so both devices show the same order. |

@@ -6,6 +6,15 @@ import { bare, refs, route, type RouteDef } from './types.js';
 
 const areaRef = z.object({ areaId: core.idSchema });
 const nodeEvents = z.object({ nodeId: core.idSchema, limit: z.number().int().optional() });
+/**
+ * What `POST /trash/empty` takes: the core input, with at least one list.
+ * Core empties the whole trash when it is given none, which over HTTP would
+ * delete what the caller was never shown.
+ */
+const emptyTrashInput = core.emptyTrashInputSchema.refine(
+  (input) => input.nodeIds !== undefined || input.stepIds !== undefined || input.thoughtIds !== undefined,
+  'Name what to delete for good: nodeIds, stepIds, or thoughtIds.',
+);
 const node = { params: { id: 'nodeId' }, refs: refs({ nodes: ['nodeId'] }) } as const;
 
 export const treeRoutes: readonly RouteDef[] = [
@@ -26,7 +35,7 @@ export const treeRoutes: readonly RouteDef[] = [
   route('GET', '/areas/:id/tree', {
     group: 'areas',
     op: 'getAreaTree',
-    summary: "One area with its topics and their items.",
+    summary: 'One area with its topics and their items, and the links of the area and of each topic.',
     input: areaRef,
     params: { id: 'areaId' },
     run: (c, i) => core.getAreaTree(c.db, i.areaId, c.read),
@@ -80,7 +89,7 @@ export const treeRoutes: readonly RouteDef[] = [
   route('POST', '/topics/:id/demote', {
     group: 'topics',
     op: 'demoteTopic',
-    summary: 'Turn a topic into an item; its items become steps.',
+    summary: 'Turn an empty topic into an item. Refused while it holds any item.',
     input: core.demoteTopicInputSchema,
     params: { id: 'topicId' },
     refs: refs({ nodes: ['topicId', 'intoTopicId'] }),
@@ -116,7 +125,7 @@ export const treeRoutes: readonly RouteDef[] = [
   route('POST', '/items/:id/promote', {
     group: 'items',
     op: 'promoteItem',
-    summary: 'Turn an item into a topic; its steps become items.',
+    summary: 'Turn an item into a topic; any steps it was given before become items.',
     input: core.promoteItemInputSchema,
     params: { id: 'itemId' },
     refs: refs({ nodes: ['itemId'] }),
@@ -140,68 +149,12 @@ export const treeRoutes: readonly RouteDef[] = [
     refs: refs({ nodes: ['itemId'] }),
     run: (c, i) => core.logRoutine(c.db, c.ctx, i),
   }),
-  route('POST', '/items/:id/steps', {
-    group: 'steps',
-    op: 'addStep',
-    summary: 'Add a checklist step to an item.',
-    input: core.addStepInputSchema,
-    params: { id: 'itemId' },
-    refs: refs({ nodes: ['itemId'] }),
-    run: (c, i) => core.addStep(c.db, c.ctx, i),
-  }),
-
-  // ------------------------------------------------------------------ steps
-  route('PATCH', '/steps/:id', {
-    group: 'steps',
-    op: 'editStep',
-    summary: "Change a step's wording.",
-    input: core.editStepInputSchema,
-    params: { id: 'stepId' },
-    refs: refs({ steps: ['stepId'] }),
-    run: (c, i) => core.editStep(c.db, c.ctx, i),
-  }),
-  route('POST', '/steps/:id/tick', {
-    group: 'steps',
-    op: 'tickStep',
-    summary: 'Tick or untick a step.',
-    input: core.tickStepInputSchema,
-    params: { id: 'stepId' },
-    refs: refs({ steps: ['stepId'] }),
-    run: (c, i) => core.tickStep(c.db, c.ctx, i),
-  }),
-  route('POST', '/steps/:id/reorder', {
-    group: 'steps',
-    op: 'reorderStep',
-    summary: 'Move a step within its item.',
-    input: core.reorderStepInputSchema,
-    params: { id: 'stepId' },
-    refs: refs({ steps: ['stepId'] }),
-    run: (c, i) => core.reorderStep(c.db, c.ctx, i),
-  }),
-  route('DELETE', '/steps/:id', {
-    group: 'steps',
-    op: 'removeStep',
-    summary: 'Remove a step. It is kept until the trash is emptied.',
-    input: core.stepIdInputSchema,
-    params: { id: 'stepId' },
-    refs: refs({ steps: ['stepId'] }),
-    run: (c, i) => core.removeStep(c.db, c.ctx, i),
-  }),
-  route('POST', '/steps/:id/restore', {
-    group: 'steps',
-    op: 'restoreStep',
-    summary: 'Bring back a removed step.',
-    input: core.stepIdInputSchema,
-    params: { id: 'stepId' },
-    refs: refs({ steps: ['stepId'] }),
-    run: (c, i) => core.restoreStep(c.db, c.ctx, i),
-  }),
 
   // ------------------------------------------------------------------ nodes
   route('GET', '/nodes/:id', {
     group: 'nodes',
     op: 'getNode',
-    summary: 'One node with its thoughts, steps, links, lists, and history.',
+    summary: 'One node with its thoughts, steps, links both ways, lists, routine log, what was merged into it, and history.',
     input: core.nodeIdInputSchema,
     params: { id: 'nodeId' },
     run: (c, i) => core.getNode(c.db, i.nodeId, c.read),
@@ -360,14 +313,22 @@ export const treeRoutes: readonly RouteDef[] = [
   bare('GET', '/trash', {
     group: 'trash',
     op: 'listTrash',
-    summary: 'What is in the trash.',
+    summary: 'The areas, topics, and items in the trash.',
     run: (c) => core.listTrash(c.db, c.read),
   }),
-  bare('POST', '/trash/empty', {
+  bare('GET', '/trash/thoughts', {
+    group: 'trash',
+    op: 'listTrashedThoughts',
+    summary: 'The thoughts in the trash themselves, most recently trashed first, each with when it was put there. One filed under a trashed node goes with the node and is not listed.',
+    run: (c) => core.listTrashedThoughts(c.db, c.read),
+  }),
+  route('POST', '/trash/empty', {
     group: 'trash',
     op: 'emptyTrash',
-    summary: 'Remove everything in the trash for good. The one operation that deletes. Not open to agents.',
+    summary:
+      'Remove what is named, and is still in the trash, for good: nodes with everything under them, steps, and thoughts. At least one of the three lists is needed; a request with none is refused and deletes nothing. The one operation that deletes. Not open to agents.',
+    input: emptyTrashInput,
     userOnly: true,
-    run: (c) => core.emptyTrash(c.db, c.ctx),
+    run: (c, i) => core.emptyTrash(c.db, c.ctx, i),
   }),
 ];

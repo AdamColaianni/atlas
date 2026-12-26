@@ -37,7 +37,7 @@
  * will bring, stays queued like any other that fails here, and the snapshot
  * runs the queue again. So it is never in the way, and never dropped.
  */
-import { getDeviceId, getLastSeq, getServerId, idSchema, listPending, markPendingSent, purgeFreedText, sentAs, setServerId, type AtlasDb } from '@atlas/core/browser';
+import { currentOperationName, getDeviceId, getLastSeq, getServerId, idSchema, listPending, markPendingSent, purgeFreedText, sentAs, setServerId, type AtlasDb } from '@atlas/core/browser';
 import type { FacadeOutbound, SyncErrorInfo } from '@atlas/sync';
 import { z } from 'zod';
 // Core's own steps for the queue. They are not in its public entry, which has no way to queue a change with the
@@ -99,7 +99,8 @@ function putBack(db: AtlasDb, texts: readonly string[]): { readonly known: Map<s
     const entry = entrySchema.safeParse(raw);
     if (!entry.success) stuck.add(raw.opId);
     // Also one whose events are here as the server's. It is not run again on this copy, and the server answers it as a repeat.
-    else lacking.push(entry.data);
+    // Under the name the operation has now: a file written by an earlier version of the app may hold another.
+    else lacking.push({ ...entry.data, name: currentOperationName(entry.data.name) });
   }
   if (lacking.length === 0) return { known, stuck, count: 0 };
   lacking.sort((a, b) => a.ord - b.ord);

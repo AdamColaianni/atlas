@@ -1,13 +1,14 @@
 import { Offer } from './Rows.js';
 import { usePanelCommand, type ItemRequest } from './item-request.js';
 import { Fragment, useState, useEffect } from 'react';
-import { Link, useDetailView, useLevelChange, useNavigation, type LinkRow, type ThoughtCard } from '../index.js';
-import { Button, Lock, RowLock, Quiet, Settings, Switch, IconButton } from '../ui/controls.js';
+import { Link, useDetailView, useLevelChange, useNavigation, PULLED_FORWARD, type ThoughtCard } from '../index.js';
+import { Button, Lock, RowLock, Quiet, Settings, Switch } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Dialog, SidePanel } from '../ui/overlay.js';
 import { WindowBadge, Deadline } from '../ui/row.js';
 import { Undo } from './Undo.js';
+import { Links, Merged, Notes, RoutineLog, ServerNote } from './NodeDetails.js';
 import { History } from './History.js';
 import { ItemDialog, type EditKind, type ItemProps } from './ItemDialogs.js';
 import { Schedule, DayInput, DoNextControl, type FocusRequest } from './Schedule.js';
@@ -105,6 +106,7 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
 
 function Facts({ data, actions, edit }: SectionProps) {
   const { row, waiting, cameBack } = data;
+  const lists = data.lists.map(({ id, title, isDoNext, note }) => ({ id, title, note: isDoNext && note === PULLED_FORWARD ? null : note }));
   const action = useAction();
   return (
     <dl>
@@ -148,60 +150,21 @@ function Facts({ data, actions, edit }: SectionProps) {
           </dd>
         </>
       )}
-      {data.fields.map((field) => (
-        <Fragment key={field.name}>
-          <dt>{field.label}</dt>
-          <dd>{field.display}</dd>
-        </Fragment>
-      ))}
-      {data.body && (
-        <>
-          <dt>Notes</dt>
-          <dd>{data.body}</dd>
-        </>
-      )}
+      <Notes body={data.body} fields={data.fields} />
       <dt>Lives in</dt>
       <dd>{row.homeLabel}</dd>
       <dt>On lists</dt>
-      <dd>{data.lists.map((list) => list.title).join(', ') || 'none'}</dd>
+      <dd>
+        {lists.some((list) => list.note)
+          ? lists.map((list) => (
+              <div key={list.id}>
+                {list.title}
+                {list.note && <span className="entry-note">{list.note}</span>}
+              </div>
+            ))
+          : lists.map((list) => list.title).join(', ') || 'None'}
+      </dd>
     </dl>
-  );
-}
-
-function Linked({ link }: { link: LinkRow }) {
-  const { select } = useNavigation();
-  const { open, text } = link;
-  if (open.kind === 'node') return <Quiet onClick={() => select(open.to.selected)}>{text}</Quiet>;
-  const href = open.kind === 'folder' ? 'file://' + encodeURI(open.path) : open.kind === 'url' ? open.href : null;
-  return href ? (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {text}
-    </a>
-  ) : (
-    <span>{text}</span>
-  );
-}
-
-export function Links({ data, actions, edit }: SectionProps) {
-  const action = useAction();
-  return (
-    <div className="sub links">
-      <div className="split">
-        <b>Links</b>
-        <Quiet onClick={() => edit('link')}>
-          <Icon name="plus" />
-          Add link
-        </Quiet>
-      </div>
-      {data.links.outgoing.map((link) => (
-        <div key={link.id} className="linkrow">
-          <Icon name={link.open.kind === 'url' ? 'open' : link.open.kind === 'folder' ? 'folder' : 'link'} />
-          <Linked link={link} />
-          <IconButton name="close" label={'Remove link to ' + link.text} onClick={() => action.run(() => actions.unlink(link.id))} />
-        </div>
-      ))}
-      {action.problem}
-    </div>
   );
 }
 
@@ -213,6 +176,7 @@ export function ThoughtBlock({ thought, edit }: { thought: ThoughtCard; edit: ()
         {thought.private && <Lock />}
         {thought.scrubbed ? <span className="pill">scrubbed</span> : thought.text}
       </div>
+      <ServerNote thought={thought} />
       {thought.scrubbed ? (
         <div className="meta">Scrubbed{thought.scrubbedAt && ' · ' + thought.scrubbedAt.label}</div>
       ) : (
@@ -288,10 +252,12 @@ function Details({ data, actions, request, ...focus }: ItemProps & FocusRequest 
         </div>
       )}
       <Rhythm {...props} />
+      <RoutineLog data={data} />
       <Facts {...props} />
       {data.scheduling && <Schedule {...props} {...focus} form={data.scheduling} newPeriod={() => setKind('period')} />}
       <DoNextControl {...props} />
-      <Links {...props} />
+      <Links links={data.links} owner={row.id} add={() => setKind('link')} unlink={actions.unlink} />
+      <Merged data={data} />
       {data.thoughts.length > 0 && (
         <div className="sub">
           <b>Original thought{data.thoughts.length > 1 ? 's' : ''}</b>
@@ -301,7 +267,7 @@ function Details({ data, actions, request, ...focus }: ItemProps & FocusRequest 
         </div>
       )}
       <Offer {...props} />
-      <History entries={data.history} />
+      <History owner={row.id} entries={data.history} mergedFrom={data.mergedFrom} />
       {kind && <ItemDialog data={data} actions={actions} kind={kind} close={() => setKind(null)} />}
     </>
   );

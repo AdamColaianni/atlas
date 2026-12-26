@@ -41,13 +41,14 @@ data class Node(
     val slipped: Boolean = false,
     val overdue: Boolean = false,
     val lastDoneAt: String? = null,
+    val body: String? = null,
 )
 
 @Serializable
 data class Inherited(val start: String, val end: String)
 
 @Serializable
-data class Thought(val id: String, val text: String, val capturedAt: String, val privacy: String? = null, val note: String? = null, /** `inbox`, `resolved`, or `archived`. */ val status: String? = null)
+data class Thought(val id: String, val text: String, val capturedAt: String, val privacy: String? = null, val note: String? = null, /** `inbox`, `resolved`, or `trashed`. */ val status: String? = null, val trashedAt: String? = null)
 
 @Serializable
 data class Period(val id: String, val title: String, val startDate: String, val endDate: String, val archivedAt: String? = null)

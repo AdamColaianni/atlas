@@ -60,8 +60,7 @@ describe('an agent on the copy', () => {
         ['capture', { thoughts: [{ text: 'x', place: { how: 'same', nodeId: id } }] }],
       );
     }
-    for (const id of w.hidden.thoughts) tries.push(['place', { placements: [{ thoughtId: id, how: 'archive' }] }]);
-    for (const id of w.hidden.steps) tries.push(['steps', { tick: [id] }], ['steps', { remove: [id] }]);
+    for (const id of w.hidden.thoughts) tries.push(['place', { placements: [{ thoughtId: id, how: 'trash' }] }]);
     for (const id of w.hidden.links) tries.push(['link', { action: 'remove', linkId: id }]);
     for (const id of w.hidden.lists) tries.push(['list_edit', { action: 'rename', listId: id, title: 'x' }]);
     for (const id of w.hidden.batches) tries.push(['batch', { action: 'undo', batchId: id }]);
@@ -88,6 +87,10 @@ describe('an agent on the copy', () => {
       ['PUT', '/settings/do_next_limit', { value: 9 }],
       ['PUT', `/thoughts/${f.items.plumber}/privacy`, { privacy: null }],
       ['POST', `/thoughts/${f.items.plumber}/scrub`, {}],
+      ['POST', `/items/${f.items.plumber}/steps`, { title: 'x' }],
+      ['POST', `/steps/${f.items.plumber}/tick`, { done: true }],
+      ['DELETE', `/steps/${f.items.plumber}`, undefined],
+      ['POST', '/attachments', { nodeId: f.items.plumber }],
     ] as const) {
       await expect(atlas.request(method, route, { ...as, body }), route).rejects.toMatchObject({ code: 'no_route' });
     }

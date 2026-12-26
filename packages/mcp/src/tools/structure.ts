@@ -8,15 +8,14 @@ import {
   type Link,
   type NodeView,
   type PromoteTopicResult,
-  type Step,
 } from '@atlas/core';
 import { z } from 'zod';
 import { path } from '../atlas.js';
-import { compactLink, compactNode, compactStep, type Compact } from '../compact.js';
+import { compactLink, compactNode, type Compact } from '../compact.js';
 import { defineTool, fail, type Tool } from '../tool.js';
 import { each, id, ids, nodeOf, placeText, placement, single } from './common.js';
 
-/** Structure: create, edit, move, reshape, archive, steps, links. No tool here sets privacy. */
+/** Structure: create, edit, move, reshape, archive, links. No tool here sets privacy. */
 
 const title = z.string().trim().min(1).max(500);
 
@@ -64,7 +63,7 @@ const create = defineTool({
       });
     }
     if (!input.children?.length) return { created: compactNode(node) };
-    if (node.kind === 'item') throw fail('invalid_input', 'An item has steps, not children; use steps.');
+    if (node.kind === 'item') throw fail('invalid_input', 'An item is the bottom level; it holds no children.');
     const children: Compact[] = [];
     for (const child of input.children) {
       const made =
@@ -142,7 +141,7 @@ const move = defineTool({
 const reshape = defineTool({
   name: 'reshape',
   description:
-    'promote: item→topic (steps become items), or topic→area (its items move, unchanged, into a new topic "General" in the new area). demote: topic→item in targetId (its items become steps) or area→topic in targetId. merge: nodeId into targetId, a duplicate of the same level; thoughts, repeats, and list entries move to the survivor.',
+    'promote: item→topic, or topic→area (its items move, unchanged, into a new topic "General" in the new area). demote: topic→item in targetId, only once its items are moved out, or area→topic in targetId (its only topic folds in with its items; several become items by the same rule). merge: nodeId into targetId, a duplicate of the same level; thoughts, repeats, and list entries move to the survivor.',
   kind: 'write',
   input: z.object({
     action: z.enum(['promote', 'demote', 'merge']),
@@ -186,7 +185,7 @@ const reshape = defineTool({
         ...(result.listsRepinned > 0 ? { listsRepinned: result.listsRepinned } : {}),
       };
     }
-    throw fail('invalid_input', 'An item is the bottom level; to fold it into another item, merge it or capture it as a step.');
+    throw fail('invalid_input', 'An item is the bottom level; to fold it into another item, merge it.');
   },
 });
 
@@ -203,34 +202,6 @@ const archive = defineTool({
       (nodeId) => ({ nodeId }),
     );
     return input.nodeIds.length === 1 ? single(report) : report;
-  },
-});
-
-const steps = defineTool({
-  name: 'steps',
-  description: "An item's checklist: add lines, tick, untick, or remove steps (ids from get_node). Steps are part of the item, not a level.",
-  kind: 'write',
-  input: z.object({
-    itemId: id.optional().describe('Needed to add'),
-    add: z.array(title).max(100).optional(),
-    tick: z.array(id).max(100).optional(),
-    untick: z.array(id).max(100).optional(),
-    remove: z.array(id).max(100).optional(),
-  }),
-  async run(call, input) {
-    const out: Compact[] = [];
-    if (input.add?.length) {
-      if (input.itemId === undefined) throw fail('invalid_input', 'Give itemId to add steps.');
-      for (const line of input.add) out.push({ added: compactStep(await call.write<Step>('POST', path('items', input.itemId, 'steps'), { title: line })) });
-    }
-    for (const stepId of input.tick ?? []) out.push({ ticked: compactStep(await call.write<Step>('POST', path('steps', stepId, 'tick'), { done: true })) });
-    for (const stepId of input.untick ?? []) out.push({ unticked: compactStep(await call.write<Step>('POST', path('steps', stepId, 'tick'), { done: false })) });
-    for (const stepId of input.remove ?? []) {
-      await call.write('DELETE', path('steps', stepId));
-      out.push({ removed: stepId });
-    }
-    if (out.length === 0) throw fail('invalid_input', 'Nothing to do: give add, tick, untick, or remove.');
-    return { steps: out };
   },
 });
 
@@ -263,4 +234,4 @@ const link = defineTool({
   },
 });
 
-export const structureTools: Tool[] = [create, edit, move, reshape, archive, steps, link];
+export const structureTools: Tool[] = [create, edit, move, reshape, archive, link];

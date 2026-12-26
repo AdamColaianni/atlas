@@ -1,9 +1,11 @@
+import { demoteArea, demoteTopic, type OperationContext } from '@atlas/core';
+import { addStep, asMadeBefore } from '@atlas/core/fixtures';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { createHarness, errorCode, type Client, type Harness } from './test/harness.js';
 
 /**
- * Batches whose operations removed rows. Demoting a topic turns its items
- * into steps (the item rows go), promoting and demoting move rows between
+ * Batches whose operations removed rows. Demoting a topic turned its items
+ * into steps while there were steps to make (the item rows go), promoting and demoting move rows between
  * `steps` and `nodes`, merging drops links and list entries, undoing a
  * create removes the row, and emptying the trash removes everything in it.
  * An agent must still be able to write to, read, and undo its own batch
@@ -30,6 +32,9 @@ async function begin(client: Client, summary: string): Promise<string> {
   return (await client.ok<{ id: string }>('POST', '/batches', { body: { summary } })).id;
 }
 
+/** Who writes, in a batch, for what an earlier version still did (`asMadeBefore`). */
+const before = (client: Client, actor: string, batchId: string): OperationContext => ({ actor, deviceId: client.device.id, batchId });
+
 /** The batch is the agent's to keep using: it can write to it, read it, list it, and undo it. */
 async function stillUsable(batch: string, nodeId: string): Promise<void> {
   expect(await status(h.agent, 'PUT', `/nodes/${nodeId}/title`, { batch, body: { title: 'Renamed later in the same batch' } })).toEqual([200, null]);
@@ -48,7 +53,7 @@ describe("an agent's own batch after its operations removed rows", () => {
     for (const title of ['Book the room', 'Print the brackets']) {
       await h.agent.ok('POST', '/items', { batch, body: { topicId: topic.id, title } });
     }
-    await h.agent.ok('POST', `/topics/${topic.id}/demote`, { batch, body: { intoTopicId: h.f.topics.workbench } });
+    asMadeBefore(() => demoteTopic(h.db, before(h.agent, 'agent:claude', batch), { topicId: topic.id, intoTopicId: h.f.topics.workbench }));
     await stillUsable(batch, topic.id);
     expect(await status(h.user, 'GET', `/nodes/${topic.id}`)).toEqual([404, 'not_found']);
   });
@@ -56,10 +61,10 @@ describe("an agent's own batch after its operations removed rows", () => {
   test('promoting an item and demoting it back', async () => {
     const batch = await begin(h.agent, 'Promote and demote');
     for (const title of ['Pick a date', 'Invite the troupe']) {
-      await h.agent.ok('POST', `/items/${h.f.items.mendMarionette}/steps`, { batch, body: { title } });
+      addStep(h.db, before(h.agent, 'agent:claude', batch), { itemId: h.f.items.mendMarionette, title });
     }
     await h.agent.ok('POST', `/items/${h.f.items.mendMarionette}/promote`, { batch, body: {} });
-    await h.agent.ok('POST', `/topics/${h.f.items.mendMarionette}/demote`, { batch, body: { intoTopicId: h.f.topics.workbench } });
+    asMadeBefore(() => demoteTopic(h.db, before(h.agent, 'agent:claude', batch), { topicId: h.f.items.mendMarionette, intoTopicId: h.f.topics.workbench }));
     await stillUsable(batch, h.f.items.mendMarionette);
   });
 
@@ -70,7 +75,7 @@ describe("an agent's own batch after its operations removed rows", () => {
       const topic = await h.agent.ok<Node>('POST', '/topics', { batch, body: { areaId: area.id, title } });
       await h.agent.ok('POST', '/items', { batch, body: { topicId: topic.id, title: `${title}: first` } });
     }
-    await h.agent.ok('POST', `/areas/${area.id}/demote`, { batch, body: { intoAreaId: h.f.areas.theater } });
+    asMadeBefore(() => demoteArea(h.db, before(h.agent, 'agent:claude', batch), { areaId: area.id, intoAreaId: h.f.areas.theater }));
     await stillUsable(batch, area.id);
   });
 
@@ -95,7 +100,7 @@ describe("an agent's own batch after its operations removed rows", () => {
     const batch = await begin(h.agent, 'Add and drop');
     const item = await h.agent.ok<Node>('POST', '/items', { batch, body: { topicId: h.f.topics.boatChandlery, title: 'Deck covers' } });
     await h.agent.ok('POST', `/nodes/${item.id}/trash`, { batch });
-    await h.user.ok('POST', '/trash/empty');
+    await h.user.ok('POST', '/trash/empty', { body: { nodeIds: [item.id] } });
     expect(await status(h.agent, 'GET', `/batches/${batch}`)).toEqual([200, null]);
     expect((await h.agent.ok<EventBody[]>('GET', `/events?batchId=${batch}`)).some((e) => e.entityId === item.id)).toBe(true);
     expect(await status(h.agent, 'POST', `/batches/${batch}/undo`)).toEqual([409, 'undo_conflict']);
@@ -115,7 +120,7 @@ describe('history about removed rows that were hidden stays hidden', () => {
     const batch = await begin(h.user, 'A private errand');
     const item = await h.user.ok<Node>('POST', '/items', { batch, body: { topicId: h.f.topics.houseJobs, title: 'Quokka checkup', privacy: 'none' } });
     await h.user.ok('POST', `/nodes/${item.id}/trash`, { batch });
-    await h.user.ok('POST', '/trash/empty');
+    await h.user.ok('POST', '/trash/empty', { body: { nodeIds: [item.id] } });
     await expectHidden(batch, item.id);
   });
 
@@ -124,7 +129,7 @@ describe('history about removed rows that were hidden stays hidden', () => {
     const topic = await h.user.ok<Node>('POST', '/topics', { batch, body: { areaId: h.f.areas.house, title: 'Valuation', privacy: 'none' } });
     const item = await h.user.ok<Node>('POST', '/items', { batch, body: { topicId: topic.id, title: 'Find the depot’s number' } });
     await h.user.ok('POST', `/nodes/${topic.id}/trash`, { batch });
-    await h.user.ok('POST', '/trash/empty');
+    await h.user.ok('POST', '/trash/empty', { body: { nodeIds: [topic.id] } });
     await expectHidden(batch, item.id);
   });
 
@@ -132,7 +137,7 @@ describe('history about removed rows that were hidden stays hidden', () => {
     const batch = await begin(h.user, 'Fold a private topic');
     const topic = await h.user.ok<Node>('POST', '/topics', { batch, body: { areaId: h.f.areas.house, title: 'Depot', privacy: 'none' } });
     const item = await h.user.ok<Node>('POST', '/items', { batch, body: { topicId: topic.id, title: 'Call the depot' } });
-    await h.user.ok('POST', `/topics/${topic.id}/demote`, { batch, body: { intoTopicId: h.f.topics.houseJobs } });
+    asMadeBefore(() => demoteTopic(h.db, before(h.user, 'user', batch), { topicId: topic.id, intoTopicId: h.f.topics.houseJobs }));
     await expectHidden(batch, item.id);
   });
 

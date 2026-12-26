@@ -14,7 +14,7 @@ import { idSchema, type OperationContext } from './types.js';
 const EXPECTED = [
   // Capture
   'captureThought', 'editThought', 'resolveAsSame', 'resolveAsPart', 'resolveAsRelated', 'resolveAsNew',
-  'archiveThought', 'scrubThought', 'setThoughtPrivacy', 'returnThoughtToInbox', 'doAgain',
+  'trashThought', 'scrubThought', 'setThoughtPrivacy', 'returnThoughtToInbox', 'doAgain',
   // Tree
   'createArea', 'createTopic', 'createItem', 'renameNode', 'editNode', 'setAreaState', 'setProject', 'moveNode',
   'reorderNode', 'changeItemType', 'promoteItem', 'demoteTopic', 'promoteTopic', 'demoteArea', 'mergeNodes',
@@ -24,7 +24,7 @@ const EXPECTED = [
   // Doing
   'markDone', 'reopen', 'logRoutine', 'setWaiting',
   // Time
-  'setWindow', 'clearWindow', 'setDeadline', 'clearDeadline', 'createPeriod', 'editPeriod', 'archivePeriod',
+  'setWindow', 'clearWindow', 'setDeadline', 'clearDeadline', 'createPeriod', 'editPeriod', 'archivePeriod', 'restorePeriod',
   'carryPeriod', 'resolveSlip',
   // Lists
   'createList', 'renameList', 'pinList', 'archiveList', 'restoreList', 'addListEntry', 'removeListEntry', 'reorderListEntry',
@@ -60,7 +60,7 @@ function operationsInTheCode(): string[] {
 describe('the operation registry', () => {
   test('holds exactly the operations a device sends', () => {
     expect([...operationNames].sort()).toEqual([...EXPECTED].sort());
-    expect(operationNames).toHaveLength(69);
+    expect(operationNames).toHaveLength(70);
   });
 
   test('misses no exported operation found in the code', () => {

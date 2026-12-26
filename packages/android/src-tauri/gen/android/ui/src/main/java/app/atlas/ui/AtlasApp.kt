@@ -312,8 +312,8 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
             Destination.Changed -> ChangesDestination(atlas, phone.review, visit)
             Destination.Inbox -> {
                 val inbox by atlas.inbox.collectAsStateWithLifecycle()
-                InboxScreen(inbox, inboxScroll, atlas.reads::retry, { capture.beginFor(it.id, it.text) },
-                    { phone.change(it.id) { atlas.archiveThought(it.id) } },
+                InboxScreen(inbox, inboxScroll, atlas.reads::retry, { capture.beginFor(it.id, it.text, it.note) },
+                    { phone.change(it.id) { atlas.trashThought(it.id) } },
                     inspect = { atlas.show(Opened.Thought(it.id)) })
             }
             Destination.Lists -> ListsDestination(lists, visit)

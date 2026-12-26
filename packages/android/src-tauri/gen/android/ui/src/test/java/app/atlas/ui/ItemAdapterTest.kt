@@ -8,6 +8,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -130,15 +131,21 @@ class ItemAdapterTest {
         items.reword(items.over as ItemOver.Wording, original.words)
         until("the wording is saved") { items.over == null }
         assertEquals(original.words, atlas.reads.answerOf(ItemQueries.thought(original.id)).text)
+        // Force more than one page, with the last edit on the last nonempty page.
+        val events = withTimeout(5000) {
+            atlas.reads.historyPages(limit = 1) { ItemQueries.thoughtHistory(original.id, it, 1) }.first { it.data != null }.data!!
+        }
+        val changes = historyOf(events, emptyMap(), Format("UTC", "2027-01-01")).flatMap { it.edits }
+        assertEquals(WordingEdit("Thought", "other words", original.words), changes.first())
 
         val topic = item.node.topicId!!
         items.ask(topic, NodeAction.Edit)
-        until("the name is asked for") { items.over is ItemOver.Rename }
-        val before = (items.over as ItemOver.Rename).before
-        losing("renameNode") { items.rename(items.over as ItemOver.Rename, "Shed") }
-        items.rename(items.over as ItemOver.Rename, before)
+        until("the name is asked for") { items.over is ItemOver.Edit }
+        val before = (items.over as ItemOver.Edit).before
+        losing("renameNode") { items.edit(items.over as ItemOver.Edit, before + (NAME to "Shed")) }
+        items.edit(items.over as ItemOver.Edit, before)
         until("the name is saved") { items.over == null }
-        assertEquals(before, detail(topic).node.node.title)
+        assertEquals(before.getValue(NAME), detail(topic).node.node.title)
     }
 
     @Test
@@ -206,13 +213,14 @@ class ItemAdapterTest {
         // What was typed stays with the refusal.
         val tools = topics("Garden").getValue("Tools")
         items.ask(tools, NodeAction.Edit)
-        until("the name is asked for") { items.over is ItemOver.Rename }
-        items.rename(items.over as ItemOver.Rename, "x".repeat(501))
+        until("the name is asked for") { items.over is ItemOver.Edit }
+        items.edit(items.over as ItemOver.Edit, mapOf(NAME to "x".repeat(501)))
         until("it is refused") { items.over?.problem != null }
-        assertEquals(501, (items.over as ItemOver.Rename).now.length)
-        items.rename(items.over as ItemOver.Rename, "Shed")
+        assertEquals(501, (items.over as ItemOver.Edit).now.getValue(NAME).length)
+        items.edit(items.over as ItemOver.Edit, mapOf(NAME to "Shed", NOTES to "Keep the spare key here."))
         until("it is renamed") { items.over == null }
         assertEquals(tools, topics("Garden")["Shed"])
+        assertEquals("Keep the spare key here.", detail(tools).node.node.body)
 
         // A topic that still holds items is not made an item: core would turn them into checklist steps.
         items.ask(tools, NodeAction.Demote)
@@ -221,6 +229,7 @@ class ItemAdapterTest {
         items.demote(items.over as ItemOver.Demote, setOf(topics("Garden").getValue("To buy")))
         until("it is refused") { items.over?.problem != null }
         assertEquals(tools, topics("Garden")["Shed"])
+        assertEquals("Keep the spare key here.", detail(tools).node.node.body)
         items.closeOver()
 
         // Two topics become one, and the screen stays.
@@ -229,6 +238,11 @@ class ItemAdapterTest {
         items.merge(items.over as ItemOver.Merge, setOf(topics("Garden").getValue("To buy")))
         until("they are one") { items.over == null }
         assertNull(topics("Garden")["Shed"])
+        val survivor = topics("Garden").getValue("To buy")
+        val merged = atlas.reads.answerOf(AreaQueries.sources(survivor)).mergedFrom.single { it.node.id == tools }
+        assertEquals("Shed", merged.node.title)
+        assertEquals("Keep the spare key here.", merged.node.body)
+        assertTrue(merged.mergedAt != null)
         assertEquals(emptyList<Any>(), places)
 
         // An area with one topic folds into a topic of another area, whose page takes the place of its own.

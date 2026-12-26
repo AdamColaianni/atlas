@@ -29,7 +29,7 @@ test.each(['2026-12-24T22:10:00.000Z', '2027-03-01T05:02:00.000Z', '2027-07-31T1
   const counts = countSample(db, now);
   const least: Record<string, number> = {
     areas: 8, 'areas: reference': 1, 'areas: archived': 1, 'areas: private': 1, 'areas: crowded': 1, topics: 50, 'topics: projects': 8, 'topics: archived': 1,
-    items: 300, 'items: finished': 60, 'items: archived themselves': 3, 'items: merged away': 3, 'checklist lines': 30, 'routine log': 100,
+    items: 300, 'items: finished': 60, 'items: archived themselves': 3, 'items: merged away': 3, 'routine log': 100,
     ...Object.fromEntries(['task', 'routine', 'fact', 'link', 'person', 'date', 'idea', 'keepsake', 'file', 'secret_pointer'].map((type) => [`items: ${type}`, 2])),
     'Do next': 6, 'Do next: over the limit': 1, 'Do next: pulled forward': 1, 'finished today': 4, 'windows open now': 5, 'often repeated': 3, 'came back': 20,
     slipped: 8, 'slipped three times or more': 4, 'slipped with a period': 2, overdue: 5, waiting: 6, 'windows ahead': 40,

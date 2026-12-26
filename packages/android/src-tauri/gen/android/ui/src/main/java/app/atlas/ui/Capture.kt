@@ -56,7 +56,7 @@ data class CaptureState(
     val canAnswer get() = open && !busy && again == null && text.isNotBlank()
 }
 
-data class Placing(val thoughtId: String, val text: String)
+data class Placing(val thoughtId: String, val text: String, val note: String? = null)
 
 /** "You finished this. Do it again?", offered after "same" on a finished thing. The repeat is counted already. */
 data class Again(val nodeId: String, val title: String, val counted: String)
@@ -189,7 +189,7 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
     fun begin() = opened(null)
 
     /** Opens it for a thought in the Inbox. What is typed and not stored is kept for later. */
-    fun beginFor(thoughtId: String, text: String) = opened(Placing(thoughtId, text))
+    fun beginFor(thoughtId: String, text: String, note: String? = null) = opened(Placing(thoughtId, text, note))
 
     private fun opened(placing: Placing?) = now.update { if (it.busy) it else CaptureState(open = true, draft = it.draft, placing = placing) }
 

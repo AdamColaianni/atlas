@@ -127,6 +127,14 @@ export const timeRoutes: readonly RouteDef[] = [
     params: { id: 'periodId' },
     run: (c, i) => core.archivePeriod(c.db, c.ctx, i),
   }),
+  route('POST', '/periods/:id/restore', {
+    group: 'periods',
+    op: 'restorePeriod',
+    summary: 'Bring back an archived period, and its list when the two were archived together.',
+    input: core.periodIdInputSchema,
+    params: { id: 'periodId' },
+    run: (c, i) => core.restorePeriod(c.db, c.ctx, i),
+  }),
   route('POST', '/periods/:id/carry', {
     group: 'periods',
     op: 'carryPeriod',

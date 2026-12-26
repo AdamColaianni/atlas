@@ -56,11 +56,11 @@ class CaptureFieldTest {
                 tap("Garden")
                 waitFor { shows("Area settings") }
                 tap("Area settings")
-                tap("Rename…")
-                waitFor { shows("Rename area") }
+                tap("Edit details")
+                waitFor { shows("Edit area") }
                 compose.onNode(hasSetTextAction() and hasText("Garden")).performTextReplacement("Garden and shed")
                 asked { app.capture.share("https://example.org/sheds") }
-                assertEquals(false, shows("Rename area"))
+                assertEquals(false, shows("Edit area"))
                 assertEquals("half a thought more\nhttps://example.org/sheds", app.capture.state.value.draft)
                 assertEquals(listOf("Garden and shed"), app.forms.keys.flatMap { app.forms.of(it)!!.values.values })
 

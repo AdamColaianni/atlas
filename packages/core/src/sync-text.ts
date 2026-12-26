@@ -54,7 +54,7 @@ export const typedTextOf: Extractors = {
   resolveAsPart: (input) => typed(input.title),
   resolveAsRelated: (input) => typed(input.title),
   resolveAsNew: (input) => typed(input.as.title),
-  archiveThought: () => NONE,
+  trashThought: () => NONE,
   setThoughtPrivacy: () => NONE,
   returnThoughtToInbox: () => NONE,
   // A scrub removes text; it carries none to keep.
@@ -108,6 +108,7 @@ export const typedTextOf: Extractors = {
   createPeriod: (input) => typed(input.title),
   editPeriod: (input) => typed(input.title),
   archivePeriod: () => NONE,
+  restorePeriod: () => NONE,
   carryPeriod: () => NONE,
   resolveSlip: () => NONE,
   // Lists
@@ -180,7 +181,7 @@ export const editedPlacesOf: Placers = {
   resolveAsPart: (input) => thoughtText(input.thoughtId),
   resolveAsRelated: (input) => thoughtText(input.thoughtId),
   resolveAsNew: (input) => thoughtText(input.thoughtId),
-  archiveThought: none,
+  trashThought: none,
   setThoughtPrivacy: none,
   returnThoughtToInbox: none,
   scrubThought: none,
@@ -229,6 +230,7 @@ export const editedPlacesOf: Placers = {
   createPeriod: none,
   editPeriod: (input) => [{ table: 'periods', entityId: input.periodId, column: 'title' }],
   archivePeriod: none,
+  restorePeriod: none,
   carryPeriod: none,
   resolveSlip: none,
   // Lists

@@ -824,6 +824,12 @@ html:has(.areas-head) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
+.trashed-thought .tt {
+  white-space: pre-wrap;
+}
+.trashed-thought:has([aria-expanded]) {
+  align-items: start;
+}
 @container (max-width:680px) {
   #view .book .lineup:has(.stamp) {
     grid-template-columns: minmax(0, 1fr) auto;

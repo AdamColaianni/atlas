@@ -24,7 +24,7 @@ internal object ListReads {
 
     /** `bucket`: `left`, `finished`, or `archived`. */
     @Serializable
-    data class Entry(@SerialName("node") val thing: Finishable, val bucket: String, val progress: TopicProgress? = null) {
+    data class Entry(@SerialName("node") val thing: Finishable, val bucket: String, val progress: TopicProgress? = null, val note: String? = null) {
         val node get() = thing.node
     }
 
@@ -195,7 +195,7 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
     private fun page(contents: ListReads.Contents, context: RowContext, areas: Map<String, String>): ListPageData {
         val list = contents.list
         val period = list.kind == "period"
-        val rows = contents.entries.map { it.bucket to (if (it.bucket == "finished") context.finished(it.node, it.thing.doneAt) else context.row(it.node)).copy(progress = it.progress?.words) }
+        val rows = contents.entries.map { it.bucket to (if (it.bucket == "finished") context.finished(it.node, it.thing.doneAt) else context.row(it.node)).copy(progress = it.progress?.words, entryNote = it.note) }
         fun of(bucket: String) = rows.filter { it.first == bucket }.map { it.second }
         // In a period, what is no thing to do is no work left either (`periods.ts`).
         val (kept, left) = of("left").partition { period && !it.doable }
@@ -214,6 +214,21 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
 
     // -------------------------------------------------------- one person
 
+    /** Wait for every page, including hits that will be excluded from the open work. */
+    private fun mentions(name: String): Flow<ReadState<List<ReviewReads.Hit>>> {
+        val size = 200
+        return atlas.reads.watch(ReviewReads.search(name, size)).flatMapLatest { first ->
+            val page = first.data
+            if (page == null || !page.hasMore) flowOf(ReadState(page?.hits, first.error))
+            else combine((size until page.total step size).map { offset ->
+                atlas.reads.watch(ReviewReads.search(name, size, offset))
+            }) { rest ->
+                val hits = if (rest.any { it.data == null }) null else page.hits + rest.flatMap { it.data!!.hits }
+                ReadState(hits, first.error ?: rest.firstNotNullOfOrNull { it.error })
+            }
+        }
+    }
+
     /** Linked to the person either way, waiting on them, or naming them, and not finished. */
     private fun person(place: ListPlace.Person): Flow<View<ListsData>> {
         val person = atlas.reads.watch(ListReads.linked(place.id)).leaving(place)
@@ -221,12 +236,17 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
             when (name) {
                 null -> flowOf(ReadState())
                 "" -> flowOf(ReadState(emptyList()))
-                else -> atlas.reads.watch(ReviewReads.search(name, 200))
+                else -> mentions(name)
             }
         }
         // A search is read again a moment after a change (`Query.late`), and a row that was ticked should not stay till then.
         val states = mentions.map { read -> read.data.orEmpty().mapNotNull { it.node?.node?.id }.distinct() }.distinctUntilChanged()
-            .flatMapLatest { ids -> if (ids.isEmpty()) flowOf(emptyMap()) else atlas.reads.watch(ReviewReads.nodes(ids)).map { it.data.orEmpty() } }
+            .flatMapLatest { ids ->
+                if (ids.isEmpty()) flowOf(emptyMap())
+                else combine(ids.chunked(ReviewReads.NODES_RUN).map { atlas.reads.watch(ReviewReads.nodes(it)) }) { reads ->
+                    buildMap { for (read in reads) putAll(read.data.orEmpty()) }
+                }
+            }
         return combine(atlas.rows, person, atlas.reads.watch(ListReads.waiting), mentions, states) { rows, person, waiting, mentions, now ->
             withRows(rows, person, waiting, mentions) { context ->
                 val self = person.data!!.node

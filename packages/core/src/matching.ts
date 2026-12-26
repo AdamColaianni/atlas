@@ -4,7 +4,7 @@ import { parseInput, selectRows, type AtlasDb } from './events.js';
 import { placeholders } from './internal.js';
 import { requireThought } from './privacy.js';
 import { listInbox } from './queries.js';
-import { privacyClause, selectNodes, thoughtPrivacyClause } from './rows.js';
+import { NODE_OF_DOC, privacyClause, selectNodes, thoughtOwnPrivacyClause, thoughtPrivacyClause } from './rows.js';
 import { idSchema, type NodeView, type ReadOptions, type Viewer } from './types.js';
 
 /**
@@ -425,11 +425,19 @@ function matchesOf(
 
   const ftsQuery = query.length === 0 ? null : candidateQuery(shared, query);
   if (ftsQuery !== null) {
+    // The pool holds only what can lead to a match for this reader: filled first and tested after, it could be all
+    // trashed, hidden, or unfiled things. The inner limit takes nothing away. It keeps the ranking a step of its own,
+    // so the test runs down the ranked list and stops when the pool is full, and not on every document that matches.
     const hits = selectRows(
       db,
       `SELECT d.kind AS kind, d.ref_id AS ref_id
-       FROM search JOIN search_docs d ON d.doc_id = search.rowid
-       WHERE search MATCH :query ORDER BY bm25(search), d.kind, d.ref_id LIMIT :pool`,
+       FROM (
+         SELECT s.kind, s.ref_id FROM search JOIN search_docs s ON s.doc_id = search.rowid
+         WHERE search MATCH :query ORDER BY bm25(search), s.kind, s.ref_id LIMIT -1
+       ) d
+       WHERE (d.kind = 'node' OR EXISTS (SELECT 1 FROM thoughts t WHERE t.id = d.ref_id AND ${thoughtOwnPrivacyClause(options.viewer)}))
+         AND EXISTS (SELECT 1 FROM node_view v WHERE v.id = ${NODE_OF_DOC} AND ${visible})
+       LIMIT :pool`,
       { query: ftsQuery, pool: CANDIDATE_POOL },
     );
     const nodeIds = new Set<string>();

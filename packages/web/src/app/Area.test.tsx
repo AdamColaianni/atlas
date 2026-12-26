@@ -28,7 +28,7 @@ async function settings(name: string) {
   const opener = screen.getByLabelText(new RegExp('ettings for ' + name + '$'));
   use(opener);
   const box = opener.closest<HTMLElement>('[data-settings]')!;
-  await within(box).findByText('Rename…');
+  await within(box).findByText('Edit details');
   await waitFor(() => expect(within(box).queryByText(/^Loading/)).toBeNull());
   return within(box);
 }
@@ -111,7 +111,7 @@ describe('a control in the settings that goes away', () => {
     press('a');
     expect(fold.getAttribute('aria-expanded')).toBe('true');
     // The first of the two opened, not the last.
-    focus(within(topic('Spring planting')).getByText('Rename…'));
+    focus(within(topic('Spring planting')).getByText('Edit details'));
     press('Escape');
     expect([open('Spring planting'), open('To buy')]).toEqual(['false', 'true']);
     expect(active()).toBe(screen.getByLabelText('Settings for Spring planting'));
@@ -130,7 +130,7 @@ describe('d d', () => {
     expect((await node(world, ids.topics.planting)).isTrashed).toBe(false);
     cleanup();
     await openShell({ world, at: garden() });
-    focus((await settings('Tools')).getByText('Rename…'));
+    focus((await settings('Tools')).getByText('Edit details'));
     press('d');
     press('d');
     await waitFor(async () => expect((await node(world, ids.topics.tools)).isTrashed).toBe(true));
@@ -139,7 +139,7 @@ describe('d d', () => {
   it('never deletes an area, from its settings or from a list it is on', async () => {
     const { ids, runtime } = world;
     const { router } = await openShell({ world, at: garden() });
-    focus((await settings('Garden')).getByText('Rename…'));
+    focus((await settings('Garden')).getByText('Edit details'));
     press('d');
     press('d');
     await settle();
@@ -253,7 +253,7 @@ describe('on a phone', () => {
 
   it('opens a topic’s settings and renames it', async () => {
     await openShell({ world, at: garden() });
-    fireEvent.click((await settings('Tools')).getByText('Rename…'));
+    fireEvent.click((await settings('Tools')).getByText('Edit details'));
     type('Name', 'Shed');
     submit();
     await screen.findByLabelText('Settings for Shed');

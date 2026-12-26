@@ -1,20 +1,20 @@
-import { archiveThought, captureThought, resolveAsSame } from './capture.js';
+import { captureThought, resolveAsSame, trashThought } from './capture.js';
 import { markDone } from './doing.js';
 import { selectRow, selectRows, startBatch, type AtlasDb } from './events.js';
 import { FIXTURE_NOW, buildFixture, type Fixture } from './fixtures.js';
 import { ulid } from './ids.js';
-import { demoteArea, promoteTopic } from './levels.js';
+import { promoteTopic } from './levels.js';
 import { addLink, linkRelated } from './links.js';
 import { addListEntry, archiveList, createList } from './lists.js';
+import { addStep, demoteArea, demoteTopic } from './made-before.js';
 import { operationRefs, operations, type OperationName } from './operations.js';
 import { assertCanSeeAll, listVisibleEvents } from './privacy.js';
 import { getList, getNode, getThought, listInbox, listLists, search } from './queries.js';
 import { scrubThought } from './scrub.js';
-import { addStep, removeStep } from './steps.js';
+import { removeStep } from './steps.js';
 import {
   archiveNode,
   changeItemType,
-  demoteTopic,
   editNode,
   emptyTrash,
   mergeNodes,
@@ -139,7 +139,7 @@ export const STATES: Record<string, (s: State) => void> = {
     emptyTrash(s.f.db, s.f.ctx);
   },
   thoughtResolved: (s) => void resolveAsSame(s.f.db, s.f.ctx, { thoughtId: s.thought, nodeId: s.f.items.plumber }),
-  thoughtArchived: (s) => void archiveThought(s.f.db, s.f.ctx, { thoughtId: s.thought }),
+  thoughtTrashed: (s) => void trashThought(s.f.db, s.f.ctx, { thoughtId: s.thought }),
   thoughtDeleted: (s) => {
     resolveAsSame(s.f.db, s.f.ctx, { thoughtId: s.thought, nodeId: s.f.items.plumber });
     remove(s.f, s.f.items.plumber);

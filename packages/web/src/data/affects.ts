@@ -20,9 +20,11 @@ const READS = {
   getNodes: true,
   listByType: true,
   listTrash: true,
+  listTrashedThoughts: true,
   listRemovedSteps: true,
   listProjects: true,
   search: true,
+  searchPage: true,
   getWarnings: true,
   listInbox: true,
   getThought: true,
@@ -65,6 +67,8 @@ export const HISTORY_READS: readonly ReadName[] = [
   'getNode',
   // What was added, finished, and done by agents, by the time of each event.
   'listChangesBetween',
+  // When each thought was put in the trash is read from the log.
+  'listTrashedThoughts',
   // A dropped change is taken back out of the rows in a rebase, and its record names who it lost to from the log.
   'listDropped',
 ];
@@ -86,6 +90,7 @@ const NODE_READS: readonly ReadName[] = [
   'listRemovedSteps',
   'listProjects',
   'search',
+  'searchPage',
   'getWarnings',
   'findMatches',
   'findInboxMatches',
@@ -114,15 +119,16 @@ export const ENTITY_READS: Readonly<Record<TableName | 'devices', readonly ReadN
   // A period's dates are the window of everything scheduled to it.
   periods: [...NODE_READS, 'listPeriods'],
   // Step counts in the tree, the checklist in the detail, and step titles in search and scrub.
-  steps: ['getAreaTree', 'getNode', 'getNodes', 'search', 'findScrubTargets', 'listTrash', 'listRemovedSteps', 'getList', 'getWarnings'],
-  thoughts: ['listInbox', 'getThought', 'getNode', 'search', 'findMatches', 'findInboxMatches', 'findScrubTargets', 'getWarnings'],
+  steps: ['getAreaTree', 'getNode', 'getNodes', 'search', 'searchPage', 'findScrubTargets', 'listTrash', 'listRemovedSteps', 'getList', 'getWarnings'],
+  // The trash lists the thoughts in it, with when each was put there.
+  thoughts: ['listInbox', 'listTrashedThoughts', 'getThought', 'getNode', 'search', 'searchPage', 'findMatches', 'findInboxMatches', 'findScrubTargets', 'getWarnings'],
   // Every node read carries a routine's last-done date (`NodeView.lastDoneAt`).
   routine_log: NODE_READS,
   lists: ['listLists', 'getList', 'getDoNext', 'getNode', 'findScrubTargets'],
   // Do next is a list: its entries are these rows, and its candidates leave out what is on it.
   list_entries: ['getList', 'getDoNext', 'getNode', 'listLists', 'findScrubTargets'],
-  // Links feed the detail, rule lists ("everything linked to"), and the duplicate and routine warnings.
-  links: ['getNode', 'getList', 'getWarnings', 'findScrubTargets'],
+  // Links feed the detail, the area page (its own and its topics'), rule lists ("everything linked to"), and the duplicate and routine warnings.
+  links: ['getNode', 'getAreaTree', 'getList', 'getWarnings', 'findScrubTargets'],
   attachments: ['getNode', 'getThought', 'findScrubTargets'],
   batches: ['listVisibleBatches', 'getBatch'],
   aliases: ['listAliases', 'findMatches', 'findInboxMatches', 'findScrubTargets'],

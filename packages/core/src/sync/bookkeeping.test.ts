@@ -290,7 +290,7 @@ describe('server bookkeeping', () => {
     expect(scrub).toMatchObject({ userOnly: true, refs: { thoughts: ['thoughtId'] } });
     expect([...(scrub?.idPaths ?? [])].sort()).toEqual(['also.id', 'also.listId', 'also.nodeId', 'thoughtId']);
     expect(Object.keys(scrub?.unchecked ?? {}).sort()).toEqual(['also.id', 'also.listId', 'also.nodeId']);
-    expect(inputIdPaths(operations.emptyTrash.input).sort()).toEqual(['nodeIds', 'stepIds']);
+    expect(inputIdPaths(operations.emptyTrash.input).sort()).toEqual(['nodeIds', 'stepIds', 'thoughtIds']);
     expect(access.find((entry) => entry.name === 'emptyTrash')).toMatchObject({ userOnly: true });
   });
 });

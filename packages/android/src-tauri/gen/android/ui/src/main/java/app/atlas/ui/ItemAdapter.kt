@@ -48,16 +48,13 @@ internal sealed interface ItemOver {
     /** An area or a topic goes down a level, into a place the user chooses. `blocked`: what it holds stands in the way. */
     data class Demote(val nodeId: String, val title: String, val kind: String, val effects: String, val blocked: Boolean = false, val picked: Set<String> = emptySet(), override val problem: String? = null) : ItemOver
 
-    /** The name of an area or a topic. */
-    data class Rename(val nodeId: String, val kind: String, val before: String, val now: String = before, override val problem: String? = null, val sent: Boolean = false) : ItemOver
     data class Erase(val originals: List<Original>, val chosen: String?, val checked: Set<String> = emptySet(), override val problem: String? = null) : ItemOver
 }
 
 /** What a form keeps of itself while it is not saved: under which name, and what. Null for one in which nothing is typed. */
 private fun ItemOver.typed(): Pair<String, Map<String, String>>? = when (this) {
-    is ItemOver.Edit -> FormKey.edit(nodeId) to typedIn(before, now, sent)
+    is ItemOver.Edit -> (if (type == "area" || type == "topic") FormKey.rename(nodeId) else FormKey.edit(nodeId)) to typedIn(before, now, sent)
     is ItemOver.Wording -> FormKey.words(thoughtId) to typedIn(mapOf(WORDS to before), mapOf(WORDS to now), names(sent, WORDS))
-    is ItemOver.Rename -> FormKey.rename(nodeId) to typedIn(mapOf(NAME to before), mapOf(NAME to now), names(sent, NAME))
     is ItemOver.Waiting -> FormKey.waiting(nodeId) to typedIn(mapOf(REASON to ""), mapOf(REASON to reason))
     is ItemOver.NewPeriod -> FormKey.periodFor(nodeId) to typedIn(periodValues("", null, null), now)
     is ItemOver.AddLink -> FormKey.link(nodeId) to if (text == "") emptyMap() else linkValues(kind, text)
@@ -68,7 +65,6 @@ private fun names(sent: Boolean, name: String) = if (sent) setOf(name) else empt
 private fun ItemOver.sentNames() = when (this) {
     is ItemOver.Edit -> sent
     is ItemOver.Wording -> names(sent, WORDS)
-    is ItemOver.Rename -> names(sent, NAME)
     else -> emptySet()
 }
 
@@ -76,7 +72,6 @@ private fun ItemOver.sentNames() = when (this) {
 private fun ItemOver.with(draft: FormDraft): ItemOver = when (this) {
     is ItemOver.Edit -> copy(now = before + draft.values.filterKeys { it in before }, sent = draft.sent.intersect(before.keys), problem = draft.problem)
     is ItemOver.Wording -> copy(now = draft.values[WORDS] ?: before, sent = WORDS in draft.sent, problem = draft.problem)
-    is ItemOver.Rename -> copy(now = draft.values[NAME] ?: before, sent = NAME in draft.sent, problem = draft.problem)
     is ItemOver.Waiting -> copy(reason = draft.values[REASON].orEmpty(), problem = draft.problem)
     is ItemOver.NewPeriod -> copy(now = now + draft.values, problem = draft.problem)
     is ItemOver.AddLink -> copy(kind = LinkKind.entries.find { it.name == draft.values[LINK_KIND] } ?: kind, text = draft.values[LINK_TEXT].orEmpty(), problem = draft.problem)
@@ -142,7 +137,7 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
     private data class ThoughtReads(val rows: View<RowContext>, val thought: ReadState<Thought>, val events: ReadState<List<ItemEvent>>, val batches: Map<String, ItemBatchRead>)
 
     private fun thought(id: String): Flow<View<ItemShown>> {
-        val events = atlas.reads.watch(ItemQueries.thoughtHistory(id))
+        val events = atlas.reads.historyPages { ItemQueries.thoughtHistory(id, it) }
         return combine(atlas.rows, atlas.reads.watch(ItemQueries.thought(id)), events, atlas.reads.batchesOf(events.map { it.data }), ::ThoughtReads).shaped { (rows, thought, events, batches) ->
             withRows(rows, thought, events) { thoughtOf(thought.data!!, events.data!!, batches, it.format) }
         }
@@ -299,7 +294,7 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
     /** The sheets asked for from elsewhere: an area's or a topic's settings, or a row on Do next. What they say of it is read first. */
     fun ask(id: String, action: NodeAction) = opening(id) { node ->
         when (action) {
-            NodeAction.Edit -> ItemOver.Rename(id, node.kind, node.title)
+            NodeAction.Edit -> ItemOver.Edit(id, node.kind, emptyList(), mapOf(NAME to node.title, NOTES to node.body.orEmpty()))
             NodeAction.Merge -> ItemOver.Merge(id, node.title, node.kind)
             NodeAction.Wait -> ItemOver.Waiting(id)
             NodeAction.AddLink -> ItemOver.AddLink(id)
@@ -408,13 +403,14 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
     // --------------------------------------------------------------- links
 
     /** `web`: opens an address outside Atlas. A folder, a repository, or a thread is on another machine: there is nothing here to open. */
-    fun follow(item: ItemShown.Item, line: LinkLine, web: (String) -> Unit) {
-        val (link, target) = item.detail.links.outgoing.find { it.link.id == line.id } ?: return
+    fun follow(line: LinkLine, web: (String) -> Unit) {
+        val target = line.target
+        val ref = line.ref.orEmpty()
         when {
             target?.kind == "item" -> atlas.show(Opened.Item(target.id))
             target != null -> go(target.areaId, target.topicId ?: target.id.takeIf { target.kind == "topic" })
-            link.toKind == "url" && isWebAddress(link.toRef) -> try {
-                web(link.toRef.trim())
+            line.kind == "url" && isWebAddress(ref) -> try {
+                web(ref.trim())
             } catch (_: IllegalArgumentException) {
                 atlas.opened.value?.let { refused = it to "No app on this phone opens that address." }
             }
@@ -539,10 +535,6 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
         }
     }
 
-    fun rename(form: ItemOver.Rename, name: String) = save({ form.copy(now = name, problem = it, sent = true) }) {
-        if (name == form.before && !form.sent) null else run("renameNode") { put("nodeId", form.nodeId); put("title", name) }
-    }
-
     fun link(form: ItemOver.AddLink, kind: LinkKind, value: String) {
         val address = value.trim()
         fun tried(problem: String?) = form.copy(kind = kind, text = if (kind == LinkKind.Related) "" else value, problem = problem)
@@ -634,7 +626,7 @@ internal fun ItemSheets(items: Items) {
                     schedule = { items.schedule(shown.node, it) },
                     rhythm = { items.setRhythm(id, it) },
                     doneDate = { items.logDone(id, it) },
-                    follow = { items.follow(shown, it, uris::openUri) },
+                    follow = { items.follow(it, uris::openUri) },
                     unlink = { items.unlink(shown, it) },
                     changeType = { items.changeType(id, it) },
                 ),
@@ -699,8 +691,7 @@ private fun Over(items: Items, over: ItemOver) {
                     items::closeOver) { items.demote(over, it) }
             }
         }
-        is ItemOver.Rename -> EditSheet(EditorState("Rename ${over.kind}", "Save changes", mapOf(NAME to over.now), items.today, problem = over.problem, onDraft = { items.typing(over.copy(now = it.getValue(NAME))) }),
-            items::closeOver, { items.rename(over, it.getValue(NAME)) }, items::cancelOver)
+
         is ItemOver.Erase -> {
             val found = over.chosen?.let { id -> remember(id) { items.traces(id) }.collectAsStateWithLifecycle(null).value }?.takeIf { it.thoughtId == over.chosen }
             // Matches that may be out of date are not offered: what they name could have changed.

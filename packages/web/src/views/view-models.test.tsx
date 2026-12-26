@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { captureThought } from '@atlas/core';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { forgetDevicePreferences, readDevicePreference } from '../data/device.js';
 import { useUndo } from '../data/hooks.js';
+import { facadeError } from '../facade/client.js';
 import { addDays } from '../format/dates.js';
 import { providers, renderView } from '../test/render.js';
 import { createSyncedWorld, createWorld, made, TODAY, type World } from '../test/world.js';
@@ -727,7 +729,7 @@ describe('search', () => {
   it('says what each result is, where it lives, and whether it is archived', async () => {
     const { ids, runtime } = world;
     await runtime.run('editNode', { nodeId: ids.items.brake, body: 'Ask about zephyr pads.' });
-    await runtime.run('archiveThought', { thoughtId: ids.thoughts.askMaria });
+    await runtime.run('trashThought', { thoughtId: ids.thoughts.askMaria });
     const find = async (query: string) => {
       const view = await renderView(runtime, () => useSearchView(query));
       const hits = view.data.hits.map((hit) => ({ kind: hit.kind, label: hit.kindLabel, where: hit.where, archived: hit.archived, to: hit.to, openId: hit.openId }));
@@ -745,14 +747,63 @@ describe('search', () => {
     // An archived item, and an archived area.
     expect(await find('mulch')).toEqual([expect.objectContaining({ label: 'Item · task', where: 'Garden › Spring planting', archived: true })]);
     expect((await find('flat')).find((hit) => hit.label === 'Area')).toMatchObject({ archived: true });
-    // An original thought filed under an item, a thought in the Inbox, and one archived out of it.
+    // An original thought filed under an item, and a thought in the Inbox. One in the trash is not found.
     expect((await find('splitter')).filter((hit) => hit.kind === 'thought')[0]).toMatchObject({ label: 'Original thought', where: 'Garden › To buy › Buy a hose splitter', archived: false, openId: ids.items.hoseSplitter });
     expect(await find('bell')).toEqual([{ kind: 'thought', label: 'Thought', where: 'Inbox', archived: false, to: { route: { name: 'inbox' }, selected: ids.thoughts.bikeBell }, openId: ids.thoughts.bikeBell }]);
-    expect(await find('folders')).toEqual([expect.objectContaining({ kind: 'thought', label: 'Thought', where: 'Unfiled', archived: true, openId: ids.thoughts.askMaria })]);
+    expect(await find('folders')).toEqual([]);
 
     const view = await renderView(runtime, () => useSearchView('tire'));
     expect(view.data.keys).toEqual(view.data.hits.map((hit) => hit.key));
+    expect(view.data).toMatchObject({ total: view.data.hits.length, hasMore: false });
   });
+
+  it('reaches every result, a page at a time, below the ones listed, and starts again for other words', async () => {
+    const { ids, runtime } = world;
+    for (let i = 1; i <= 70; i++) await runtime.run('createItem', { topicId: ids.topics.schedule, title: `Zebra ${i}` });
+    const seen: (readonly string[] | null)[] = [];
+    let query = 'zebra';
+    const view = await renderView(runtime, () => {
+      const now = useSearchView(query);
+      seen.push(now.data?.keys ?? null);
+      return now;
+    });
+    const first = view.data.keys;
+    expect(first).toHaveLength(30);
+    expect(view.data).toMatchObject({ total: 70, hasMore: true });
+
+    seen.length = 0;
+    // A page that cannot be read leaves what is listed, and is read when asked for again.
+    const read = world.facade.readByName.bind(world.facade);
+    let failing = true;
+    world.facade.readByName = (name, input) => (failing && name === 'searchPage' ? Promise.reject(facadeError('internal', 'No.')) : read(name, input));
+    await view.act((actions) => actions.loadMore());
+    expect(view.view.error?.code).toBe('internal');
+    expect(view.data.keys).toEqual(first);
+    failing = false;
+    // Pressed twice in one tick, it is one page.
+    await view.act((actions) => {
+      actions.loadMore();
+      actions.loadMore();
+    });
+    await view.until((data) => data.hits.length > 30);
+    expect(view.view.error).toBeNull();
+    expect(view.data.hits).toHaveLength(60);
+    const second = view.data.keys;
+    await view.act((actions) => actions.loadMore());
+    await view.until((data) => !data.hasMore);
+    expect(new Set(view.data.keys).size).toBe(70);
+    // At no moment did what was listed go away or change its order.
+    for (const keys of seen) expect(keys?.slice(0, 30)).toEqual(first);
+    expect(view.data.keys.slice(0, 60)).toEqual(second);
+
+    query = 'tire';
+    view.rendered.rerender();
+    await waitFor(() => expect(view.data.query).toBe('tire'));
+    query = 'zebra';
+    view.rendered.rerender();
+    await waitFor(() => expect(view.data.query).toBe('zebra'));
+    expect(view.data.keys).toEqual(first);
+  }, 30_000);
 });
 
 // --------------------------------------------------------------- 9. people
@@ -788,6 +839,20 @@ describe('people', () => {
     const notPerson = renderHook(() => usePeopleView(ids.items.brake), { wrapper: providers(runtime) });
     await waitFor(() => expect(notPerson.result.current.status).toBe('error'));
   });
+
+  it('lists everything that only names the person, however much there is, and all of it at once', async () => {
+    const { ids, runtime } = world;
+    for (let i = 1; i <= 205; i++) await runtime.run('createItem', { topicId: ids.topics.schedule, title: `Ask Maria ${i}`, itemType: 'task' });
+    const lengths = new Set<number>();
+    const view = await renderView(runtime, () => {
+      const now = usePeopleView(ids.items.maria);
+      if (now.data !== null) lengths.add(now.data.open.length);
+      return now;
+    });
+    expect(view.data.open.filter((row) => row.title.startsWith('Ask Maria'))).toHaveLength(205);
+    // Never a part of the list first, which the rest would then move.
+    expect(lengths.size).toBe(1);
+  }, 30_000);
 });
 
 // ----------------------------------------------------------------- 10. undo
@@ -1020,8 +1085,8 @@ describe('the inbox and a thought\'s panel', () => {
     await view.act((actions) => actions.setPrivate(ids.thoughts.bikeBell, true));
     expect(view.data).toMatchObject({ thought: { text: 'new brass bell for the bike', private: true }, agentsCanRead: false });
     expect(view.data.history.map((entry) => entry.label)).toEqual(['Changed a thought\'s privacy', 'Edited a thought', 'Captured a thought']);
-    await view.act((actions) => actions.archive(ids.thoughts.bikeBell));
-    expect(view.data.heading).toBe('Archived thought');
+    await view.act((actions) => actions.trash(ids.thoughts.bikeBell));
+    expect(view.data.heading).toBe('Trashed thought');
     await view.act((actions) => actions.scrub(ids.thoughts.bikeBell));
     expect(view.data).toMatchObject({ canEdit: false, canErase: false, thought: { scrubbed: true } });
 
@@ -1029,6 +1094,29 @@ describe('the inbox and a thought\'s panel', () => {
     await runtime.run('resolveAsSame', { thoughtId: ids.thoughts.seedsAgain, nodeId: ids.items.tomatoSeeds });
     const filed = await renderView(runtime, () => useThoughtView(ids.thoughts.seedsAgain));
     expect(filed.data).toMatchObject({ heading: 'Original thought', filedUnder: { id: ids.items.tomatoSeeds } });
+  });
+
+  it('gives all of a long history, the newest edit first and the capture last', async () => {
+    const synced = await createSyncedWorld();
+    try {
+      const { runtime, server } = synced;
+      // Made on another device, and sent here by the server: that many changes waiting to be sent from here would only slow the test.
+      const { id } = captureThought(server.db, { actor: 'user', now: server.now() }, { text: 'wording 0', matchLimit: 0 }).thought;
+      for (let i = 1; i <= 510; i++) server.runDirect('editThought', { thoughtId: id, text: `wording ${i}` });
+      await synced.settle();
+      const view = await renderView(runtime, () => useThoughtView(id));
+      expect(view.data.history).toHaveLength(511);
+      expect(view.data.history[0]?.wording).toMatchObject([{ before: 'wording 509', after: 'wording 510' }]);
+      expect(view.data.history.at(-1)?.label).toBe('Captured a thought');
+      // When it was erased is among its newest events, here and in the Inbox.
+      await view.act((actions) => actions.scrub(id));
+      expect(view.data.thought).toMatchObject({ scrubbed: true });
+      expect(view.data.thought.scrubbedAt).not.toBeNull();
+      const inbox = await renderView(runtime, () => useInboxView());
+      await inbox.until((data) => data.thoughts[0]?.scrubbedAt != null);
+    } finally {
+      synced.close();
+    }
   });
 
   it('tells a selected node from a selected thought', async () => {

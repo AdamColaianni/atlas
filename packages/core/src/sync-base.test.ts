@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import { captureThought, editThought, noteThoughtIn, resolveAsNew, resolveAsPart } from './capture.js';
+import { captureThought, editThought, noteThoughtIn, resolveAsNew, resolveAsSame, returnThoughtToInbox, trashThought } from './capture.js';
 import { latestEventSeq, mutate, selectRow, selectRows } from './events.js';
 import { buildFixture, ruleCode, type Fixture } from './fixtures.js';
 import { ulid } from './ids.js';
-import { getThought, listInbox } from './queries.js';
+import { addStep, resolveAsPart } from './made-before.js';
+import { getThought, listInbox, listTrashedThoughts } from './queries.js';
 import { ERASED_NOTICE, KEPT_NOTICE, SCRUBBED_MARK, scrubThought } from './scrub.js';
-import { addStep, editStep, removeStep, restoreStep } from './steps.js';
+import { editStep, removeStep, restoreStep } from './steps.js';
 import { applyForSync, staleAfterScrub, staleAnswerFor, type SyncResult } from './sync-policy.js';
 import { forgetKeptOperation, listKeptOperations, recordSyncOp } from './sync/state.js';
-import { EMPTIED_FILED_NOTE, EMPTIED_NOTE_KEPT } from './trash-unseen.js';
+import { EMPTIED_FILED_NOTE, EMPTIED_NOTE, EMPTIED_NOTE_KEPT, EMPTIED_THOUGHT_NOTE } from './trash-unseen.js';
 import { createItem, editNode, emptyTrash, moveNode, renameNode, restoreNode, trashNode } from './tree.js';
 import type { OperationContext } from './types.js';
 
@@ -476,6 +477,98 @@ describe('emptying the trash: what the device never saw there', () => {
     applyForSync(g.db, { actor: 'user', opId: ulid() }, 'resolveAsPart', { thoughtId: other, nodeId: g.items.plumber, as: 'step', title: 'TYPEDSTEP title' });
     emptyTrash(g.db, g.ctx);
     expect(getThought(g.db, other).note).toBe(SCRUBBED_MARK);
+  });
+});
+
+describe('emptying the trash of thoughts', () => {
+  const there = (f: Fixture, id: string): boolean => selectRow(f.db, `SELECT 1 AS found FROM thoughts WHERE id = :id`, { id }) !== undefined;
+
+  test('one the device saw in the trash goes with its text; one trashed, or trashed again, unseen stays, named or not', () => {
+    const f = withDevice();
+    const [seen, again, late] = ['SEENWORDS', 'AGAINWORDS', 'LATEWORDS'].map((text) => captureThought(f.db, f.ctx, { text }).thought.id) as [string, string, string];
+    for (const thoughtId of [seen, again]) trashThought(f.db, f.ctx, { thoughtId });
+    const base = latestEventSeq(f.db);
+    returnThoughtToInbox(f.db, f.ctx, { thoughtId: again });
+    trashThought(f.db, f.ctx, { thoughtId: again });
+    trashThought(f.db, f.ctx, { thoughtId: late });
+    expect(own(f, base, 'emptyTrash', { nodeIds: [], stepIds: [], thoughtIds: [again, late] })).toMatchObject({ result: { thoughtsDeleted: 0 } });
+    expect(own(f, base, 'emptyTrash', {})).toMatchObject({ outcome: 'applied', result: { thoughtsDeleted: 1, sentToInbox: 0 } });
+    expect(there(f, seen)).toBe(false);
+    expect(holding(f, 'SEENWORDS')).toEqual([]);
+    expect(listTrashedThoughts(f.db).map((row) => row.id).sort()).toEqual([again, late].sort());
+    // Once the device has seen them there, they go.
+    expect(own(f, latestEventSeq(f.db), 'emptyTrash', {})).toMatchObject({ result: { thoughtsDeleted: 2 } });
+  });
+
+  test('one another device took back to the Inbox, or placed, is not deleted', () => {
+    const f = withDevice();
+    const [returned, placed] = ['taken back', 'placed after all'].map((text) => captureThought(f.db, f.ctx, { text }).thought.id) as [string, string];
+    for (const thoughtId of [returned, placed]) trashThought(f.db, f.ctx, { thoughtId });
+    const base = latestEventSeq(f.db);
+    for (const thoughtId of [returned, placed]) returnThoughtToInbox(f.db, f.ctx, { thoughtId });
+    resolveAsNew(f.db, f.ctx, { thoughtId: placed, as: { kind: 'item', topicId: f.topics.boatUpkeep } });
+    expect(own(f, base, 'emptyTrash', { thoughtIds: [returned, placed] })).toMatchObject({ result: { thoughtsDeleted: 0 } });
+    expect(getThought(f.db, returned).status).toBe('inbox');
+    expect(getThought(f.db, placed).status).toBe('resolved');
+  });
+
+  test('a wording and a note added to a trashed thought unseen go to the Inbox before it is deleted, as private as it was', () => {
+    for (const privacy of [undefined, 'none'] as const) {
+      const f = withDevice();
+      // A thought standing in for an item whose topic was gone: what is typed for the item later joins its note.
+      const standIn = ulid();
+      f.db.exec(`INSERT INTO thoughts (id, text, captured_at, source, status, privacy, note) VALUES
+        ('${standIn}', 'WORDS', '2024-10-01T10:00:00.000Z', 'app', 'inbox', ${privacy === undefined ? 'NULL' : `'none'`}, 'An older note the device saw.')`);
+      trashThought(f.db, f.ctx, { thoughtId: standIn });
+      const base = latestEventSeq(f.db);
+      const later = (name: string, input: unknown): SyncResult => applyForSync(f.db, { actor: 'user', opId: ulid() }, name, input);
+      expect(later('renameNode', { nodeId: standIn, title: 'TYPEDTITLE one' }).outcome).toBe('redirected');
+      expect(later('editNode', { nodeId: standIn, body: 'TYPEDBODY two' }).outcome).toBe('redirected');
+      expect(getThought(f.db, standIn)).toMatchObject({ status: 'trashed', note: expect.stringContaining('TYPEDBODY two') });
+      editThought(f.db, f.ctx, { thoughtId: standIn, text: 'WORDING anew' });
+
+      expect(own(f, base, 'emptyTrash', { nodeIds: [], stepIds: [], thoughtIds: [standIn] })).toMatchObject({
+        result: { thoughtsDeleted: 1, sentToInbox: 2 },
+      });
+      expect(there(f, standIn)).toBe(false);
+      const inbox = listInbox(f.db);
+      expect(inbox.map((row) => row.privacy)).toEqual([privacy ?? null, privacy ?? null]);
+      expect(inbox.map((row) => row.text)).toContain('WORDING anew');
+      const note = inbox.find((row) => row.text !== 'WORDING anew');
+      expect(note?.text).toContain('TYPEDTITLE one');
+      expect(note?.text).toContain('TYPEDBODY two');
+      // The thought itself was in the trash, and the notes say so.
+      expect(inbox.map((row) => row.note).sort()).toEqual([`A new wording for a thought.\n${EMPTIED_THOUGHT_NOTE}`, `A note on a thought.\n${EMPTIED_THOUGHT_NOTE}`]);
+      // What the device had seen is gone.
+      expect(holding(f, 'An older note the device saw')).toEqual([]);
+    }
+  });
+
+  test('a rescued note does not bring back the address of a place emptied with it', () => {
+    const f = withDevice();
+    trashNode(f.db, f.ctx, { nodeId: f.items.plumber });
+    const thought = captureThought(f.db, f.ctx, { text: 'a loose thought' }).thought.id;
+    const base = latestEventSeq(f.db);
+    // Unseen: filing it under the trashed item is refused and noted. Then the emptying device's own trashing of it lands.
+    applyForSync(f.db, { actor: 'user', opId: ulid() }, 'resolveAsPart', { thoughtId: thought, nodeId: f.items.plumber, as: 'step', title: 'TYPEDSTEP title' });
+    expect(getThought(f.db, thought).note).toContain('Book the plumber');
+    expect(own(f, base, 'trashThought', { thoughtId: thought }).outcome).toBe('applied');
+    expect(own(f, base, 'emptyTrash', { nodeIds: [f.items.plumber], thoughtIds: [thought] })).toMatchObject({ result: { sentToInbox: 1 } });
+    expect(listInbox(f.db).map((row) => row.text)).toEqual([expect.stringContaining('TYPEDSTEP title')]);
+    expect(holding(f, 'Book the plumber')).toEqual([]);
+  });
+});
+
+describe('the note on what was added to a thought that goes', () => {
+  test('says the thought was under something in the trash when it was filed there', () => {
+    const f = withDevice();
+    const thought = captureThought(f.db, f.ctx, { text: 'first wording' }).thought.id;
+    resolveAsSame(f.db, f.ctx, { thoughtId: thought, nodeId: f.items.plumber });
+    trashNode(f.db, f.ctx, { nodeId: f.items.plumber });
+    const base = latestEventSeq(f.db);
+    editThought(f.db, f.ctx, { thoughtId: thought, text: 'WORDING anew' });
+    own(f, base, 'emptyTrash', { nodeIds: [f.items.plumber] });
+    expect(listInbox(f.db).map((row) => [row.text, row.note])).toEqual([['WORDING anew', `A new wording for a thought.\n${EMPTIED_NOTE}`]]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { resolveClock } from './clock.js';
 import { DO_NEXT_LIST_ID } from './database.js';
-import { PENDING_SEQ_BASE, getRow, isTableName, keyOf, selectRow, selectRows, type AtlasDb } from './events.js';
+import { PENDING_SEQ_BASE, TRASHED_THOUGHT, getRow, isTableName, keyOf, selectRow, selectRows, type AtlasDb } from './events.js';
 import type { OperationName } from './operations.js';
 import { RESERVED_FIELD_KEYS, resolveNodeId } from './rows.js';
 import type { ParsedInput } from './sync-text.js';
@@ -96,7 +96,7 @@ function linked(db: AtlasDb, from: string, toKind: string, toRef: string, label:
 /**
  * Whether everything an operation changed is as it was before it: undone on
  * the other device too, or never applied by the server at all. A thought
- * whose capture was undone is archived, not removed, as undo itself does.
+ * whose capture was undone is in the trash, not removed, as undo itself does.
  */
 function takenBack(db: AtlasDb, opId: string): boolean {
   const events = selectRows(db, `SELECT entity, before, after FROM events WHERE op_id = :op AND seq < :pending ORDER BY seq`, {
@@ -122,7 +122,7 @@ function takenBack(db: AtlasDb, opId: string): boolean {
     const now = getRow(db, table, keyOf(table, row));
     if (before === null) {
       if (now === undefined) continue;
-      if (table === 'thoughts' && now['status'] === 'archived' && now['node_id'] === null) continue;
+      if (table === 'thoughts' && now['status'] === TRASHED_THOUGHT && now['node_id'] === null) continue;
       return false;
     }
     if (now === undefined) return false;
@@ -145,7 +145,7 @@ export const asAskedOf: { readonly [N in OperationName]: AsAsked<N> } = {
   resolveAsPart: { never: 'It made a step or a note, which another resolution of the same thought did not.' },
   resolveAsRelated: { never: NEW },
   resolveAsNew: { never: NEW },
-  archiveThought: 'policy',
+  trashThought: 'policy',
   setThoughtPrivacy: ({ db, input }) => {
     const row = getRow(db, 'thoughts', { id: input.thoughtId });
     return row !== undefined && row['privacy'] === input.privacy;
@@ -214,11 +214,12 @@ export const asAskedOf: { readonly [N in OperationName]: AsAsked<N> } = {
   // Removed for good is more than the trash asks for.
   trashNode: ({ db, input }) => gone(db, input.nodeId) || own(db, input.nodeId)?.['trashed_at'] != null,
   emptyTrash: ({ db, input }) => {
-    if (input.nodeIds === undefined && input.stepIds === undefined) {
-      const left = `SELECT 1 AS found FROM nodes WHERE trashed_at IS NOT NULL UNION ALL SELECT 1 FROM steps WHERE removed_at IS NOT NULL LIMIT 1`;
+    if (input.nodeIds === undefined && input.stepIds === undefined && input.thoughtIds === undefined) {
+      const left = `SELECT 1 AS found FROM nodes WHERE trashed_at IS NOT NULL UNION ALL SELECT 1 FROM steps WHERE removed_at IS NOT NULL
+        UNION ALL SELECT 1 FROM thoughts WHERE status = '${TRASHED_THOUGHT}' LIMIT 1`;
       return selectRow(db, left) === undefined;
     }
-    return (input.nodeIds ?? []).every((id) => gone(db, id)) && (input.stepIds ?? []).every((id) => gone(db, id));
+    return [...(input.nodeIds ?? []), ...(input.stepIds ?? []), ...(input.thoughtIds ?? [])].every((id) => gone(db, id));
   },
   // Steps
   addStep: { never: NEW },
@@ -254,6 +255,7 @@ export const asAskedOf: { readonly [N in OperationName]: AsAsked<N> } = {
     );
   },
   archivePeriod: 'policy',
+  restorePeriod: 'policy',
   carryPeriod: ({ db, input }) =>
     input.nodeIds !== undefined
       ? input.nodeIds.every((id) => own(db, id)?.['period_id'] === input.toPeriodId)

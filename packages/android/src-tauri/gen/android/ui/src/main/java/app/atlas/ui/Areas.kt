@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -164,9 +165,9 @@ internal fun AreasScreen(state: AreasState, actions: AreaActions) {
 }
 
 @Composable
-internal fun OrderLine(id: String, title: String, index: Int, size: Int, shift: (String, Int) -> Unit) {
+internal fun OrderLine(id: String, title: String, index: Int, size: Int, shift: (String, Int) -> Unit, entry: Row? = null) {
     Line(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 12.dp, end = 4.dp), 0) {
-        Words(title, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) { Words(title); if (entry != null) EntryNote(entry) }
         if (index > 0) TapIcon(Mark.Up, "Move $title up") { shift(id, -1) } else Space(44)
         if (index < size - 1) TapIcon(Mark.Down, "Move $title down") { shift(id, 1) } else Space(44)
     }
@@ -179,7 +180,11 @@ data class TopicState(
     val waiting: String? = null, val archive: List<Row> = emptyList(),
     val originals: List<Original> = emptyList(), val history: List<HistoryLine> = emptyList(),
     val finishOffer: ((Boolean) -> Unit)? = null,
+    val notes: String? = null,
     val loadingSources: Boolean = false,
+    val fields: List<Pair<String, String>> = emptyList(),
+    val merged: List<MergedLine> = emptyList(),
+    val routineLog: List<String> = emptyList(),
 )
 data class AreaState(
     val id: String, val title: String, val description: String, val kind: String, val reference: Boolean,
@@ -187,8 +192,12 @@ data class AreaState(
     val expanded: Boolean = false, val selection: Set<String>? = null, val reordering: Boolean = false,
     val pinned: List<EntryLine> = emptyList(), val crowded: Boolean = false,
     val originals: List<Original> = emptyList(), val history: List<HistoryLine> = emptyList(),
+    val links: List<LinkLine> = emptyList(),
     val visitTopicId: String? = null, val openTopicSettings: Boolean = true,
     val loadingSources: Boolean = false,
+    val fields: List<Pair<String, String>> = emptyList(),
+    val merged: List<MergedLine> = emptyList(),
+    val routineLog: List<String> = emptyList(),
 )
 enum class BulkAction { Schedule, Move, List, Archive, Delete }
 data class SelectionActions(val select: (Boolean) -> Unit, val pick: (String) -> Unit, val bulk: (BulkAction) -> Unit)
@@ -234,7 +243,7 @@ internal fun PickLine(row: Row, selected: Boolean, pick: (String) -> Unit) {
             if (selected) Glyph(Mark.Check, colors.acc, 21)
         }
         PrivacyMark(row.locked != null)
-        Column { Words(row.title, weight = 500); Words(row.home, 13, colors.mute) }
+        Column { Words(row.title, weight = 500); Words(row.home, 13, colors.mute); EntryNote(row) }
     }
 }
 
@@ -253,17 +262,25 @@ internal fun ProjectOffer(title: String, answer: (Boolean) -> Unit) {
 
 @Composable
 private fun SettingsSources(
-    loading: Boolean, originals: List<Original>, history: List<HistoryLine>, actions: AreaPageActions,
-    links: @Composable () -> Unit = {},
+    originals: List<Original>, history: List<HistoryLine>, actions: AreaPageActions,
+    merged: List<MergedLine>, id: String, routineLog: List<String>, loading: Boolean,
 ) {
-    // When settings open ahead of the separate history read, give that read its own
-    // scroll space until settings close. Already populated sections keep the page scroll.
-    val reserve = remember { loading }
-    Column(if (reserve) Modifier.fillMaxWidth().height(228.dp).verticalScroll(rememberScrollState()) else Modifier) {
-        links()
-        if (loading) Empty("Loading history…")
-        else if (originals.isNotEmpty() || history.isNotEmpty()) Sources(originals, history, actions.editWords, actions.undoBatch)
+    // Only an early open needs a reserved row. Keep its height even if the
+    // lazy list recycles this item. Only a tap can expand it into records.
+    var reveal by rememberSaveable(id) { mutableStateOf(!loading) }
+    if (!reveal) {
+        val row = Modifier.height(48.dp)
+        when {
+            loading -> Box(row, contentAlignment = Alignment.CenterStart) { Words("Loading history…", 14, colors.mute) }
+            history.isEmpty() && originals.isEmpty() && merged.isEmpty() && routineLog.isEmpty() ->
+                Box(row, contentAlignment = Alignment.CenterStart) { Words("No history.", 14, colors.mute) }
+            else -> Link(if (merged.isEmpty()) "Show history" else "Show history and merges", Mark.Down, row) { reveal = true }
+        }
+        return
     }
+    RoutineLog(id, routineLog)
+    if (originals.isNotEmpty() || history.isNotEmpty()) Sources(originals, history, actions.editWords, actions.undoBatch)
+    Merged(merged)
 }
 
 @Composable
@@ -320,6 +337,8 @@ internal fun AreaPage(state: AreaState, actions: AreaPageActions, scroll: LazyLi
                 Link("Open in tree", Mark.Tree, click = actions.tree)
             }
             if (state.description.isNotBlank()) { Space(6); Words(state.description, color = colors.mute) }
+            state.fields.forEach { (key, value) -> Property(key) { Words(value) } }
+            LinkRows(state.links, actions.follow)
             Space(6)
             Line {
                 Wrap(Modifier.weight(1f)) {
@@ -338,7 +357,7 @@ internal fun AreaPage(state: AreaState, actions: AreaPageActions, scroll: LazyLi
                         }
                         Space(8)
                         NodeControls("area", state.archived) { actions.act(state.id, it) }
-                        SettingsSources(state.loadingSources, state.originals, state.history, actions)
+                        SettingsSources(state.originals, state.history, actions, state.merged, state.id, state.routineLog, state.loadingSources)
                     }
                 }
             }
@@ -410,6 +429,10 @@ internal fun AreaPage(state: AreaState, actions: AreaPageActions, scroll: LazyLi
                                     expanded = if (id in expanded) expanded - id else expanded + id
                                 }
                             }
+                            topic.notes?.takeIf { it.isNotBlank() }?.let { Space(6); Words(it) }
+                            topic.fields.forEach { (key, value) -> Property(key) { Words(value) } }
+                            val editLinks = topic.project && topic.schedule != null && id in expanded
+                            if (!editLinks) LinkRows(topic.links, actions.follow)
                             topic.finishOffer?.let { answer ->
                                 Space(10)
                                 ProjectOffer(topic.title, answer)
@@ -427,10 +450,8 @@ internal fun AreaPage(state: AreaState, actions: AreaPageActions, scroll: LazyLi
                                     }
                                     Schedule(topic.schedule) { actions.schedule(id, it) }
                                 }
-                                SettingsSources(topic.loadingSources, topic.originals, topic.history, actions) {
-                                    if (topic.project && topic.schedule != null)
-                                        Links(topic.links, { actions.act(id, NodeAction.AddLink) }, actions.follow, actions.unlink)
-                                }
+                                if (editLinks) Links(topic.links, { actions.act(id, NodeAction.AddLink) }, actions.follow, actions.unlink)
+                                SettingsSources(topic.originals, topic.history, actions, topic.merged, topic.id, topic.routineLog, topic.loadingSources)
                             }
                             if (active.isEmpty() && topic.rows.isNotEmpty()) {
                                 Space(8); Words("See Routines above.", 14, colors.mute)

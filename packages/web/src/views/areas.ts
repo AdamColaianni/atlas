@@ -7,7 +7,7 @@ import { useDropRunner, type DropResult } from '../interaction/use-drop.js';
 import type { Route } from '../routing/routes.js';
 import { useNodeActions, type NodeActions } from './actions.js';
 import { useRowContext } from './context.js';
-import { schedulingOf, type SchedulingData } from './detail.js';
+import { fieldRows, linkRows, schedulingOf, type FieldRow, type LinkRows, type SchedulingData } from './detail.js';
 import { useRoutineStates, type RoutineState } from './routines.js';
 import { missingView, privacyOf, rowOf, viewModel, type NodeRow, type PrivacyValue, type RowContext, type ViewModel } from './shapes.js';
 
@@ -118,8 +118,12 @@ export interface ItemRow extends NodeRow {
 export interface TopicSection {
   readonly id: string;
   readonly title: string;
-  /** The topic's prose, for the polished page. */
+  /** The topic's notes: what was written for it, what an item it was made from held, and what "Part of it" added. */
   readonly prose: string | null;
+  /** The fields a topic made from an item kept (a link's URL, a fact's value). Only those with a value. */
+  readonly fields: readonly FieldRow[];
+  /** The topic's own links, both ways. */
+  readonly links: LinkRows;
   readonly isProject: boolean;
   /** The type a new item gets here unless another is chosen. */
   readonly defaultType: ItemType | null;
@@ -184,6 +188,8 @@ export function topicSection(
     id: entry.topic.id,
     title: entry.topic.title,
     prose: entry.topic.body,
+    fields: fieldRows(entry.topic, context, false),
+    links: linkRows(entry.links, context),
     isProject,
     defaultType: entry.topic.defaultType,
     archived,
@@ -201,7 +207,12 @@ export function topicSection(
 }
 
 export interface AreaPageData {
+  /** Its notes are `area.summary`. */
   readonly area: AreaCard;
+  /** The fields the area kept from when it was a topic made from an item. Only those with a value. */
+  readonly fields: readonly FieldRow[];
+  /** The area's own links, both ways. */
+  readonly links: LinkRows;
   /** Current topics in order. */
   readonly topics: readonly TopicSection[];
   /** Archived topics, for the folded row at the bottom ("Archived · 1"). */
@@ -295,6 +306,8 @@ export function useAreaPage(areaId: string | null): AreaPageView {
       const area = tree.data.area;
       return {
         area: areaCard(tree.data, areaCounts, warnings.data, context),
+        fields: fieldRows(area, context, false),
+        links: linkRows(tree.data.links, context),
         topics,
         archivedTopics: tree.data.archivedTopics.map((topic) => topicSection(topic, context, warnings.data, extra)),
         routines: topics.flatMap((topic) => topic.items.filter((item) => item.itemType === 'routine')),

@@ -1657,6 +1657,27 @@ ALTER TABLE lists ADD COLUMN hidden_from_agents INTEGER NOT NULL DEFAULT 0
   CHECK (hidden_from_agents IN (0, 1) AND (hidden_from_agents = 0 OR area_id IS NULL));
 `;
 
+/**
+ * Version 11. Thoughts go to the trash; the archived state of a thought is
+ * gone.
+ *
+ * No row of `thoughts` changes. `status = 'archived'` was the state of a
+ * thought put away from the Inbox, filed under nothing, and it is now the
+ * stored form of one in the trash (`TRASHED_THOUGHT` in events.ts), so every
+ * thought that was archived is in the trash. The word has to stay: events
+ * already in the log hold it, on the server and on every device, and are
+ * written into rows as they are, undone, and handed back to a restored server.
+ *
+ * What changes is the name of an operation a device had queued. Under its
+ * old name the server would not know it, and the thought would come back to
+ * the Inbox. The version itself matters too: a server at 11 turns away an
+ * app at 10, which would show these thoughts as archived.
+ */
+const thoughtsInTrash = `
+UPDATE sync_pending SET name = 'trashThought' WHERE name = 'archiveThought';
+UPDATE sync_dropped SET name = 'trashThought' WHERE name = 'archiveThought';
+`;
+
 export const migrations: readonly Migration[] = [
   { version: 1, name: 'initial schema', sql: initial },
   { version: 2, name: 'inherited windows and devices', sql: inheritedWindowsAndDevices },
@@ -1668,4 +1689,5 @@ export const migrations: readonly Migration[] = [
   { version: 8, name: 'what a device had seen, and held operations', sql: syncBase },
   { version: 9, name: 'dropped changes', sql: syncDropped },
   { version: 10, name: 'lists hidden from agents', sql: listsHiddenFromAgents },
+  { version: 11, name: 'thoughts in the trash', sql: thoughtsInTrash },
 ];

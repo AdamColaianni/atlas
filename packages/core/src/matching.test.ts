@@ -440,3 +440,20 @@ describe('findInboxMatches: the closest match of every Inbox thought, in one cal
     expect(findInboxMatches(f.db)).toEqual([]);
   });
 });
+
+describe('what cannot be a match takes no place among the candidates', () => {
+  test('hundreds of trashed, hidden, and unfiled things worded the same way leave the one that can be found', () => {
+    const f = buildFixture();
+    for (let n = 0; n < 160; n++) {
+      trashNode(f.db, f.ctx, { nodeId: createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'zebra' }).id });
+      createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'zebra', privacy: 'none' });
+      captureThought(f.db, f.ctx, { text: 'zebra', matchLimit: 0 });
+    }
+    // Longer, so it ranks below every one of them.
+    const live = createItem(f.db, f.ctx, { topicId: f.topics.boatUpkeep, title: 'Paint the zebra crossing by the harbor' });
+    expect(findMatches(f.db, { text: 'zebra' }, { viewer: 'agent' }).map((match) => match.node.id)).toEqual([live.id]);
+    const user = findMatches(f.db, { text: 'zebra', limit: 50 });
+    expect(user).toHaveLength(50);
+    expect(user.every((match) => !match.node.isTrashed)).toBe(true);
+  });
+});

@@ -198,7 +198,12 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
             delay(SOURCES_AFTER_MS)
             emitAll(combine(format, read, batches, ::Triple).mapLatest { (format, read, batches) ->
                 if (format == null) emptyMap()
-                else withContext(Dispatchers.Default) { read.mapValues { (_, one) -> Sourced(one.thoughts.map { originalOf(it, one.history, format) }, historyOf(one.history, batches, format)) } }
+                else withContext(Dispatchers.Default) {
+                    read.filterValues { !it.history.waitingForBatches(batches) }.mapValues { (_, one) ->
+                        Sourced(one.thoughts.map { originalOf(it, one.history, format) }, historyOf(one.history, batches, format, one.mergedFrom),
+                            one.mergedFrom, format.logDays(one.routineLog))
+                    }
+                }
             })
         }
     }.stateIn(reading, SharingStarted.Eagerly, emptyMap())
@@ -487,24 +492,24 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     // ------------------------------------------------------------- links
 
     private fun follow(line: LinkLine, openUri: (String) -> Unit) {
-        val out = links.value.values.flatMap { it.links.outgoing }.find { it.link.id == line.id } ?: return
-        val target = out.target
+        val target = line.target
+        val ref = line.ref.orEmpty()
         when {
             target?.kind == "item" -> atlas.show(Opened.Item(target.id))
             target != null -> ask(AreasAsk.Visit(target.areaId, target.topicId ?: target.id.takeIf { target.kind == "topic" }))
             // Only an address that is safe to open is opened, as on the web. A folder is on another machine: its path is shown.
-            Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(out.link.toRef.trim()) -> try {
-                openUri(out.link.toRef.trim())
+            line.kind == "url" && isWebAddress(ref) -> try {
+                openUri(ref.trim())
             } catch (_: IllegalArgumentException) {
-                atlas.notices.trySend(out.link.toRef) // No app here opens web addresses.
+                atlas.notices.trySend(ref) // No app here opens web addresses.
             }
-            else -> atlas.notices.trySend(out.link.toRef)
+            else -> atlas.notices.trySend(ref)
         }
     }
 
     /** Two related things are linked both ways, so both links go. */
     private fun unlink(id: String) = change(id) {
-        val held = links.value.values.map { it.links }.find { node -> node.outgoing.any { it.link.id == id } }
+        val held = whole.value.state.data?.run { topics + archivedTopics }.orEmpty().map { it.links }.find { node -> node.outgoing.any { it.link.id == id } }
         val out = held?.outgoing?.find { it.link.id == id }?.link
         val twin = if (out?.toKind != "node") null else held.incoming.find { it.link.toKind == "node" && it.link.fromNode == out.toRef }?.link
         atlas.batch("Remove a link", listOfNotNull(id, twin?.id).map { "removeLink" to buildJsonObject { put("linkId", it) } })
@@ -594,7 +599,10 @@ private const val SOURCES_AFTER_MS = 400L
 private val GONE = setOf("not_found", "is_trashed", "wrong_kind")
 
 /** Where an area or a topic came from, and what became of it, ready to show. */
-private class Sourced(val originals: List<Original>, val history: List<HistoryLine>)
+private class Sourced(
+    val originals: List<Original>, val history: List<HistoryLine>, val merged: List<MergedNode>,
+    val routineLog: List<String>,
+)
 
 internal fun <T, R> View<T>.shaped(make: (T) -> R): View<R> = when (this) {
     is View.Loading -> this
@@ -631,15 +639,19 @@ private fun levelOf(area: AreaState, place: AreasPlace): AreasShown {
     return AreasShown.Top(AreasState(emptyMap(), tree), if (topic == null) "tree ${area.id}" else "tree ${topic.id}", if (topic == null) 1 else 2)
 }
 
-/** On coming back to a page, the links, the original thoughts, and the history on it are read again, later than the rest. Those it had stay until then, so nothing under them moves. */
+/** On coming back to a page, the merged nodes, the original thoughts, and the history on it are read again, later than the rest. Those it had stay until then, so nothing under them moves. */
 private fun AreasShown.after(last: AreasShown): AreasShown {
     if (this !is AreasShown.Page || last !is AreasShown.Page || state.id != last.state.id || !state.loadingSources && state.topics.none { it.loadingSources }) return this
     val was = last.state
     val before = was.topics.associateBy { it.id }
-    val own = if (!state.loadingSources || was.loadingSources) state else state.copy(crowded = was.crowded, originals = was.originals, history = was.history, loadingSources = false)
+    val own = if (!state.loadingSources || was.loadingSources) state else state.copy(
+        crowded = was.crowded, merged = was.merged, routineLog = was.routineLog, originals = was.originals,
+        history = was.history, loadingSources = false)
     return AreasShown.Page(own.copy(topics = state.topics.map { topic ->
         val old = before[topic.id]
-        if (old == null || !topic.loadingSources || old.loadingSources) topic else topic.copy(links = old.links, originals = old.originals, history = old.history, loadingSources = false)
+        if (old == null || !topic.loadingSources || old.loadingSources) topic else topic.copy(
+            merged = old.merged, routineLog = old.routineLog, originals = old.originals,
+            history = old.history, loadingSources = false)
     }))
 }
 
@@ -649,6 +661,10 @@ private fun areaOf(whole: WholeArea, context: RowContext, links: Map<String, Wit
         id = area.id,
         title = area.title,
         description = area.body.orEmpty(),
+        fields = context.format.keptFields(area.fields),
+        routineLog = sources[area.id]?.routineLog.orEmpty(),
+        links = whole.links.lines(),
+        merged = context.merged(sources[area.id]?.merged.orEmpty()),
         kind = area.areaKind.orEmpty(),
         reference = area.areaState == "reference",
         privacy = Privacy(area.effectivePrivacy != "none"),
@@ -677,7 +693,11 @@ private fun topicOf(entry: AreaTopic, area: AreaNode, context: RowContext, links
         schedule = if (project && !row.done) scheduleOf(topic, context, links?.anchor, anchors) else null,
         summary = if (project) summaryOf(row) else null,
         archived = topic.archivedAt != null,
-        links = links?.links?.outgoing.orEmpty().map { (link, target) -> LinkLine(link.id, link.label ?: target?.title ?: link.toRef, link.toKind) },
+        links = entry.links.lines(),
+        notes = topic.body,
+        fields = context.format.keptFields(topic.fields, topic = true),
+        routineLog = sources?.routineLog.orEmpty(),
+        merged = context.merged(sources?.merged.orEmpty()),
         waiting = row.waiting,
         archive = entry.archivedItems.map { context.row(it.node) },
         originals = sources?.originals.orEmpty(),

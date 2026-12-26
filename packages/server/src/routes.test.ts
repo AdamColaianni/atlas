@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import * as core from '@atlas/core';
+import { addStep } from '@atlas/core/fixtures';
 import { buildOpenApi } from './openapi.js';
 import { routes } from './routes/index.js';
 import type { RouteDef } from './routes/types.js';
@@ -37,6 +38,46 @@ afterAll(async () => {
   await h.app.close();
 });
 
+describe('what was withdrawn: checklist steps and attachments', () => {
+  test('no request makes, changes, or removes one, for the user or for an agent', async () => {
+    const own = createHarness();
+    try {
+      const { f } = own;
+      const step = addStep(own.db, f.ctx, { itemId: f.items.fenderRopes, title: 'Measure the old ones' }).id;
+      const file = { filename: 'receipt.pdf', mime: 'application/pdf', sha256: 'a'.repeat(64), path: '2026/receipt.pdf' };
+      const rows = (): unknown[] => ['steps', 'attachments'].map((table) => own.db.prepare(`SELECT * FROM ${table}`).all());
+      const before = rows();
+      for (const client of [own.user, own.agent]) {
+        const { id: thoughtId } = (await client.ok<{ thought: { id: string } }>('POST', '/thoughts', { body: { text: 'splice the ends' } })).thought;
+        const requests: [string, string, unknown, number, string][] = [
+          ['POST', `/items/${f.items.fenderRopes}/steps`, { title: 'New' }, 404, 'no_route'],
+          ['PATCH', `/steps/${step}`, { title: 'New' }, 404, 'no_route'],
+          ['POST', `/steps/${step}/tick`, {}, 404, 'no_route'],
+          ['POST', `/steps/${step}/reorder`, { place: 'start' }, 404, 'no_route'],
+          ['DELETE', `/steps/${step}`, undefined, 404, 'no_route'],
+          ['POST', `/steps/${step}/restore`, {}, 404, 'no_route'],
+          ['POST', '/attachments', { nodeId: f.items.fenderRopes, ...file }, 404, 'no_route'],
+          ['POST', '/attachments', { thoughtId, ...file }, 404, 'no_route'],
+          ['POST', `/thoughts/${thoughtId}/resolve/part`, { nodeId: f.items.fenderRopes, as: 'step' }, 400, 'invalid_input'],
+          ['POST', `/topics/${f.topics.houseJobs}/demote`, { intoTopicId: f.topics.workbench }, 409, 'not_simple'],
+          ['POST', `/areas/${f.areas.boat}/demote`, { intoAreaId: f.areas.house }, 409, 'not_simple'],
+        ];
+        for (const [method, url, body, status, code] of requests) {
+          const reply = await client.call(method, url, body === undefined ? {} : { body });
+          expect([method, url, reply.status, errorCode(reply)]).toEqual([method, url, status, code]);
+        }
+        const part = await client.ok<{ node: { body: string }; step: unknown }>('POST', `/thoughts/${thoughtId}/resolve/part`, { body: { nodeId: f.items.plumber } });
+        expect([part.node.body.endsWith('splice the ends'), part.step]).toEqual([true, null]);
+      }
+      expect(rows()).toEqual(before);
+      // The one made before is still read.
+      expect((await own.agent.ok<{ steps: { id: string }[] }>('GET', `/nodes/${f.items.fenderRopes}`)).steps.map((one) => one.id)).toEqual([step]);
+    } finally {
+      await own.app.close();
+    }
+  });
+});
+
 describe('the route list', () => {
   test('no two routes share a method and path, and each names a real core function', () => {
     const keys = routes.map((route) => `${route.method} ${route.path}`);
@@ -60,6 +101,7 @@ describe('the route list', () => {
       matchText: 'a helper',
       withinOneEdit: 'a helper',
       isOperationName: 'sync',
+      currentOperationName: 'sync',
       // Devices are managed at the command line, never over HTTP.
       createDevice: 'cli',
       listDevices: 'cli',
@@ -178,11 +220,20 @@ describe('the route list', () => {
       listDropped: 'device copy only: what this device showed and then took back',
       // Reads the screens make through the facade on a device's own copy; no HTTP route yet.
       listChangesBetween: 'facade read; no route yet',
+      searchPage: 'facade read; over HTTP GET /search takes an offset',
       listRemovedSteps: 'facade read; no route yet',
       listProjects: 'facade read; no route yet',
       listDeviceSummaries: 'facade read; over HTTP a device learns only itself, from GET /me',
       filterVisibleBatches: 'used by the visible batch reads',
       isTableName: 'helper',
+      // Withdrawn. Only sync runs these, for what an earlier version made.
+      addStep: 'withdrawn',
+      editStep: 'withdrawn',
+      tickStep: 'withdrawn',
+      reorderStep: 'withdrawn',
+      removeStep: 'withdrawn',
+      restoreStep: 'withdrawn',
+      addAttachment: 'withdrawn',
     };
     const functions = Object.entries(core)
       .filter(([, value]) => typeof value === 'function')
@@ -229,6 +280,7 @@ describe('the route list', () => {
     expect(search.parameters.filter((parameter) => parameter.name !== undefined).map((parameter) => [parameter.name, parameter.required])).toEqual([
       ['q', true],
       ['limit', false],
+      ['offset', false],
       ['includeTrashed', false],
     ]);
     expect(search.requestBody).toBeUndefined();
@@ -282,22 +334,12 @@ describe('happy paths', () => {
     expect(asItem).toMatchObject({ id: small.id, kind: 'item', parentId: h.f.topics.boatUpkeep });
   });
 
-  test('items and steps', async () => {
+  test('items', async () => {
     const item = await go('POST', '/items', { topicId: h.f.topics.boatChandlery, title: 'Seat cushions' });
     expect(item).toMatchObject({ kind: 'item', itemType: 'task', status: 'open' });
     const tasks = await go<NodeBody[]>('GET', '/items?type=task&includeDone=false');
     expect(tasks.map((node) => node.id)).toContain(item.id);
     expect(await go('PUT', `/items/${item.id}/type`, { itemType: 'idea' })).toMatchObject({ itemType: 'idea', status: null });
-
-    const first = await go('POST', `/items/${h.f.items.refreshVarnish}/steps`, { title: 'Buy a brush' });
-    const second = await go('POST', `/items/${h.f.items.refreshVarnish}/steps`, { title: 'Strip the old varnish' });
-    expect(await go('PATCH', `/steps/${first.id}`, { title: 'Buy a brush and varnish' })).toMatchObject({ title: 'Buy a brush and varnish' });
-    expect((await go<{ doneAt: string | null }>('POST', `/steps/${first.id}/tick`, {})).doneAt).not.toBeNull();
-    await go('POST', `/steps/${second.id}/reorder`, { place: 'start' });
-    expect((await go<{ removedAt: string | null }>('DELETE', `/steps/${second.id}`)).removedAt).not.toBeNull();
-    expect((await go<{ removedAt: string | null }>('POST', `/steps/${second.id}/restore`)).removedAt).toBeNull();
-    const detail = await go<{ steps: { title: string }[] }>('GET', `/nodes/${h.f.items.refreshVarnish}`);
-    expect(detail.steps.map((step) => step.title)).toEqual(['Strip the old varnish', 'Buy a brush and varnish']);
 
     const promoted = await go('POST', `/items/${h.f.items.refreshVarnish}/promote`);
     expect(promoted).toMatchObject({ id: h.f.items.refreshVarnish, kind: 'topic' });
@@ -332,8 +374,50 @@ describe('happy paths', () => {
     expect((await go<NodeBody[]>('GET', '/trash')).map((node) => node.id)).toEqual([id]);
     const history = await go<{ op: string }[]>('GET', `/nodes/${id}/events?limit=500`);
     expect(history.map((event) => event.op)).toEqual(expect.arrayContaining(['node.create', 'node.rename', 'node.move', 'node.done', 'node.trash']));
-    expect(await go<{ nodes: number }>('POST', '/trash/empty')).toMatchObject({ nodes: 2 });
+    expect(await go<{ nodes: number }>('POST', '/trash/empty', { nodeIds: [id] })).toMatchObject({ nodes: 2 });
     expect((await h.user.call('GET', `/nodes/${id}`)).status).toBe(404);
+  });
+
+  test('emptying the trash deletes only what is named, and nothing when nothing is', async () => {
+    const trashed = async (text: string): Promise<string> => {
+      const { id } = (await go<{ thought: { id: string } }>('POST', '/thoughts', { text })).thought;
+      await go('POST', `/thoughts/${id}/trash`);
+      return id;
+    };
+    const [first, second] = [await trashed('a passing musing'), await trashed('another musing')];
+    const items: string[] = [];
+    for (const title of ['An item to delete', 'An item to keep']) {
+      const { id } = await go('POST', '/items', { topicId: h.f.topics.boatChandlery, title });
+      await go('POST', `/nodes/${id}/trash`);
+      items.push(id);
+    }
+    const [doomed, spared] = items as [string, string];
+    const listed = async (): Promise<string[]> => (await go<{ id: string; trashedAt: string }[]>('GET', '/trash/thoughts')).map((thought) => thought.id).sort();
+    expect(await listed()).toEqual([first, second].sort());
+
+    for (const body of [undefined, {}]) {
+      const refused = await h.user.call('POST', '/trash/empty', body === undefined ? {} : { body });
+      expect([refused.status, errorCode(refused)]).toEqual([400, 'invalid_input']);
+    }
+    expect(await listed()).toHaveLength(2);
+    expect(await go<NodeBody[]>('GET', '/trash')).toHaveLength(2);
+
+    expect(await go('POST', '/trash/empty', { nodeIds: [doomed] })).toMatchObject({ nodes: 1, thoughtsDeleted: 0 });
+    expect(await listed()).toHaveLength(2);
+    expect(await go('POST', '/trash/empty', { thoughtIds: [first] })).toMatchObject({ nodes: 0, thoughtsDeleted: 1 });
+    expect(await listed()).toEqual([second]);
+    expect((await go<NodeBody[]>('GET', '/trash')).map((node) => node.id)).toEqual([spared]);
+
+    // An agent reads the same list, less what is private, and can empty nothing, named or not.
+    const kept = await trashed('ZQPRIVATE musing');
+    await go('PUT', `/thoughts/${kept}/privacy`, { privacy: 'none' });
+    const read = await h.agent.call<{ id: string }[]>('GET', '/trash/thoughts');
+    expect([read.status, read.body.map((thought) => thought.id)]).toEqual([200, [second]]);
+    for (const body of [{}, { thoughtIds: [second] }]) {
+      const refused = await h.agent.call('POST', '/trash/empty', { body });
+      expect([refused.status, errorCode(refused)]).toEqual([403, 'forbidden']);
+    }
+    expect(await listed()).toEqual([second, kept].sort());
   });
 
   test('links', async () => {
@@ -377,10 +461,10 @@ describe('happy paths', () => {
       nodeId: h.f.items.mendMarionette,
     });
     expect(resolved).toMatchObject({ node: { repeatCount: 1 }, wasDone: false });
-    const part = await go<{ step: { title: string } }>('POST', `/thoughts/${await capture('print the topology map')}/resolve/part`, {
+    const part = await go<{ node: { body: string }; step: unknown }>('POST', `/thoughts/${await capture('print the topology map')}/resolve/part`, {
       nodeId: h.f.items.mendMarionette,
     });
-    expect(part.step.title).toBe('print the topology map');
+    expect([part.node.body, part.step]).toEqual(['print the topology map', null]);
     const related = await go<{ node: NodeBody }>('POST', `/thoughts/${await capture('ask the prompter about the cues')}/resolve/related`, {
       relatedNodeId: h.f.items.mendMarionette,
     });
@@ -393,16 +477,8 @@ describe('happy paths', () => {
     expect(fresh).toMatchObject({ node: { kind: 'topic', title: 'Passport' }, thought: { resolution: 'new' } });
 
     const stray = await capture('never mind this one');
-    expect(await go('POST', `/thoughts/${stray}/archive`)).toMatchObject({ status: 'archived' });
+    expect(await go('POST', `/thoughts/${stray}/trash`)).toMatchObject({ status: 'trashed' });
     expect(await go('POST', `/thoughts/${stray}/return`)).toMatchObject({ status: 'inbox' });
-    const attachment = await go<{ thoughtId: string; filename: string }>('POST', '/attachments', {
-      thoughtId: stray,
-      filename: 'receipt.pdf',
-      mime: 'application/pdf',
-      sha256: 'a'.repeat(64),
-      path: '2026/receipt.pdf',
-    });
-    expect(attachment).toMatchObject({ thoughtId: stray, filename: 'receipt.pdf' });
 
     // Scrubbing: the user finds where the text was copied, then scrubs it there too.
     const secret = await capture('wifi password hunter2-made-up');
@@ -471,6 +547,7 @@ describe('happy paths', () => {
     });
     expect(carried.carried.map((node) => node.id)).toEqual([id]);
     expect((await go<{ archivedAt: string | null }>('POST', `/periods/${period.id}/archive`)).archivedAt).not.toBeNull();
+    expect((await go<{ archivedAt: string | null }>('POST', `/periods/${period.id}/restore`)).archivedAt).toBeNull();
 
     // A relative window counts back from a date item.
     const relative = await go<{ node: NodeBody }>('PUT', `/nodes/${h.f.items.mendMarionette}/window`, {
@@ -599,11 +676,12 @@ describe('happy paths', () => {
   test('what a device had seen cannot be said over HTTP: the base belongs to sync alone', async () => {
     const topic = h.f.topics.boatChandlery;
     const item = await go<NodeBody>('POST', '/items', { topicId: topic, title: 'made-up item for the trash' });
-    await go('POST', `/items/${item.id}/steps`, { title: 'a step typed on it' });
+    addStep(h.db, { actor: 'user' }, { itemId: item.id, title: 'a step typed on it' });
     await go('POST', `/nodes/${item.id}/trash`);
     const inbox = (await go<unknown[]>('GET', '/inbox')).length;
-    // In the query and in a header it is not read: the trash is emptied whole, with nothing kept as unseen.
+    // In the query and in a header it is not read: what is named goes whole, with nothing kept as unseen.
     const emptied = await h.user.ok<{ nodes: number; sentToInbox: number }>('POST', '/trash/empty?baseSeq=0', {
+      body: { nodeIds: [item.id] },
       headers: { 'x-atlas-base': '0', 'x-atlas-base-seq': '0' },
     });
     expect(emptied).toMatchObject({ nodes: 1, sentToInbox: 0 });

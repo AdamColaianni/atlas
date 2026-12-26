@@ -288,13 +288,6 @@ function live(diary: Diary, laptop: string): void {
         run('resolveAsSame', { thoughtId: thought.id, nodeId: diary.id(key) });
       }),
     );
-    const stepIds: string[] = [];
-    spec.steps?.forEach((step, i) => {
-      const ticked = step.startsWith('x ');
-      happens(made, (run) => void (stepIds[i] = run('addStep', { itemId: diary.id(key), title: ticked ? step.slice(2) : step }).id));
-    });
-    const ticks = (spec.steps ?? []).flatMap((step, i) => (step.startsWith('x ') ? [i] : []));
-    ticks.forEach((i, n) => happens(Math.max(until, Math.round(until + (Math.min(made - until, 12) * (ticks.length - n - 1)) / ticks.length)), (run) => run('tickStep', { stepId: stepIds[i]! })));
     if (spec.log !== undefined) {
       const { times, every, last } = spec.log;
       for (let n = times - 1; n >= 0; n--) happens(last + n * every, (run) => run('logRoutine', { itemId: diary.id(key) }));
@@ -362,11 +355,11 @@ function live(diary: Diary, laptop: string): void {
     diary.during(merged, [key, survivor], (run) => run('mergeNodes', { loserId: diary.id(key), survivorId: diary.id(survivor) }));
   }
 
-  // An item that outgrew its checklist and became a topic, with its steps as items.
+  // An item that grew into a topic, with items of its own.
   plain('photographs', 'house/To buy', 'Sort the photographs', 47);
-  for (const title of ['Find all the boxes', 'Throw away the blurred ones', 'One envelope for each year', 'Scan the twelve best'])
-    diary.then(46, ['photographs'], (run) => void run('addStep', { itemId: diary.id('photographs'), title }));
   diary.then(29, ['photographs'], (run) => run('promoteItem', { itemId: diary.id('photographs') }));
+  for (const title of ['Find all the boxes', 'Throw away the blurred ones', 'One envelope for each year', 'Scan the twelve best'])
+    diary.then(29, ['photographs'], (run) => void run('createItem', { topicId: diary.id('photographs'), title }));
 
   // Done again and again: Atlas offers to make it a routine.
   for (const [n, daysAgo] of [37, 23, 9].entries()) {
@@ -387,12 +380,12 @@ function live(diary: Diary, laptop: string): void {
   diary.then(19, ['cards', 'gutter'], (run) => run('carryPeriod', { fromPeriodId: diary.id('period before'), toPeriodId: diary.id('period now'), nodeIds: [diary.id('cards'), diary.id('gutter')] }));
 
   // Thoughts that became a part of something, or something beside it.
-  thought(17, 'frames: treat the cut ends too', ['frames'], (run, thoughtId) => run('resolveAsPart', { thoughtId, nodeId: diary.id('frames'), as: 'step', title: 'Treat the cut ends' }));
+  thought(17, 'frames: treat the cut ends too', ['frames'], (run, thoughtId) => run('resolveAsPart', { thoughtId, nodeId: diary.id('frames'), as: 'note' }));
   thought(14, 'The clips for the pane are probably a different size from the ones in the jar. Take one along to the shop.', ['pane'], (run, thoughtId) => run('resolveAsPart', { thoughtId, nodeId: diary.id('pane'), as: 'note' }));
   thought(20, 'when the tap is off anyway: clean the strainer', ['tap'], (run, thoughtId) =>
     void run('resolveAsRelated', { thoughtId, relatedNodeId: diary.id('tap'), title: 'Clean the strainer while the water is off', itemType: 'task' }));
   for (const [daysAgo, text] of [[43, 'the sky was completely green for a minute'], [27, 'nothing, really, just testing the widget'], [16, 'was that the good bakery or the other one']] as const)
-    thought(daysAgo, text, [], (run, thoughtId) => run('archiveThought', { thoughtId }));
+    thought(daysAgo, text, [], (run, thoughtId) => run('trashThought', { thoughtId }));
 
   diary.during(34, ['prune'], (run) => run('editNode', { nodeId: diary.id('prune'), body: 'Take out what is dead, what crosses, and what points inwards, and then stop.\n\nThe young one only needs its top shortened. Paint nothing on the cuts, they close by themselves.' }));
   diary.during(12, ['tyre'], (run) => run('reorderNode', { nodeId: diary.id('tyre'), place: 'start' }));
@@ -409,11 +402,11 @@ function live(diary: Diary, laptop: string): void {
     run('scrubThought', { thoughtId, also: [] });
   });
   thought(13, 'wrong window, this was meant for the password manager: 0000-0000', [], (run, thoughtId) => {
-    run('archiveThought', { thoughtId });
+    run('trashThought', { thoughtId });
     run('scrubThought', { thoughtId, also: [] });
   });
 
-  // The trash: four things, a topic with what is in it, and a step.
+  // The trash: four things, and a topic with what is in it.
   for (const [key, topic, title, made, trashed] of [
     ['trash 1', 'garden/To buy', 'Garden gnome', 45, 22],
     ['trash 2', 'bike/Parts to buy', 'Phone holder for the handlebar', 38, 10],
@@ -427,10 +420,6 @@ function live(diary: Diary, laptop: string): void {
   plain('newsletter 1', 'newsletter', 'Pick a name for the newsletter', 74);
   plain('newsletter 2', 'newsletter', 'Ask who would read it', 73);
   diary.then(18, ['newsletter'], (run) => run('trashNode', { nodeId: diary.id('newsletter') }));
-  diary.during(16, ['frames'], (run) => {
-    const step = run('addStep', { itemId: diary.id('frames'), title: 'Paint them' });
-    run('removeStep', { stepId: step.id });
-  });
 
   // ---------------------------------------------------------------- lists
 
@@ -489,9 +478,6 @@ function live(diary: Diary, laptop: string): void {
     const print = run('createItem', { topicId: diary.id('paper'), title: 'Print it and find the mistakes that only show on paper', itemType: 'task' });
     run('setDeadline', { nodeId: print.id, deadline: diary.date(36) });
     run('setDeadline', { nodeId: diary.id('hours'), deadline: diary.date(8) });
-    run('addStep', { itemId: diary.id('draft'), title: 'Introduction: the miller with two clocks' });
-    run('addStep', { itemId: diary.id('draft'), title: 'What the books say' });
-    run('addStep', { itemId: diary.id('draft'), title: 'What the tides say' });
     run('addLink', { fromNode: diary.id('draft'), toKind: 'url', toRef: 'https://example.com/citing-manuscripts', label: 'How to cite a manuscript' });
     const ferry = run('createItem', { topicId: diary.id('paper'), title: 'Ferry timetable from the archive', itemType: 'fact', body: 'It turned up between the tide tables. It is really about the estuary crossing.' });
     run('moveNode', { nodeId: ferry.id, parentId: diary.id('coast') });
@@ -578,7 +564,6 @@ export function countSample(db: AtlasDb, now: Date): Record<string, number> {
     'items: finished': count(`SELECT count(*) AS n FROM node_view v WHERE v.kind = 'item' AND v.status = 'done' AND ${shown}`),
     'items: archived themselves': count(`SELECT count(*) AS n FROM node_view v WHERE v.kind = 'item' AND v.archived_at IS NOT NULL AND ${shown}`),
     'items: merged away': count('SELECT count(*) AS n FROM nodes WHERE merged_into IS NOT NULL'),
-    'checklist lines': count('SELECT count(*) AS n FROM steps WHERE removed_at IS NULL'),
     'routine log': count('SELECT count(*) AS n FROM routine_log'),
     'Do next': next.entries.length,
     'Do next: limit': next.limit,

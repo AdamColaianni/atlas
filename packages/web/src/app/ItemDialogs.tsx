@@ -20,6 +20,7 @@ import {
 import { Button, DateField, Empty, RowLock } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Dialog, Editor, UNCHANGED } from '../ui/overlay.js';
+import { ServerNote } from './NodeDetails.js';
 
 export type ItemProps = { data: DetailData; actions: DetailActions };
 type Props = ItemProps & { close: () => void };
@@ -231,6 +232,7 @@ export function Erase({ data, close }: { data: Pick<DetailData, 'erase'>; close:
                   />
                   <span>
                     {thought.text}
+                    <ServerNote thought={thought} />
                     <span className="meta">
                       Thought {number} · {thought.capturedAt.label}
                     </span>
@@ -294,7 +296,7 @@ function EditDetails({ data, actions, close }: Props) {
   const [editable] = useState(data.editable);
   return (
     <Editor
-      title={'Edit ' + row.itemType}
+      title={'Edit ' + (row.itemType ?? row.kind)}
       submit="Save changes"
       close={close}
       save={(_, { title, notes, ...rest }) => {
@@ -319,7 +321,7 @@ function EditDetails({ data, actions, close }: Props) {
       ))}
       <label>
         Notes
-        <textarea rows={3} name="notes" className="control" defaultValue={editable.notes} />
+        <textarea id={'notes-' + row.id} rows={3} name="notes" className="control" defaultValue={editable.notes} />
       </label>
     </Editor>
   );

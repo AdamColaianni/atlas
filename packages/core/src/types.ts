@@ -42,8 +42,8 @@ export const statusSchema = z.enum(['open', 'waiting', 'done']);
 export const windowKindSchema = z.enum(['day', 'week', 'month', 'period', 'relative', 'someday']);
 export const privacySchema = z.enum(['any', 'none']);
 export const thoughtSourceSchema = z.enum(['app', 'agent']);
-export const thoughtStatusSchema = z.enum(['inbox', 'resolved', 'archived']);
-export const resolutionSchema = z.enum(['same', 'part', 'related', 'new', 'archived']);
+export const thoughtStatusSchema = z.enum(['inbox', 'resolved', 'trashed']);
+export const resolutionSchema = z.enum(['same', 'part', 'related', 'new']);
 export const listKindSchema = z.enum(['manual', 'rule', 'period', 'system']);
 export const linkKindSchema = z.enum(['node', 'url', 'folder', 'repo', 'person', 'thread']);
 
@@ -198,13 +198,15 @@ export const thoughtSchema = z.object({
   /**
    * Written by sync when something typed on a device could not go where it
    * was aimed and came to the Inbox instead: what it was meant to be, the
-   * address it was aimed at, and what happened to that place. Null otherwise.
+   * address it was aimed at, and what happened to that place. Null otherwise,
+   * and always null for an agent (`thoughtFor`).
    */
   note: z.string().nullable(),
   /**
    * The id of the node or step the note is about: what the operation was
    * aimed at, or for a create, the parent it was aimed under. Emptying the
    * trash or scrubbing a title masks a note about what it removes or scrubs.
+   * Always null for an agent.
    */
   noteAbout: z.string().nullable(),
 });

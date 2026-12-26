@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vitest';
-import { addAttachment } from './attachments.js';
 import { captureThought } from './capture.js';
 import { selectRows, startBatch, type AtlasDb } from './events.js';
 import { buildFixture } from './fixtures.js';
@@ -7,8 +6,8 @@ import { ulid } from './ids.js';
 import { addLink } from './links.js';
 import { addListEntry, createList } from './lists.js';
 import { addAlias } from './aliases.js';
+import { addAttachment, addStep } from './made-before.js';
 import { SCRUBBED_MARK, findScrubTargets, scrubTargetRef, scrubThought } from './scrub.js';
-import { addStep } from './steps.js';
 import { applyForSync } from './sync-policy.js';
 import { recordSyncOp } from './sync/state.js';
 import { createPeriod } from './time.js';

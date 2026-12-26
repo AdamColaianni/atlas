@@ -2,7 +2,7 @@
 
 **[Try the demo](https://adamcolaianni.com/blog/atlas/demo.html)**: one page with made-up data and nothing behind it. It shows the screens in a browser, on a desktop or a phone. What you change there is gone when you reload.
 
-Atlas is a personal application that turns a constant flow of captured thoughts into a structured tree (Area › Topic › Item), with a scheduler, a timeline, and a **Do next** list. A thought goes in fast and unstructured. It then becomes a typed item in the tree, is counted as a repeat of an item that is already there, or is archived. Atlas is one person's own tool, published as it is: one server serves one person and that person's devices. It has four parts: a server that keeps the one true copy, a Linux app, an Android app, and tools on the desktop that let AI agents work on the same data.
+Atlas is a personal application that turns a constant flow of captured thoughts into a structured tree (Area › Topic › Item), with a scheduler, a timeline, and a **Do next** list. A thought goes in fast and unstructured. It then becomes a typed item in the tree, is counted as a repeat of an item that is already there, or is moved to the Trash. Atlas is one person's own tool, published as it is: one server serves one person and that person's devices. It has four parts: a server that keeps the one true copy, a Linux app, an Android app, and tools on the desktop that let AI agents work on the same data.
 
 - The structure is the data. Atlas is not a layer of folders over documents.
 - It does not read or write a calendar.
@@ -53,7 +53,7 @@ One text can have up to 100,000 characters.
 
 ### The Inbox
 
-**Inbox** holds thoughts that have no place yet, each with its closest match. **Place…** asks the same question as capture, and **Archive** puts the thought away. Sync also puts text here when what it was meant for is gone, with a note that says where it was aimed.
+**Inbox** holds thoughts that have no place yet, each with its closest match. **Place…** asks the same question as capture, and **Move to Trash** takes the thought out of the Inbox. Sync also puts text here when what it was meant for is gone, with a note that says where it was aimed.
 
 Open a thought to edit its wording, hide it from agents, erase it, or see its history. Every earlier wording stays in the history.
 
@@ -133,7 +133,7 @@ All but the first fill themselves. A list can be global or pinned to an area, wh
 
 ### Finding things and looking back
 
-- **Search** covers areas, topics, items, notes, and original thoughts, finished and archived ones included. On Linux, `/` opens it.
+- **Search** covers areas, topics, items, notes, and original thoughts, finished and archived ones included. What is in the Trash is left out. On Linux, `/` opens it.
 - **By type** shows every item of one type across all areas, and all projects.
 - **What changed** shows one week: what was added, finished, and slipped, and what agents did. Each agent batch has its own **Undo**.
 - **History**, in every item's panel, lists what happened to it, who did it, and from which device.
@@ -144,8 +144,8 @@ All but the first fill themselves. A list can be global or pinned to an area, wh
 |---|---|---|
 | **Undo** | Takes back your own last change made in this app. Changes made together are undone together. | Make the change again. |
 | **Archive** | Hides a thing and keeps it. It leaves the current views and stays in search, in history, and on the Timeline's past. | Yes, with **Restore**. |
-| **Delete** | Moves a thing to the Trash, with everything in it. | Yes, with **Restore**, until the trash is emptied. |
-| **Empty trash** | Removes what is in the trash for good, with everything inside and the thoughts filed there. Their text leaves the history on the server and on every device. | No. |
+| **Delete** | Moves a thing to the Trash, with everything in it. A thought in the Inbox goes there with **Move to Trash**. | Yes, with **Restore**, until the trash is emptied. A restored thought is back in the Inbox. |
+| **Empty trash** | Removes what is in the trash for good: the thoughts in it, and everything else in it with everything inside and the thoughts filed there. Their text leaves the history on the server and on every device. | No. |
 | **Erase a secret from thought and history…** | Replaces a thought's text and every copy of it in the history with a "scrubbed" mark. It offers other places that hold the same text. The time and the author stay. | No. |
 
 Nothing else deletes a thought. Emptying the trash and erasing also remove the backups the server made itself when those still hold the text. They cannot reach a copy you made: delete those copies yourself.

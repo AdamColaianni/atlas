@@ -46,13 +46,13 @@ export function matchCard(match: MatchCandidate, context: RowContext): MatchCard
 // --------------------------------------------------------------- actions
 
 export interface ThoughtActions {
-  /** Keeps the thought out of sight. It stays in search. */
-  archive(thoughtId: string): Promise<RunOutcome<'archiveThought'>>;
+  /** Moves an Inbox thought to the trash. `returnToInbox` brings it back. */
+  trash(thoughtId: string): Promise<RunOutcome<'trashThought'>>;
   /** Changes the wording. Every earlier wording stays in history. */
   edit(thoughtId: string, text: string): Promise<RunOutcome<'editThought'>>;
   /** Hides the thought from agents, or shows it again. */
   setPrivate(thoughtId: string, isPrivate: boolean): Promise<RunOutcome<'setThoughtPrivacy'>>;
-  /** Puts a resolved or archived thought back in the Inbox. */
+  /** Puts a resolved or trashed thought back in the Inbox. */
   returnToInbox(thoughtId: string): Promise<RunOutcome<'returnThoughtToInbox'>>;
   /**
    * Removes a secret captured by mistake: the thought's text, and the places
@@ -65,7 +65,7 @@ export function useThoughtActions(): ThoughtActions {
   const { run } = useRun();
   return useMemo(
     (): ThoughtActions => ({
-      archive: (thoughtId) => run('archiveThought', { thoughtId }),
+      trash: (thoughtId) => run('trashThought', { thoughtId }),
       edit: (thoughtId, text) => run('editThought', { thoughtId, text }),
       setPrivate: (thoughtId, isPrivate) => run('setThoughtPrivacy', { thoughtId, privacy: isPrivate ? 'none' : null }),
       returnToInbox: (thoughtId) => run('returnThoughtToInbox', { thoughtId }),
@@ -87,7 +87,7 @@ export interface InboxEntry extends ThoughtCard {
   readonly closest: MatchCard | null;
   /**
    * Where the whole entry leads: the Inbox with this thought's panel open
-   * (`useThoughtView`). Place and Archive are the entry's own two controls
+   * (`useThoughtView`). Place and Move to Trash are the entry's own two controls
    * and do not open it.
    */
   readonly to: Destination;
@@ -115,7 +115,7 @@ export function useInboxView(): InboxView {
   );
   const erased = useReadMany(
     'listVisibleEvents',
-    useMemo(() => (inbox.data ?? []).filter((thought) => thought.text === SCRUBBED_MARK).map((thought) => ({ entity: 'thoughts', entityId: thought.id, limit: 500 })), [inbox.data]),
+    useMemo(() => (inbox.data ?? []).filter((thought) => thought.text === SCRUBBED_MARK).map((thought) => ({ entity: 'thoughts', entityId: thought.id, all: true as const })), [inbox.data]),
   );
   const actions = useThoughtActions();
   return useMemo(
@@ -139,7 +139,7 @@ export function useInboxView(): InboxView {
 
 export interface ThoughtPanelData {
   readonly thought: ThoughtCard;
-  /** "Inbox thought", or "Archived thought". */
+  /** "Inbox thought", "Trashed thought", or "Original thought". */
   readonly heading: string;
   /** The item it was filed under, when it was. An Inbox thought has none. */
   readonly filedUnder: NodeRow | null;
@@ -148,7 +148,7 @@ export interface ThoughtPanelData {
   /** Its wording can be edited, and its text erased: it was not erased already. */
   readonly canEdit: boolean;
   readonly canErase: boolean;
-  /** What happened to it, newest first: captured, reworded, made private, erased. */
+  /** Everything that happened to it, newest first: captured, reworded, made private, erased. */
   readonly history: readonly HistoryEntry[];
 }
 
@@ -162,7 +162,7 @@ export type ThoughtPanelView = ViewModel<ThoughtPanelData, ThoughtActions>;
 export function useThoughtView(thoughtId: string | null): ThoughtPanelView {
   const { context, reads } = useRowContext();
   const thought = useRead('getThought', thoughtId === null ? SKIP : { thoughtId });
-  const events = useRead('listVisibleEvents', thoughtId === null ? SKIP : { entity: 'thoughts', entityId: thoughtId, limit: 500 });
+  const events = useRead('listVisibleEvents', thoughtId === null ? SKIP : { entity: 'thoughts', entityId: thoughtId, all: true });
   const nodeId = thought.data?.nodeId ?? null;
   const node = useRead('getNodes', nodeId === null ? SKIP : { ids: [nodeId], includeTrashed: true });
   const actions = useThoughtActions();
@@ -174,7 +174,7 @@ export function useThoughtView(thoughtId: string | null): ThoughtPanelView {
         const under = nodeId === null ? undefined : node.data?.[nodeId];
         return {
           thought: card,
-          heading: card.status === 'archived' ? 'Archived thought' : card.status === 'inbox' ? 'Inbox thought' : 'Original thought',
+          heading: card.status === 'trashed' ? 'Trashed thought' : card.status === 'inbox' ? 'Inbox thought' : 'Original thought',
           filedUnder: under === undefined ? null : rowOf(under, context),
           agentsCanRead: !card.private,
           canEdit: !card.scrubbed,

@@ -16,7 +16,7 @@ Every core operation, against everything that could have happened to its target 
 | **R2** | An edit to something archived or trashed on the other device: the edit applies. The thing stays archived or trashed. |
 | **R3** | A new item added under something that was trashed, removed, or turned into an item on the other device: the new item goes to the Inbox with a note naming where it was aimed. |
 | **R4** | The same item moved to two different places: the later move wins. |
-| **R5** | The same Inbox thought resolved two different ways: the first to reach the server stands. If the second created a new item, that item is kept and marked as a possible duplicate. |
+| **R5** | The same Inbox thought resolved two different ways: the first to reach the server stands. If the second created a new item, that item is kept and marked as a possible duplicate. Trashing the thought does not count as resolving it: a filing that arrives later takes the thought out of the trash and applies in full. A trashing that arrives after a filing is dropped. |
 | **R6** | Counts, such as repeats: they add up. Neither overwrites the other. |
 | **R7** | Do next goes over its limit: both additions are kept and the list shows it is over. |
 | **R8** | Two items inserted at the same spot: a fixed tie-break by id, so both devices show the same order. |
@@ -37,11 +37,11 @@ These hold for every operation that looks up a node, and the tables below rely o
 4. **Removed is missing.** After `emptyTrash` the row is gone and every lookup throws `not_found`.
 5. **A node that changes level keeps its id.** Operations that check the kind then refuse with `wrong_kind` (a kind they require) or `bad_parent` (a parent of the wrong kind). Operations that do not check the kind (rename, body, window, deadline, done, archive, trash) succeed at the new level.
 6. **An item that becomes a step leaves `nodes`.** When its topic is demoted (`demoteTopic`, or `demoteArea` with several topics), each item's row is deleted and a step with the same id is inserted. Every node operation on it throws `not_found`; `tickStep` and the other step operations work on the same id. The reverse holds for `promoteItem`: each step's row is deleted and an item with the same id is inserted.
-7. **A refused resolution leaves the thought in the Inbox.** Every `resolveAs*`, `archiveThought`, and `doAgain` with a `thoughtId` runs in one transaction, so when it is refused the thought is untouched and still in the Inbox with its text. On the sync path it also gets a note (4.3).
+7. **A refused resolution leaves the thought in the Inbox.** Every `resolveAs*`, `trashThought`, and `doAgain` with a `thoughtId` runs in one transaction, so when it is refused the thought is untouched and still in the Inbox with its text. On the sync path it also gets a note (4.3).
 
 ## 1. The operation list
 
-Every mutating operation in `packages/core`, the `op` string it passes to `mutate`, the ids its input names, and the typed text it carries. No exported function calls `mutate` more than once; the helpers they share (`createItemIn`, `addStepIn`, `addListEntryIn`, `linkRelatedIn`, `archiveNodeIn`, `demoteTopicIn`, `mergeNodesIn`) run inside the caller's single transaction. 70 exported functions write; `clearDeadline` has no `mutate` of its own (it calls `setDeadline`), and `openDatabase` adds one more call site (`seed`).
+Every mutating operation in `packages/core`, the `op` string it passes to `mutate`, the ids its input names, and the typed text it carries. No exported function calls `mutate` more than once; the helpers they share (`createItemIn`, `addStepIn`, `addListEntryIn`, `linkRelatedIn`, `archiveNodeIn`, `demoteTopicIn`, `mergeNodesIn`) run inside the caller's single transaction. 71 exported functions write; `clearDeadline` has no `mutate` of its own (it calls `setDeadline`), and `openDatabase` adds one more call site (`seed`).
 
 ### Capture (10)
 
@@ -53,7 +53,7 @@ Every mutating operation in `packages/core`, the `op` string it passes to `mutat
 | `resolveAsPart` | `thought.resolve.part` | thought, node (an item when `as: 'step'`) | optional `title` for the step |
 | `resolveAsRelated` | `thought.resolve.related` | thought, related node, optional topic | optional `title` |
 | `resolveAsNew` | `thought.resolve.new` | thought; `as.topicId` or `as.areaId` (none for an area) | optional `as.title` |
-| `archiveThought` | `thought.resolve.archived` | thought | none |
+| `trashThought` | `thought.trash` | thought | none |
 | `setThoughtPrivacy` | `thought.privacy` | thought | none |
 | `returnThoughtToInbox` | `thought.reopen` | thought (and the node a `same` resolution counted on) | none |
 | `doAgain` | `node.again` | finished item, optional thought | none (copies the old title) |
@@ -86,6 +86,8 @@ Every mutating operation in `packages/core`, the `op` string it passes to `mutat
 
 ### Steps (6)
 
+Withdrawn. `addStep`, `resolveAsPart` as a step, and a `demoteTopic` or `demoteArea` that would turn items into steps are refused when called directly, for the user and for agents. The sync path still takes them, since a device of an earlier version, or a queue filled by one, may hold them; so does a device running its own queue again (`withdrawn` in `sync-replay.ts`). What this document says of making steps holds there.
+
 | Function | `op` | Targets | Typed text |
 |---|---|---|---|
 | `addStep` | `step.add` | item, optional `place` step | `title` |
@@ -104,7 +106,7 @@ Every mutating operation in `packages/core`, the `op` string it passes to `mutat
 | `logRoutine` | `routine.log` | routine item | none |
 | `setWaiting` | `node.waiting` | node | `waitingOn` |
 
-### Time (9)
+### Time (10)
 
 | Function | `op` | Targets | Typed text |
 |---|---|---|---|
@@ -115,6 +117,7 @@ Every mutating operation in `packages/core`, the `op` string it passes to `mutat
 | `createPeriod` | `period.create` | none | `title` |
 | `editPeriod` | `period.edit` | period | `title` |
 | `archivePeriod` | `period.archive` | period | none |
+| `restorePeriod` | `period.restore` | period | none |
 | `carryPeriod` | `period.carry` | two periods, optional node ids | none |
 | `resolveSlip` | `slip.resolve.do_now`, `.new_window`, `.someday`, or `.archive` (by decision) | node; a period or anchor for `new_window` | none |
 
@@ -140,7 +143,7 @@ Every mutating operation in `packages/core`, the `op` string it passes to `mutat
 | `addLink` | `link.add` | from node; a node for `node` and `person` links | `toRef` (a URL, folder, repo, thread), `label` |
 | `linkRelated` | `link.related` | two nodes | optional `label` |
 | `removeLink` | `link.remove` | link | none |
-| `addAttachment` | `attachment.add` | a thought or a node | `filename` (and the file itself) |
+| `addAttachment` (withdrawn: refused when called directly, still taken on the sync path) | `attachment.add` | a thought or a node | `filename` |
 | `startBatch` | `batch.start` | none | `summary` |
 | `undoBatch` | `batch.undo` | batch | none |
 | `undoOperation` | `operation.undo` | operation (`opId`) | none |
@@ -258,7 +261,8 @@ For `doAgain`, the parent comes from the finished item, so its own states matter
 | Any of the three, after the node was removed | `not_found`. | Dropped. |
 | `emptyTrash` twice | The second succeeds and removes nothing. | Applies. |
 | `emptyTrash` after the other device restored something | Succeeds; the restored node survives. | Applies. |
-| `emptyTrash` after the other device trashed something new | Succeeds; with no ids it removes the newly trashed node too. | U10: only what the device had seen goes. |
+| `emptyTrash` after the other device returned a trashed thought to the Inbox, or placed it | Succeeds; the thought survives. | Applies. |
+| `emptyTrash` after the other device trashed something new | Succeeds; with no ids it removes the newly trashed node or thought too. | U10: only what the device had seen goes. |
 
 ### 2.6 Promote, demote, merge
 
@@ -298,11 +302,12 @@ For `doAgain`, the parent comes from the finished item, so its own states matter
 | Other device first | A direct call | On the sync path |
 |---|---|---|
 | Thought edited | Every operation succeeds. | R1: of two `editThought` calls, the later wins. |
-| Resolved (same, part, new, related) or archived | Every `resolveAs*`, `archiveThought`, and `doAgain` with this `thoughtId` throws `thought_resolved`. `editThought`, `setThoughtPrivacy`, `addAttachment` succeed. | R5: the first stands. A second that created a new item (`resolveAsNew`, `resolveAsRelated`, `doAgain`) keeps that item, marked as a possible duplicate. A second that created a step or a note, or only counted a repeat: U6. |
+| Resolved (same, part, new, related) | Every `resolveAs*`, `trashThought`, and `doAgain` with this `thoughtId` throws `thought_resolved`. `editThought`, `setThoughtPrivacy`, `addAttachment` succeed. | R5: the first stands. A second that created a new item (`resolveAsNew`, `resolveAsRelated`, `doAgain`) keeps that item, marked as a possible duplicate. A second that created a step or a note, or only counted a repeat, and a `trashThought`: U6. |
+| Trashed, or its capture undone | The same. | R5: a filing (`resolveAs*`, `doAgain`) takes the thought out of the trash and applies in full, as if it had been in the Inbox. When its target cannot take it, the thought goes back to the Inbox with a note (R3, SD). A second `trashThought` is a duplicate, dropped. |
 | Resolved, then returned to the Inbox | Everything succeeds again. | Applies. |
 | `returnThoughtToInbox` on a thought already in the Inbox | `invalid_input`. | Duplicate: dropped. |
 | `returnThoughtToInbox` after the node it was filed under was merged | Succeeds, and the repeat count comes off the survivor, where the merge had added it. | Applies (R6). |
-| The node it was filed under was removed for good | `not_found`: the thought was deleted with it. | An `editThought` sends the new wording to the Inbox as a new thought (SD). Everything else on that thought is dropped. |
+| The trash was emptied with the thought in it, or with the node it was filed under | `not_found`: the thought was deleted. | An `editThought` sends the new wording to the Inbox as a new thought, and so does a filing with the title typed for it (SD). Everything else on that thought is dropped. A filing carries no copy of the thought's own text, so that text is gone, and the device that filed it records the drop (U9). |
 | Target node of a resolution changed (any state in 2.3 and 2.4) | As listed there; when refused, the thought stays in the Inbox (fact 7). | R3 or SD: it stays in the Inbox with a note. |
 
 `captureThought` names no target and always applies.
@@ -316,6 +321,7 @@ Lists can be archived; they cannot be trashed or removed (there is no operation 
 | List renamed | `renameList` again: later wins. | R1. |
 | List archived | Adding, removing, and reordering entries and renaming succeed. `archiveList` again: `is_archived`. | R2; a second archive is a duplicate, dropped. |
 | List restored | `restoreList` again: `not_archived`. | Duplicate: dropped. |
+| `restoreList` on the list of an archived period | Succeeds, and restores the period with it. | Applies. |
 | Entry removed | `removeListEntry` and `reorderListEntry`: `not_listed`. | Dropped. |
 | Entry added (duplicate) | `already_listed`. | Dropped. |
 | Entry's node merged | The entry moved to the survivor, or was dropped where the survivor was already listed; reordering by the loser's id works. | Applies. |
@@ -349,11 +355,13 @@ Lists can be archived; they cannot be trashed or removed (there is no operation 
 
 ### 2.10 Periods, carrying, slips
 
-Periods can be archived and edited; they cannot be trashed or removed.
+Periods can be archived, restored, and edited; they cannot be trashed or removed. `archivePeriod` archives the period's list with it, and leaves alone the date of a list archived already. `restorePeriod` restores the list when its `archived_at` is the period's own, which is when the two were archived together.
 
 | Other device first | A direct call | On the sync path |
 |---|---|---|
 | Period archived | `editPeriod`, `setWindow` to it, and `carryPeriod` into it succeed. `archivePeriod` again: `is_archived`. | R2; a duplicate is dropped. |
+| Period restored | `restorePeriod` again: `not_archived`. `archivePeriod` succeeds. | Duplicate: dropped. A later archive applies (R1). |
+| Period restored, by restoring its list | `restorePeriod`: `not_archived`. | Duplicate: dropped. |
 | Period dates edited on both devices, different ends | Both stand. | R1. |
 | Period dates edited so that the combined result ends before it starts | `invalid_input`. | SD: a typed title goes to the Inbox; the dates are dropped. |
 | `carryPeriod` twice | The second carries nothing. | Applies. |
@@ -400,7 +408,7 @@ Periods can be archived and edited; they cannot be trashed or removed.
 **U6. The second resolution of a thought created a step or a note, or counted a repeat.**
 - `resolveAsSame` is dropped: one thought is one repeat, and it is already counted where the first put it.
 - `resolveAsPart` keeps its step or its appended note, unmarked, so that what each device made is kept, as R5 does for items. A step cannot carry a link, so it cannot be marked.
-- A second resolution that made an item, when the first archived the thought, keeps the item unmarked: there is no node to mark it against. The history shows both.
+- `trashThought` is dropped: the thought stays where the first put it.
 
 **U7. The same slip resolved twice.** The second decision's window (or archive) applies as an ordinary edit, as R1 says for a window, and the slip is not counted again, since a slip is one event. If the second was `do_now`, it also adds the node to Do next, over the limit if need be (R7).
 
@@ -430,15 +438,17 @@ On the sync path the limit is not checked for any of the three. The other refusa
 
 ### 4.2 The same Inbox thought resolved two ways
 
-Every resolution checks that the thought is in the Inbox first, and a resolved or archived thought gives `thought_resolved`. Each runs in one transaction, so in a direct call the refusal also undoes whatever it had made.
+Every resolution checks that the thought is in the Inbox first, and a resolved or trashed thought gives `thought_resolved`. Each runs in one transaction, so in a direct call the refusal also undoes whatever it had made.
 
-On the sync path a `resolveAsNew`, `resolveAsRelated`, or `doAgain` that meets `thought_resolved` still creates its node (with its links), leaves the thought as the first resolution left it, and marks the node. `resolveAsSame`, `resolveAsPart`, and `archiveThought` follow U6.
+A trashed thought is not a resolved one on the sync path. Emptying the trash deletes, so what another device chose to keep must not be left there: a filing runs on a trashed thought as it does on one in the Inbox (`trashedThought` in `sync-replay.ts`), files it, and counts the repeat. The result is the same whichever arrives first. It does not matter whether the thought was moved to the trash or its capture was undone. A device running its queue again does the same, so the thought does not leave its place on the screen while the server's answer is on its way. Undoing the filing puts the thought back in the trash, where it was.
 
-**The mark** is a `node` link in both directions, labelled `possible duplicate` (`POSSIBLE_DUPLICATE_LABEL`), between the new node and the node the first resolution filed the thought under. `getWarnings` lists those pairs as `possibleDuplicates`. Merging the two drops a link from the survivor to itself, so the mark goes away with the merge. Removing the link clears it too. When the first resolution archived the thought, there is no node to link to (U6).
+On the sync path a `resolveAsNew`, `resolveAsRelated`, or `doAgain` that meets `thought_resolved` still creates its node (with its links), leaves the thought as the first resolution left it, and marks the node. `resolveAsSame`, `resolveAsPart`, and `trashThought` follow U6.
+
+**The mark** is a `node` link in both directions, labelled `possible duplicate` (`POSSIBLE_DUPLICATE_LABEL`), between the new node and the node the first resolution filed the thought under. `getWarnings` lists those pairs as `possibleDuplicates`. Merging the two drops a link from the survivor to itself, so the mark goes away with the merge. Removing the link clears it too.
 
 ### 4.3 A new thing aimed at a parent that is gone or changed
 
-Under R3 and SD, the server creates an Inbox thought (or, for a resolution, keeps the thought already there) and attaches a note (`thoughts.note`), in the same transaction. The note holds what the operation was meant to make, the address it was aimed at (`Area › Topic › Item`, built from the last stored row even after the target is gone), what happened to that place, and any typed detail the thought's text does not carry. The thought's `source` and `device` are those of the operation. It is private unless agents could read everything the operation names, so a redirect out of a private topic stays private.
+Under R3 and SD, the server creates an Inbox thought (or, for a resolution, keeps the thought already there) and attaches a note (`thoughts.note`), in the same transaction. The note holds what the operation was meant to make, the address it was aimed at (`Area › Topic › Item`, built from the last stored row even after the target is gone), what happened to that place, and any typed detail the thought's text does not carry. The thought's `source` and `device` are those of the operation. It is private unless agents could read everything the operation names, so a redirect out of a private topic stays private. Agents are never given the note itself, on any thought.
 
 | Operation | Thought text | Note |
 |---|---|---|
@@ -522,7 +532,7 @@ Every other operation creates no row ids, only event ids.
 
 ### 4.8 Codes that mean "already done"
 
-These are treated as a dropped duplicate, not an error, when the target is in the state the operation asked for: `already_done`, `not_done` (reopen), `is_archived` (archive), `is_trashed` (trash of something trashed), `not_archived` (restore), `already_listed`, `not_listed`, `duplicate`, `thought_resolved` for `archiveThought` and `resolveAsSame` (U6), `invalid_input` from `returnThoughtToInbox` on a thought in the Inbox, `already_undone`, `cannot_merge` when the loser already leads to the survivor, and `wrong_kind` from a repeated promote or demote. The same codes are raised for other reasons too (`is_trashed` on an edit, for example), so the policy checks the target's state and not the code alone.
+These are treated as a dropped duplicate, not an error, when the target is in the state the operation asked for: `already_done`, `not_done` (reopen), `is_archived` (archive), `is_trashed` (trash of something trashed), `not_archived` (restore), `already_listed`, `not_listed`, `duplicate`, `thought_resolved` for `trashThought` and `resolveAsSame` (U6), `invalid_input` from `returnThoughtToInbox` on a thought in the Inbox, `already_undone`, `cannot_merge` when the loser already leads to the survivor, and `wrong_kind` from a repeated promote or demote. The same codes are raised for other reasons too (`is_trashed` on an edit, for example), so the policy checks the target's state and not the code alone.
 
 ## Rules that use the device's base
 
@@ -539,8 +549,9 @@ Each operation carries `base`: the last server `seq` the device had applied when
 
 **What emptying the trash keeps.** It deletes for real what the device had seen in the trash. Everything else is kept:
 
-- **Something another device put in the trash after the base stays in the trash.** This holds whether the emptying names ids or not, and for a removed step as for a node. The last change that put it there decides: one the device saw trashed, that was then restored and trashed again unseen, stays. One that sits under something the device did see trashed goes with it.
+- **Something another device put in the trash after the base stays in the trash.** This holds whether the emptying names ids or not, and for a removed step and a trashed thought as for a node. The last change that put it there decides: one the device saw trashed, that was then restored and trashed again unseen, stays. One that sits under something the device did see trashed goes with it.
 - **Text typed unseen goes to the Inbox.** A node made, moved or merged there unseen, with everything under it, and text typed unseen (titles, notes, fields, step titles, link labels, list-entry notes, a thought's new wording) go to new Inbox thoughts with a note. A thought filed there unseen comes back to the Inbox. A file attached unseen is kept on an Inbox thought named for it.
+- **What the server added unseen to the note of a thought that goes is kept** as a new Inbox thought. A thought in the trash can still stand in for something whose creation went to the Inbox, and what is typed for that thing later joins its note. The note the device had seen goes with the thought.
 - **A note written unseen is kept.** When the server sent another device's text to the Inbox with a note about something now emptied, and the emptying device had not seen that note, the note stays: it may hold typed text that is nowhere else (a step's title typed with a thought). The address of the emptied place is taken out of it ("something no longer there"), under every title the place and what it sat under have had in the log, so a rename or a move made since does not leave an old title behind. The line that said the place is in the trash is removed, and a line says why the note was kept. The text typed with it, or later for the same thing, is not changed, even where it holds the same words as a title or a whole address. Another place the note names keeps its address while it is still there. A note the device had seen is erased with the place. That holds too for a thought filed there unseen: it comes back to the Inbox, without the old note the device had seen. A note with one part the device had seen and one it had not is kept whole.
 - **Privacy.** A kept thought is private unless agents could read everything its text was about. That is the node it sat on; for a thought's new wording or a file, the thought and where it is filed; for a link, both ends; for a list entry, the node, the list, and the list's area. Anything that cannot be judged counts as private. This is the rule the conflict policy uses for the thoughts it writes (`refsReadable`), so both orders of arrival give the same privacy.
 
@@ -560,3 +571,5 @@ The same scrub rule runs on the device when it runs its queue again after new se
 The device also gives each queued operation its stored base when it runs it again. So a queued emptying of the trash leaves what another device trashed or typed unseen, and a queued scrub follows the rules above, as the server will do.
 
 A queue carried through the upgrade that added the base (schema version 8) takes the copy's last applied `seq` as the base of every operation in it. That is the best estimate there is. 0 would mean "had seen nothing": a rename typed after seeing a scrub would be dropped, and a queued emptying of the trash would delete nothing another device had made.
+
+**An operation that has another name now.** Moving a thought to the trash was `archiveThought` up to schema version 10. The upgrade to version 11 renames it in a device's queue, and the Android app renames it when it puts changes back from its journal. An `archiveThought` that still reaches the server is run as `trashThought` (`currentOperationName` in `operations.ts`).
