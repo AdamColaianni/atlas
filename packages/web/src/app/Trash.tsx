@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { emptyTrashLabel, useTrashView, type TrashRow, type TrashedThoughtRow, type TrashActions } from '../index.js';
-import { Button, Card, Lock, Quiet, RowLock } from '../ui/controls.js';
+import { Button, Card, Lock, Quiet, RowMarks } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Dialog } from '../ui/overlay.js';
 import { Icon } from '../ui/icons.js';
@@ -17,7 +17,7 @@ function Deleted({ row, actions }: { row: TrashRow; actions: TrashActions }) {
         </span>
         <div>
           <b>
-            <RowLock row={row} />
+            <RowMarks row={row} />
             {row.title}
           </b>
           <div className="meta">

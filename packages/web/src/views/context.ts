@@ -1,5 +1,6 @@
 import type { Period } from '@atlas/core/browser';
 import { useMemo } from 'react';
+import { PULLED_FORWARD } from '../core-values.js';
 import { useRead } from '../data/hooks.js';
 import type { ReadSnapshot } from '../data/store.js';
 import { createFormatter } from '../format/dates.js';
@@ -29,7 +30,7 @@ export function useRowContext(): RowContextState {
     return {
       format: createFormatter({ timeZone: settings.data.timezone, today: settings.data.today }),
       periods: new Map<string, Period>(periods.data.map((period) => [period.id, period])),
-      doNext: new Map(doNext.data.entries.map(({ entry }) => [entry.nodeId, entry.note])),
+      doNext: new Map(doNext.data.entries.map(({ entry }) => [entry.nodeId, entry.note === PULLED_FORWARD ? PULLED_FORWARD : null])),
       privateAreas: areas.data === undefined ? null : new Set(areas.data.filter(({ area }) => area.privacy === 'none').map(({ area }) => area.id)),
     };
   }, [settings.data, periods.data, doNext.data, areas.data]);

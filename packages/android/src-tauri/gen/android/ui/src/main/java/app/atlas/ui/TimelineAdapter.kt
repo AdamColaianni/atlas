@@ -140,11 +140,8 @@ internal class Planning(
     private val dates = atlas.rows.map { (it as? View.Ready)?.data?.format?.today }.distinctUntilChanged()
         .flatMapLatest { today -> if (today == null) flowOf(ReadState()) else reads.watch(PlanQueries.timeline(today)) }
 
-    /** The timeline names a dated item without saying whether it is private. */
-    private val dated = combine(dates, reads.watch(ReviewReads.ofType("date")), ::Pair)
-
-    val timeline: StateFlow<View<PlannedTimeline>> = combine(atlas.rows, dated, reads.watch(PlanQueries.slipped), reads.watch(Queries.overdue), entries) { rows, (dates, dated), slipped, overdue, entries ->
-        withRows(rows, dates, dated, slipped, overdue, entries) { timelineOf(it, dates.data!!, dated.data!!, slipped.data!!, overdue.data!!, entries.data!!) }
+    val timeline: StateFlow<View<PlannedTimeline>> = combine(atlas.rows, dates, reads.watch(PlanQueries.slipped), reads.watch(Queries.overdue), entries) { rows, dates, slipped, overdue, entries ->
+        withRows(rows, dates, slipped, overdue, entries) { timelineOf(it, dates.data!!, slipped.data!!, overdue.data!!, entries.data!!) }
     }.held()
 
     val periods: StateFlow<View<PlannedPeriods>> = combine(atlas.rows, entries) { rows, entries ->
@@ -360,8 +357,11 @@ private fun RowContext.line(period: Period, entries: List<PeriodEntry>?): Period
         if (all.isEmpty()) "0 scheduled" else "${all.size} scheduled · $left left", period.archivedAt != null)
 }
 
+internal fun DateFlag.line(format: Format) = FlagLine(nodeId, format.date(date), title, kind == "deadline",
+    private, repeats == "yearly", itemType)
+
 /** Month by month, as the phone's list on the web (`agenda` in `packages/web/src/views/timeline.ts`): each thing in the month it starts in, or in this one when it has begun. */
-private fun timelineOf(context: RowContext, read: TimelineDates, dated: List<Node>, slipped: List<Node>, overdue: List<Node>, entries: Map<String, List<PeriodEntry>>): PlannedTimeline {
+private fun timelineOf(context: RowContext, read: TimelineDates, slipped: List<Node>, overdue: List<Node>, entries: Map<String, List<PeriodEntry>>): PlannedTimeline {
     val format = context.format
     val today = format.today
     class Building {
@@ -376,8 +376,9 @@ private fun timelineOf(context: RowContext, read: TimelineDates, dated: List<Nod
         if (node.itemType == "routine" || node.slipped || node.windowKind == null) continue
         node.effectiveStart?.let { month(it).work += context.row(node) }
     }
-    val hidden = (dated + read.deadlines).filter { it.effectivePrivacy == "none" }.mapTo(HashSet()) { it.id }
-    for (flag in read.flags) if (flag.date >= today) month(flag.date).flags += FlagLine(flag.nodeId, format.date(flag.date), flag.title, flag.kind == "deadline", flag.nodeId in hidden)
+    for (flag in read.flags) if (flag.date >= today) {
+        month(flag.date).flags += flag.line(format)
+    }
     for (period in context.periods.values.sortedBy { it.startDate }) {
         if (period.archivedAt == null && period.endDate >= today) month(period.startDate).periods += context.line(period, entries[period.id])
     }
@@ -418,10 +419,10 @@ private fun periodsOf(context: RowContext, entries: Map<String, List<PeriodEntry
 private fun listOf(period: Period, entries: List<PeriodEntry>?, context: RowContext): ListState {
     val (finished, open) = scheduled(entries).partition { it.bucket == "finished" }
     val (left, kept) = open.partition { it.node.node.status != null }
-    fun row(entry: PeriodEntry) = context.row(entry.node.node).copy(progress = entry.progress?.words, entryNote = entry.note)
+    fun row(entry: PeriodEntry) = context.row(entry.node.node).copy(progress = entry.progress?.words)
     return ListState(period.id, period.title, listOfNotNull(
         ListGroup("Left to do", left.map(::row), "Nothing left to do."),
-        ListGroup("Finished", finished.map { context.finishedRow(it.node).copy(progress = it.progress?.words, entryNote = it.note) }, "Nothing finished yet."),
+        ListGroup("Finished", finished.map { context.finishedRow(it.node).copy(progress = it.progress?.words) }, "Nothing finished yet."),
         if (kept.isEmpty()) null else ListGroup("Lines kept as written", kept.map(::row), ""),
     ), location = "Periods", archived = period.archivedAt != null, period = true, periodSummary = context.summary(period))
 }

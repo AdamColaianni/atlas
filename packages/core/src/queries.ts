@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { POSSIBLE_DUPLICATE_LABEL } from './capture.js';
-import { resolveClock } from './clock.js';
+import { effectiveTimeZone, resolveClock } from './clock.js';
+import { addDays } from './dates.js';
 import { DO_NEXT_LIST_ID } from './database.js';
 import { NotFoundError, RuleError } from './errors.js';
 import { EVENT_COLUMNS, TRASHED_THOUGHT, getRow, nodesOfEvent, parseInput, readNodeEvents, selectRow, selectRows, thoughtInTrash, toEvent, type AtlasDb } from './events.js';
@@ -31,6 +32,7 @@ import {
 } from './rows.js';
 import { SCRUBBED_MARK } from './scrub.js';
 import { getSetting } from './settings.js';
+import { YEARLY, daysInRange } from './yearly.js';
 import {
   dateSchema,
   idSchema,
@@ -39,6 +41,7 @@ import {
   type Alias,
   type AtlasEvent,
   type Attachment,
+  type ItemType,
   type Link,
   type List,
   type ListEntry,
@@ -279,11 +282,6 @@ export interface MergedNode {
   /** When it was merged, from the log. Null when the log does not say. */
   readonly mergedAt: string | null;
   /**
-   * Its entries the merge dropped, since the node it went into was on those
-   * lists already: each with the note typed on it. One with no note is left out.
-   */
-  readonly droppedEntries: { readonly list: List; readonly entry: ListEntry }[];
-  /**
    * Its links, either way, the merge dropped, since the node it went into had
    * the same link or was the other end: each with its label. One with no
    * label is left out. `other` is the node at the other end now, or null when
@@ -343,39 +341,31 @@ function mergeOf(db: AtlasDb, node: NodeView): { at: string; opId: string } | nu
   return row === undefined ? null : { at: String(row['at']), opId: String(row['op_id']) };
 }
 
-/** What a merge dropped of the merged node's that holds typed text, read from the events the merge wrote. */
-function droppedBy(db: AtlasDb, node: NodeView, opId: string, at: ReadAt, viewer: ReadOptions['viewer']): Pick<MergedNode, 'droppedEntries' | 'droppedLinks'> {
+/** The labeled links of the merged node's that a merge dropped, read from the events the merge wrote. */
+function droppedBy(db: AtlasDb, node: NodeView, opId: string, at: ReadAt, viewer: ReadOptions['viewer']): MergedNode['droppedLinks'] {
   const events = filterVisibleEvents(
     db,
     viewer,
     selectRows(
       db,
       `SELECT ${EVENT_COLUMNS} FROM events e
-       WHERE e.op_id = :op AND e.after IS NULL
-         AND ((e.entity = 'list_entries' AND json_extract(e.before, '$.node_id') = :id)
-           OR (e.entity = 'links' AND (json_extract(e.before, '$.from_node') = :id
-                OR (json_extract(e.before, '$.to_kind') IN ('node', 'person') AND json_extract(e.before, '$.to_ref') = :id))))
+       WHERE e.op_id = :op AND e.after IS NULL AND e.entity = 'links'
+         AND (json_extract(e.before, '$.from_node') = :id
+           OR (json_extract(e.before, '$.to_kind') IN ('node', 'person') AND json_extract(e.before, '$.to_ref') = :id))
        ORDER BY e.seq`,
       { op: opId, id: node.id },
     ).map(toEvent),
   );
-  const droppedEntries: { list: List; entry: ListEntry }[] = [];
   const droppedLinks: { link: Link; other: NodeView | null }[] = [];
-  for (const { entity, before } of events) {
+  for (const { before } of events) {
     if (before === null) continue;
-    if (entity === 'list_entries') {
-      const entry = toListEntry(before);
-      const list = getRow(db, 'lists', { id: entry.listId });
-      if (list !== undefined && entry.note !== null && entry.note !== SCRUBBED_MARK) droppedEntries.push({ list: toList(list), entry });
-      continue;
-    }
     const link = toLink(before);
     // The mark sync puts on a pair is not something typed, and merging the pair is what settles it.
     if (link.label === null || link.label === SCRUBBED_MARK || link.label === POSSIBLE_DUPLICATE_LABEL) continue;
     const otherId = link.fromNode !== node.id ? link.fromNode : link.toKind === 'node' || link.toKind === 'person' ? link.toRef : null;
     droppedLinks.push({ link, other: otherId === null ? null : nodeOrNull(db, otherId, at) });
   }
-  return { droppedEntries, droppedLinks };
+  return droppedLinks;
 }
 
 function mergedInto(db: AtlasDb, nodeId: string, at: ReadAt, viewer: ReadOptions['viewer']): MergedNode[] {
@@ -387,8 +377,8 @@ function mergedInto(db: AtlasDb, nodeId: string, at: ReadAt, viewer: ReadOptions
     for (const node of direct) {
       seen.add(node.id);
       const merge = mergeOf(db, node);
-      const dropped = merge === null ? { droppedEntries: [], droppedLinks: [] } : droppedBy(db, node, merge.opId, at, viewer);
-      found.push({ node, mergedAt: merge?.at ?? null, ...dropped });
+      const droppedLinks = merge === null ? [] : droppedBy(db, node, merge.opId, at, viewer);
+      found.push({ node, mergedAt: merge?.at ?? null, droppedLinks });
     }
     next = direct.map((node) => node.id);
   }
@@ -486,6 +476,9 @@ export function listInbox(db: AtlasDb, options: ReadOptions = {}): Thought[] {
 
 // ---------------------------------------------------------------- do next
 
+/** Something that slipped this many times, the slip now open counted, is asked about: is it still worth doing? */
+const SLIPS_BEFORE_ASKING = 3;
+
 export interface DoNextView {
   readonly list: List;
   readonly limit: number;
@@ -502,6 +495,12 @@ export interface DoNextView {
    * counts only the entries this reader sees, so it reveals no hidden ones.
    */
   readonly over: number;
+  /**
+   * A slipped candidate whose `slipCount + 1` is this or more gets the line
+   * "Slipped 3 times. Still worth doing?". The one is the slip now open,
+   * which `slipCount` counts only once it is resolved.
+   */
+  readonly slipsBeforeAsking: number;
   readonly entries: { readonly entry: ListEntry; readonly node: NodeView }[];
   /** What could go on the list next. Nothing here is already on it. */
   readonly candidates: {
@@ -540,6 +539,7 @@ export function getDoNext(db: AtlasDb, options: ReadOptions = {}): DoNextView {
     // Counting hidden entries would tell an agent they exist.
     room: Math.max(0, limit - entries.length),
     over: Math.max(0, entries.length - limit),
+    slipsBeforeAsking: SLIPS_BEFORE_ASKING,
     entries,
     candidates: {
       openWindows: selectNodes(
@@ -634,8 +634,9 @@ export interface Timeline {
   /** Periods that overlap the range, as bands along the top. */
   readonly periods: Period[];
   /**
-   * Dated marks from Atlas itself: a node's deadline, and a `date` item's
-   * date, inside the range. Archived, trashed, and hidden nodes are left out.
+   * Dated marks from Atlas itself: a node's deadline, and every day in the
+   * range that a `date` item or a person's birthday falls on (one a year for
+   * one that repeats). Archived, trashed, and hidden nodes are left out.
    */
   readonly flags: TimelineFlag[];
   /**
@@ -655,33 +656,50 @@ export interface Timeline {
 
 /** One dated mark on the timeline. */
 export interface TimelineFlag {
-  /** `deadline`: the node is due that day. `date`: a `date` item's own date. */
+  /** `deadline`: the node is due that day. `date`: a `date` item falls on it, or a person's birthday does (`itemType` is `person`). */
   readonly kind: 'deadline' | 'date';
+  /** The day it falls on, which for one that repeats need not be the date stored. */
   readonly date: string;
+  /** `yearly` when this is one of the days it falls on every year. A node then has a flag for each. */
+  readonly repeats: 'yearly' | null;
+  /** The node's own type. Null for a topic or an area. */
+  readonly itemType: ItemType | null;
   readonly nodeId: string;
   readonly title: string;
   /** `Area › Topic › Item`. */
   readonly address: string;
+  /** Hidden from agents (`effectivePrivacy`), so never true for one. */
+  readonly private: boolean;
 }
 
-/** The stored date of a `date` item, from `fields.date`. */
+/** The stored date of a `date` item, and a person's birthday. */
 const ITEM_DATE = `json_extract(v.fields, '$.date')`;
+const BIRTHDAY = `json_extract(v.fields, '$.birthday')`;
+/** A `date` item or a birthday that may fall between `:from` and `:to`; `daysInRange` then says on which days. */
+const DATED_IN_RANGE = `(
+       (v.item_type = 'date' AND ${ITEM_DATE} IS date(${ITEM_DATE}) AND ${ITEM_DATE} <= :to
+        AND (${ITEM_DATE} >= :from OR json_extract(v.fields, '$.repeats') = '${YEARLY}'))
+       OR (v.item_type = 'person' AND ${BIRTHDAY} IS date(${BIRTHDAY})))`;
 
 /**
- * Deadlines and `date` items' dates between two dates, as flags, oldest
- * first. A date item's recurrence is not modelled, so only its stored date is
- * flagged.
+ * Deadlines, `date` items' dates, and birthdays between two dates, as flags,
+ * oldest first. One that repeats has a flag for each year it falls in the
+ * range. In a range of more than a hundred years, which means "from here on",
+ * repeats stop after a year (`daysInRange`).
  */
 export function timelineFlags(db: AtlasDb, input: TimelineInput, options: ReadOptions = {}): TimelineFlag[] {
   const range = parseInput(timelineInputSchema, input);
-  const { at, visible } = reading(db, options);
+  const { today, at, visible } = reading(db, options);
   const params = { from: range.from, to: range.to };
   const flag = (kind: TimelineFlag['kind'], date: string, node: NodeView): TimelineFlag => ({
     kind,
     date,
+    repeats: kind === 'date' ? (node.dated?.repeats ?? null) : null,
+    itemType: node.itemType,
     nodeId: node.id,
     title: node.title,
     address: node.address,
+    private: node.effectivePrivacy !== 'any',
   });
   const deadlines = selectNodes(
     db,
@@ -691,11 +709,10 @@ export function timelineFlags(db: AtlasDb, input: TimelineInput, options: ReadOp
   ).map((node) => flag('deadline', node.deadline ?? '', node));
   const dates = selectNodes(
     db,
-    `${CURRENT} AND ${visible} AND v.item_type = 'date'
-     AND ${ITEM_DATE} IS date(${ITEM_DATE}) AND ${ITEM_DATE} BETWEEN :from AND :to`,
+    `${CURRENT} AND ${visible} AND ${DATED_IN_RANGE}`,
     params,
     at,
-  ).map((node) => flag('date', String(node.fields['date']), node));
+  ).flatMap((node) => daysInRange(node, range, today).map((day) => flag('date', day, node)));
   return [...deadlines, ...dates].sort(
     (a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title) || a.nodeId.localeCompare(b.nodeId),
   );
@@ -738,6 +755,97 @@ export function getTimeline(db: AtlasDb, input: TimelineInput, options: ReadOpti
       at,
       'v.deadline, v.position, v.id',
     ),
+  };
+}
+
+// -------------------------------------------------------------- due by day
+
+/** How a thing falls on a day. In this order within one day. */
+const DUE_KINDS = ['deadline', 'routine', 'date', 'window_end', 'window_start', 'overdue', 'slipped'] as const;
+
+export interface DueEntry {
+  readonly id: string;
+  /**
+   * `deadline`: a task or a project topic is due. `routine`: a routine's
+   * deadline. `date`: a `date` item's own date, or a person's birthday
+   * (`itemType` is `person`). `window_end` and
+   * `window_start`: the last and the first day of its own window.
+   */
+  readonly kind: (typeof DUE_KINDS)[number];
+  /** The node's own type. Null for a topic or an area. */
+  readonly itemType: ItemType | null;
+  readonly title: string;
+  /** Hidden from agents (`effectivePrivacy`). */
+  readonly private: boolean;
+  /** Only something open slips when its window ends. Null for what is only kept. */
+  readonly status: 'open' | 'waiting' | null;
+}
+
+export interface DueDays {
+  /** The zone the days are counted in. */
+  readonly timeZone: string;
+  readonly today: string;
+  /** The day before today, for a reader in a zone where that day is not over. */
+  readonly from: string;
+  readonly to: string;
+  /** Oldest first. A day of the range that is not here has nothing. One thing may fall on a day in two ways. */
+  readonly days: { readonly date: string; readonly entries: DueEntry[] }[];
+  /** As of today: `listOverdue` and `listSlipped`. */
+  readonly overdue: DueEntry[];
+  readonly slipped: DueEntry[];
+}
+
+export const dueDaysInputSchema = z.object({
+  /** How many days after today. */
+  days: z.number().int().min(1).max(366).default(30),
+});
+export type DueDaysInput = z.input<typeof dueDaysInputSchema>;
+
+/**
+ * What falls on each of the coming days, for a client that tells of a day
+ * later without asking again. Nothing done, archived, or trashed is in it. An
+ * item that takes its window from its project topic is not named beside it.
+ */
+export function getDueDays(db: AtlasDb, input: DueDaysInput = {}, options: ReadOptions = {}): DueDays {
+  const { days } = parseInput(dueDaysInputSchema, input);
+  const { today, at, visible, dates, options: clean } = reading(db, options);
+  const range = { from: addDays(today, -1), to: addDays(today, days) };
+  const entry = (kind: DueEntry['kind'], node: NodeView): DueEntry => ({
+    id: node.id,
+    kind,
+    itemType: node.itemType,
+    title: node.title,
+    private: node.effectivePrivacy !== 'any',
+    status: node.status === 'done' ? null : node.status,
+  });
+  const byDay = new Map<string, DueEntry[]>();
+  const put = (date: string | null, kind: DueEntry['kind'], node: NodeView): void => {
+    if (date === null) return;
+    const there = byDay.get(date);
+    if (there === undefined) byDay.set(date, [entry(kind, node)]);
+    else there.push(entry(kind, node));
+  };
+  const between = (where: string): NodeView[] => selectNodes(db, `${CURRENT} AND ${visible} AND ${where}`, range, at);
+
+  for (const node of between(`v.status IN ('open', 'waiting') AND v.deadline BETWEEN :from AND :to`)) {
+    put(node.deadline, node.itemType === 'routine' ? 'routine' : 'deadline', node);
+  }
+  for (const node of between(DATED_IN_RANGE)) for (const day of daysInRange(node, range, today)) put(day, 'date', node);
+  for (const node of between(`v.status IS NOT 'done' AND ${dates.effectiveEnd} BETWEEN :from AND :to`)) put(node.effectiveEnd, 'window_end', node);
+  for (const node of between(`v.status IS NOT 'done' AND ${dates.effectiveStart} BETWEEN :from AND :to`)) put(node.effectiveStart, 'window_start', node);
+
+  return {
+    timeZone: effectiveTimeZone(db).timeZone,
+    today,
+    ...range,
+    days: [...byDay]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, entries]) => ({
+        date,
+        entries: entries.sort((a, b) => DUE_KINDS.indexOf(a.kind) - DUE_KINDS.indexOf(b.kind) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id)),
+      })),
+    overdue: listOverdue(db, clean).map((node) => entry('overdue', node)),
+    slipped: listSlipped(db, clean).map((node) => entry('slipped', node)),
   };
 }
 

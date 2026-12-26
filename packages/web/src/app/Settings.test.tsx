@@ -31,6 +31,90 @@ it('saves the limit and timeline preference after retry and reconnect', async ()
   expect(screen.getAllByText('Not available yet.')).toHaveLength(3);
 });
 
+describe('shorthand', () => {
+  const form = (name: string) => screen.getByRole('form', { name });
+  const aliases = () => world.facade.read('listAliases');
+  const lbs = { term: 'lbs', expansion: 'local bike shop' };
+
+  it('adds to an empty table, changes in place and deletes immediately', async () => {
+    world.engine.run('removeAlias', lbs);
+    await openShell({ world, at: { name: 'settings' } });
+    type('Short word', 'gh');
+    expect(screen.queryByText('Enter what the shorthand stands for.')).toBeNull();
+    fireEvent.click(button('Add'));
+    expect(screen.getByText('Enter what the shorthand stands for.')).toBeTruthy();
+    type('What it stands for', 'GitHub');
+    expect(screen.queryByText('Enter what the shorthand stands for.')).toBeNull();
+    fireEvent.click(button('Add'));
+    const row = await screen.findByRole('form', { name: 'gh · github' });
+    expect(await aliases()).toEqual([{ term: 'gh', expansion: 'github' }]);
+    expect(within(row).getAllByRole('button').map((button) => button.textContent)).toEqual(['Change', 'Delete']);
+    fireEvent.click(button('Change', row));
+    const edit = within(row);
+    fireEvent.change(edit.getByLabelText('Short word'), { target: { value: 'gc' } });
+    fireEvent.change(edit.getByLabelText('What it stands for'), { target: { value: 'Garden club' } });
+    // Hold the second half of the change long enough to read the intermediate table.
+    let finish: (() => void) | undefined;
+    let refresh: (() => void) | undefined;
+    let holdRead = false;
+    world.channel.serve((request) => {
+      if (request && typeof request === 'object' && 'name' in request && request.name === 'removeAlias' && !finish) {
+        finish = () => world.host.handle(request);
+      } else if (holdRead && request && typeof request === 'object' && 'name' in request && request.name === 'listAliases' && !refresh) {
+        refresh = () => world.host.handle(request);
+      } else world.host.handle(request);
+    });
+    const checkRow = () => {
+      expect(form('gc · garden club')).toBe(row);
+      expect(edit.getByText('garden club')).toBeTruthy();
+      expect(screen.queryByText('github')).toBeNull();
+    };
+    fireEvent.click(button('Save', row));
+    checkRow();
+    await waitFor(() => expect(finish).toBeDefined());
+    await settle();
+    expect(await aliases()).toHaveLength(2);
+    checkRow();
+    holdRead = true;
+    finish!();
+    await waitFor(() => expect(refresh).toBeDefined());
+    await settle();
+    checkRow();
+    refresh!();
+    await waitFor(() => expect(button('Delete', form('gc · garden club')).disabled).toBe(false));
+    const changed = form('gc · garden club');
+    await waitFor(async () => expect(await aliases()).toEqual([{ term: 'gc', expansion: 'garden club' }]));
+    fireEvent.click(button('Delete', changed));
+    await waitFor(() => expect(screen.queryByText('garden club')).toBeNull());
+    expect(await aliases()).toEqual([]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(form('New shorthand')).toBeTruthy();
+  });
+
+  it('shows the problem beside a duplicate word and saves nothing on Add or Save', async () => {
+    const other = { term: 'gc', expansion: 'garden club' };
+    world.engine.run('addAlias', other);
+    await openShell({ world, at: { name: 'settings' } });
+    const before = world.runtime.undoable.get();
+    for (const row of [form('New shorthand'), form('gc · garden club')]) {
+      const fields = within(row);
+      const change = fields.queryByText('Change');
+      if (change) fireEvent.click(change);
+      fireEvent.change(fields.getByLabelText('What it stands for'), { target: { value: 'another meaning' } });
+      fireEvent.change(fields.getByLabelText('Short word'), { target: { value: ' LBS ' } });
+      const message = '“lbs” already stands for “local bike shop”.';
+      expect(fields.queryByText(message)).toBeNull();
+      fireEvent.click(button(change ? 'Save' : 'Add', row));
+      expect(fields.getByText(message)).toBeTruthy();
+      fireEvent.change(fields.getByLabelText('Short word'), { target: { value: 'lbs' } });
+      expect(fields.queryByText(message)).toBeNull();
+      await settle();
+      expect(await aliases()).toEqual([other, lbs]);
+      expect(world.runtime.undoable.get()).toEqual(before);
+    }
+  });
+});
+
 describe('the server address and device token', () => {
   const server = () => screen.getByLabelText<HTMLInputElement>(/^Server address/);
   const token = 'atlas_made-up-device-token';

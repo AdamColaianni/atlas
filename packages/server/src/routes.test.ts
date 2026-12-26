@@ -38,14 +38,15 @@ afterAll(async () => {
   await h.app.close();
 });
 
-describe('what was withdrawn: checklist steps and attachments', () => {
+describe('what was withdrawn: checklist steps, attachments, and notes on list entries', () => {
   test('no request makes, changes, or removes one, for the user or for an agent', async () => {
     const own = createHarness();
     try {
       const { f } = own;
       const step = addStep(own.db, f.ctx, { itemId: f.items.fenderRopes, title: 'Measure the old ones' }).id;
       const file = { filename: 'receipt.pdf', mime: 'application/pdf', sha256: 'a'.repeat(64), path: '2026/receipt.pdf' };
-      const rows = (): unknown[] => ['steps', 'attachments'].map((table) => own.db.prepare(`SELECT * FROM ${table}`).all());
+      const rows = (): unknown[] => ['steps', 'attachments', 'list_entries'].map((table) => own.db.prepare(`SELECT * FROM ${table}`).all());
+      const { id: listId } = await own.user.ok<{ id: string }>('POST', '/lists', { body: { title: 'Before Lampfest' } });
       const before = rows();
       for (const client of [own.user, own.agent]) {
         const { id: thoughtId } = (await client.ok<{ thought: { id: string } }>('POST', '/thoughts', { body: { text: 'splice the ends' } })).thought;
@@ -59,6 +60,7 @@ describe('what was withdrawn: checklist steps and attachments', () => {
           ['POST', '/attachments', { nodeId: f.items.fenderRopes, ...file }, 404, 'no_route'],
           ['POST', '/attachments', { thoughtId, ...file }, 404, 'no_route'],
           ['POST', `/thoughts/${thoughtId}/resolve/part`, { nodeId: f.items.fenderRopes, as: 'step' }, 400, 'invalid_input'],
+          ['POST', `/lists/${listId}/entries`, { nodeId: f.items.fenderRopes, note: 'first' }, 400, 'invalid_input'],
           ['POST', `/topics/${f.topics.houseJobs}/demote`, { intoTopicId: f.topics.workbench }, 409, 'not_simple'],
           ['POST', `/areas/${f.areas.boat}/demote`, { intoAreaId: f.areas.house }, 409, 'not_simple'],
         ];
@@ -142,6 +144,7 @@ describe('the route list', () => {
       dateInTimeZone: 'helper',
       isDateString: 'helper',
       isTimeZone: 'helper',
+      isRhythm: 'helper',
       anchorDateOf: 'helper',
       monthBounds: 'helper',
       tokenize: 'helper',
@@ -220,6 +223,7 @@ describe('the route list', () => {
       listDropped: 'device copy only: what this device showed and then took back',
       // Reads the screens make through the facade on a device's own copy; no HTTP route yet.
       listChangesBetween: 'facade read; no route yet',
+      getDueDays: 'facade read; no route yet',
       searchPage: 'facade read; over HTTP GET /search takes an offset',
       listRemovedSteps: 'facade read; no route yet',
       listProjects: 'facade read; no route yet',
@@ -573,11 +577,11 @@ describe('happy paths', () => {
     const list = await go<{ id: string; kind: string }>('POST', '/lists', { title: 'Before Lampfest', nodeIds: [h.f.items.readCues] });
     expect(list.kind).toBe('manual');
     expect((await go<{ title: string }[]>('GET', '/lists')).map((entry) => entry.title)).toContain('Before Lampfest');
-    await go('POST', `/lists/${list.id}/entries`, { nodeId: h.f.items.mendMarionette, note: 'first' });
+    await go('POST', `/lists/${list.id}/entries`, { nodeId: h.f.items.mendMarionette });
     await go('POST', `/lists/${list.id}/entries/${h.f.items.mendMarionette}/reorder`, { place: 'start' });
     const view = await go<{ entries: { node: NodeBody; note: string | null; bucket: string }[] }>('GET', `/lists/${list.id}`);
     expect(view.entries.map((entry) => [entry.node.id, entry.note, entry.bucket])).toEqual([
-      [h.f.items.mendMarionette, 'first', 'left'],
+      [h.f.items.mendMarionette, null, 'left'],
       [h.f.items.readCues, null, 'left'],
     ]);
     expect(await go('DELETE', `/lists/${list.id}/entries/${h.f.items.readCues}`)).toEqual({ ok: true });

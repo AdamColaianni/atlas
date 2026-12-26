@@ -349,6 +349,31 @@ describe('scheduling', () => {
     expect(timeline.flags.items).toContainEqual(expect.objectContaining({ kind: 'date', nodeId: f.items.lampfest, date: '2025-09-20' }));
   });
 
+  test("a routine's next due date: set with schedule, read with get_node, moved on by a log", async () => {
+    const { f } = s.atlas;
+    const day = await today();
+    await s.agent.ok('edit', { nodeId: f.items.watering, fields: { rhythm: 'every-two-weeks' } });
+    await s.agent.ok('schedule', { nodeIds: [f.items.watering], deadline: addDays(day, -1) });
+    expect((await s.agent.ok('get_node', { id: f.items.watering })).node).toMatchObject({ type: 'routine', deadline: addDays(day, -1), overdue: true });
+    const logged = String((await s.agent.ok('status', { action: 'log', nodeIds: [f.items.watering] })).logged);
+    const after = await s.agent.ok('get_node', { id: f.items.watering });
+    expect(after.node.deadline).toBe(addDays(logged.slice(0, 10), 14));
+    expect(after.node.overdue).toBeUndefined();
+  });
+
+  test('a date that comes round every year: set with edit, shown by get_node, on the timeline each year', async () => {
+    const { f } = s.atlas;
+    await s.agent.ok('edit', { nodeId: f.items.lampfest, fields: { repeats: 'yearly' } });
+    const { node } = await s.agent.ok('get_node', { id: f.items.lampfest });
+    expect(node).toMatchObject({ date: '2025-09-20', yearly: true, fields: { date: '2025-09-20', repeats: 'yearly' } });
+    expect(node.nextDate >= (await today())).toBe(true);
+    const timeline = await s.agent.ok('timeline', { from: '2026-09-01', to: '2027-09-30' });
+    expect(timeline.flags.items.filter((flag: { nodeId: string }) => flag.nodeId === f.items.lampfest).map((flag: { date: string }) => flag.date)).toEqual(['2026-09-20', '2027-09-20']);
+    expect((await s.agent.call('edit', { nodeId: f.items.lampfest, fields: { repeats: 'monthly' } })).code).toBe('invalid_input');
+    await s.agent.ok('edit', { nodeId: f.items.lampfest, fields: { repeats: null } });
+    expect((await s.agent.ok('get_node', { id: f.items.lampfest })).node.yearly).toBeUndefined();
+  });
+
   test('slips, status changes, Do next, and periods', async () => {
     const { f } = s.atlas;
     await s.agent.ok('schedule', { nodeIds: [f.items.plumber], window: addDays(await today(), -20) });

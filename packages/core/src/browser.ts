@@ -18,6 +18,8 @@ export * from './types.js';
 export { ulid, isUlid } from './ids.js';
 export { positionBetween, positionsAfter } from './position.js';
 export { addDays, dateInTimeZone, isDateString, isTimeZone, monthBounds } from './dates.js';
+export { RHYTHMS, RHYTHM_STEPS, isRhythm, type Rhythm } from './rhythm.js';
+export { YEARLY } from './yearly.js';
 export { effectiveTimeZone, fallbackTimeZone, type EffectiveTimeZone, type TimeZoneSource } from './clock.js';
 
 export {

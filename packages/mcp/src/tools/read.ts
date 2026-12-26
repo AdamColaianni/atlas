@@ -250,7 +250,7 @@ const whatsNext = defineTool({
 
 const timeline = defineTool({
   name: 'timeline',
-  description: 'Between two dates: periods, flags (deadlines and date items), planned unfinished nodes, finished nodes, deadlines.',
+  description: 'Between two dates: periods, flags (deadlines, date items, and birthdays, on each day they fall), planned unfinished nodes, finished nodes, deadlines.',
   kind: 'read',
   input: z.object({ from: z.string().describe('YYYY-MM-DD'), to: z.string().describe('YYYY-MM-DD'), limit: z.number().int().min(1).max(200).default(50).describe('Per section') }),
   async run(call, input) {

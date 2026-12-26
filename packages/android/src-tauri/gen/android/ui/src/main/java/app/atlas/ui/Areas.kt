@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 data class AreaCard(
@@ -32,11 +33,11 @@ data class AreaActions(
 )
 
 @Composable
-internal fun Segment(labels: List<String>, active: Int, pick: (Int) -> Unit) {
+internal fun Segment(labels: List<String>, active: Int, size: Dp = target, pick: (Int) -> Unit) {
     Line(Modifier.background(colors.panel, control).border(1.dp, colors.edge, control).padding(4.dp), 2) {
         labels.forEachIndexed { i, label ->
             val selected = i == active
-            Box(Modifier.defaultMinSize(target, target).clip(RoundedCornerShape(5.dp))
+            Box(Modifier.defaultMinSize(size, size).clip(RoundedCornerShape(5.dp))
                 .background(if (selected) colors.tint else Color.Transparent)
                 .semantics { this.selected = selected }.clickable(role = Role.Tab) { pick(i) }
                 .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
@@ -133,7 +134,7 @@ internal fun AreasScreen(state: AreasState, actions: AreaActions) {
                     if (path.size == 2) {
                         itemsIndexed(tree.items, key = { _, row -> row.id }) { i, row ->
                             Slice(false, i == tree.items.lastIndex) {
-                                if (reorder) OrderLine(row.id, row.title, i, tree.items.size, actions.shift)
+                                if (reorder) OrderLine(row.id, row.title, i, tree.items.size, actions.shift, row)
                                 else TaskRow(row, home = false, typeLabel = true, open = { actions.open(row.id) }, finish = { actions.finish(row) })
                             }
                         }
@@ -167,7 +168,7 @@ internal fun AreasScreen(state: AreasState, actions: AreaActions) {
 @Composable
 internal fun OrderLine(id: String, title: String, index: Int, size: Int, shift: (String, Int) -> Unit, entry: Row? = null) {
     Line(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 12.dp, end = 4.dp), 0) {
-        Column(Modifier.weight(1f)) { Words(title); if (entry != null) EntryNote(entry) }
+        Column(Modifier.weight(1f)) { Words(title); if (entry != null) EntryDetails(entry) }
         if (index > 0) TapIcon(Mark.Up, "Move $title up") { shift(id, -1) } else Space(44)
         if (index < size - 1) TapIcon(Mark.Down, "Move $title down") { shift(id, 1) } else Space(44)
     }
@@ -243,7 +244,7 @@ internal fun PickLine(row: Row, selected: Boolean, pick: (String) -> Unit) {
             if (selected) Glyph(Mark.Check, colors.acc, 21)
         }
         PrivacyMark(row.locked != null)
-        Column { Words(row.title, weight = 500); Words(row.home, 13, colors.mute); EntryNote(row) }
+        Column { Words(row.title, weight = 500); Words(row.home, 13, colors.mute); EntryDetails(row) }
     }
 }
 
@@ -463,7 +464,7 @@ internal fun AreaPage(state: AreaState, actions: AreaPageActions, scroll: LazyLi
             itemsIndexed(rows, key = { _, row -> row.id }) { i, row ->
                 Slice(false, i == rows.lastIndex && !hasArchive) {
                     when {
-                        order -> OrderLine(row.id, row.title, i, rows.size, actions.shift)
+                        order -> OrderLine(row.id, row.title, i, rows.size, actions.shift, row)
                         select != null -> PickLine(row, row.id in select, actions.selection.pick)
                         else -> TaskRow(row, home = false, typeLabel = true, open = { actions.open(row.id) }, finish = { actions.finish(row) })
                     }

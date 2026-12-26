@@ -18,11 +18,15 @@ export function DayInput({
   id,
   date,
   commit,
+  describedBy,
+  max,
   required = false,
 }: {
   id: string;
   date: string | null;
   commit: (date: string) => void;
+  describedBy?: string;
+  max?: string;
   required?: boolean;
 }) {
   const saved = date ?? '';
@@ -39,7 +43,9 @@ export function DayInput({
   return (
     <DateField
       id={id}
+      aria-describedby={describedBy}
       required={required}
+      max={max}
       value={draft}
       onChange={(e) => type(e.target.value)}
       onBlur={(e) => save(e.currentTarget, false)}
@@ -108,20 +114,22 @@ export function Schedule({
               commit={(date) => choose(date ? { kind: 'day', date } : null)}
             />
           </div>
-          <div className="split">
-            <div className="label">
-              <label htmlFor={'deadline' + suffix}>
-                <Icon name="deadline" />
-                Deadline
-              </label>
-              {form.deadline && (
-                <button className="clear" aria-label="Clear deadline" onClick={() => deadline('')}>
-                  Clear
-                </button>
-              )}
+          {!data.routine && (
+            <div className="split">
+              <div className="label">
+                <label htmlFor={'deadline' + suffix}>
+                  <Icon name="deadline" />
+                  Deadline
+                </label>
+                {form.deadline && (
+                  <button className="clear" aria-label="Clear deadline" onClick={() => deadline('')}>
+                    Clear
+                  </button>
+                )}
+              </div>
+              <DayInput id={'deadline' + suffix} date={form.deadline?.date ?? null} commit={deadline} />
             </div>
-            <DayInput id={'deadline' + suffix} date={form.deadline?.date ?? null} commit={deadline} />
-          </div>
+          )}
         </div>
         {problem}
       </div>

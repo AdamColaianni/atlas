@@ -53,6 +53,7 @@ import {
   type Placement,
   type Row,
 } from './types.js';
+import { checkRepeats } from './yearly.js';
 
 /**
  * Tree operations: creating, renaming, editing, moving, reordering, changing
@@ -265,6 +266,7 @@ export function createItemIn(tx: Tx, input: z.output<typeof createItemInputSchem
   }
   refuseArchivedParent(topic);
   const itemType = input.itemType ?? topic.defaultType ?? 'task';
+  if (itemType === 'date') checkRepeats(input.fields);
   const id = tx.newId();
   insertRow(tx, 'nodes', {
     id,
@@ -332,6 +334,7 @@ export function editNode(db: AtlasDb, ctx: OperationContext, input: EditNodeInpu
   return mutate(db, ctx, 'node.edit', (tx) => {
     const node = requireNode(tx.db, parsed.nodeId, tx, editable());
     const patch: Row = {};
+    checkRepeats(parsed.fields);
     if (parsed.body !== undefined) patch['body'] = parsed.body === '' ? null : parsed.body;
     if (parsed.fields !== undefined) patch['fields'] = JSON.stringify(mergeFields(node.fields, parsed.fields));
     if (parsed.privacy !== undefined) {
@@ -466,6 +469,7 @@ export function changeItemType(db: AtlasDb, ctx: OperationContext, input: Change
   return mutate(db, ctx, 'node.type', (tx) => {
     const item = requireNode(tx.db, parsed.itemId, tx, { kind: 'item', ...editable() });
     if (item.itemType === parsed.itemType && parsed.fields === undefined) return item;
+    if (parsed.itemType === 'date') checkRepeats(parsed.fields);
     const patch: Row = { item_type: parsed.itemType };
     if (item.itemType !== parsed.itemType || parsed.fields !== undefined) {
       patch['fields'] = JSON.stringify(keepReservedFields(item.fields, parsed.fields ?? {}));

@@ -146,9 +146,9 @@ It lists the tools and walks one request in a batch: `overview`, `create`, `capt
 | `reshape` | Promote, demote, or merge. Promoting a topic to an area moves its items, unchanged, into one new topic "General"; the result names the area, the General topic, and how many items moved. Demoting a topic to an item is refused (`not_simple`) while it holds items. |
 | `archive` | Archives or restores nodes, areas included. A restored area keeps its state. |
 | `link` | Adds a link, links two nodes as related, or removes a link. |
-| `schedule` | Sets or clears windows and deadlines of up to 100 nodes. |
+| `schedule` | Sets or clears windows and deadlines of up to 100 nodes. A routine's deadline is the date it is next due. |
 | `slip` | The decision a slipped node needs. |
-| `status` | Done, reopen, waiting, routine log, do again. |
+| `status` | Done, reopen, waiting, routine log (which moves the routine's deadline on by its rhythm), do again. |
 | `do_next` | Adds to or removes from Do next. |
 | `periods` | Lists, creates, edits, carries forward, archives, or restores periods. |
 | `lists` | Every list, or one list's entries (with inherited period entries). |

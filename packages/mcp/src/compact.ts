@@ -51,6 +51,7 @@ export function compactNode(node: NodeView): Compact {
     ...(window ? { window } : {}),
     ...(node.deadline !== null ? { deadline: node.deadline } : {}),
     ...(node.itemType === 'date' && typeof node.fields?.['date'] === 'string' ? { date: node.fields['date'] } : {}),
+    ...(node.dated?.repeats ? { yearly: true, nextDate: node.dated.next } : {}),
     ...(node.slipped ? { slipped: true } : {}),
     ...(node.overdue ? { overdue: true } : {}),
     ...(node.repeatCount > 0 ? { repeats: node.repeatCount } : {}),

@@ -12,7 +12,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
 data class PeriodLine(val id: String, val title: String, val dates: String, val counts: String, val archived: Boolean = false)
-data class FlagLine(val id: String, val date: String, val title: String, val deadline: Boolean, val private: Boolean = false)
+data class FlagLine(
+    val id: String, val date: String, val title: String, val deadline: Boolean, val private: Boolean = false,
+    val yearly: Boolean = false, val itemType: String? = null,
+)
 data class Month(
     val name: String, val work: List<Row>, val flags: List<FlagLine> = emptyList(),
     val periods: List<PeriodLine> = emptyList(),
@@ -87,12 +90,18 @@ internal fun TimelineScreen(
                                 }
                                 flagIndex < month.marks.size -> {
                                     val flag = month.marks[flagIndex]
-                                    Line(Modifier.fillMaxWidth().heightIn(min = target).background(colors.soft)
+                                    Line(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.soft)
                                         .clickable { open(flag.id) }.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                         Glyph(if (flag.deadline) Mark.Deadline else Mark.Flag, if (flag.deadline) colors.acc else colors.mark, 16)
-                                        Words(flag.date, 13, colors.mark)
+                                        Words(if (flag.itemType == "routine") "Next due ${flag.date}" else flag.date, 13, colors.mark)
                                         PrivacyMark(flag.private)
-                                        Words(flag.title, 13, weight = 500)
+                                        Column(Modifier.weight(1f)) {
+                                            Words(flag.title, 13, weight = 500)
+                                            if (flag.yearly) {
+                                                Space(3)
+                                                YearlyMark(yearlyLabel(flag.itemType))
+                                            }
+                                        }
                                     }
                                 }
                                 else -> {

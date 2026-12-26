@@ -15,7 +15,7 @@ import { RuleError } from './errors.js';
  * Only the conflict policy (`sync-policy.ts`) turns this on, around one call,
  * and it is not exported from the package, so the HTTP API, the agent tools,
  * and a device's own direct calls can never set it. A device running its own
- * queue again sets two of them, `withdrawn` and `trashedThought`. Core runs synchronously,
+ * queue again sets three of them (`QUEUE_REPLAY`). Core runs synchronously,
  * so the setting is in force for exactly the call inside `asReplay` and is
  * cleared when it returns or throws.
  */
@@ -39,8 +39,8 @@ export interface ReplayAllowances {
   /** U12: `createList` creates the list with what is left of its pin and starting nodes. */
   readonly partialList: boolean;
   /**
-   * Checklist steps and attachments are no longer part of Atlas, and nothing
-   * new makes one (`refuseWithdrawn`). An operation made before that, by an
+   * Checklist steps, attachments, and notes typed on list entries are no
+   * longer part of Atlas, and nothing new makes one (`refuseWithdrawn`). An operation made before that, by an
    * app or an agent of an earlier version, still applies as it did.
    */
   readonly withdrawn: boolean;
@@ -50,6 +50,12 @@ export interface ReplayAllowances {
    * to keep is not left there.
    */
   readonly trashedThought: boolean;
+  /**
+   * A routine logged for a day after today, which an app of an earlier
+   * version still takes. The entry is kept, and it decides nothing until
+   * that day (`newestDone` in `rows.ts`).
+   */
+  readonly futureLog: boolean;
 }
 
 /** Everything the sync path allows. */
@@ -62,12 +68,14 @@ export const SYNC_REPLAY: ReplayAllowances = Object.freeze({
   partialList: true,
   withdrawn: true,
   trashedThought: true,
+  futureLog: true,
 });
 
 /**
  * What a device allows when it runs its own queue again. The queue may hold
- * a step or a file added before those were withdrawn, or the filing of a
- * thought another device trashed meanwhile, and the server will take either.
+ * a step, a file, or an entry's note from before those were withdrawn, a
+ * routine logged for a day to come, or the filing of a thought another device
+ * trashed meanwhile, and the server will take each of them.
  * Everything else is refused here as it is for a direct call.
  */
 export const QUEUE_REPLAY: ReplayAllowances = Object.freeze({
@@ -79,6 +87,7 @@ export const QUEUE_REPLAY: ReplayAllowances = Object.freeze({
   partialList: false,
   withdrawn: true,
   trashedThought: true,
+  futureLog: true,
 });
 
 let current: ReplayAllowances | null = null;
@@ -99,16 +108,16 @@ export function replayAllows(key: keyof ReplayAllowances): boolean {
   return current !== null && current[key];
 }
 
-/** Refuses a new checklist step or attachment, whoever makes it. Only a replay of one made before may pass. */
-export function refuseWithdrawn(what: 'step' | 'attachment'): void {
+const WITHDRAWN = {
+  step: "Atlas no longer makes checklist steps. Add the text to the item's notes, or make an item of it.",
+  attachment: 'Atlas no longer records attachments. Add a link to the file instead.',
+  entryNote: "Atlas no longer keeps a note on a list entry. Add the text to the item's notes.",
+} as const;
+
+/** Refuses a new checklist step, attachment, or note on a list entry, whoever makes it. Only a replay of one made before may pass. */
+export function refuseWithdrawn(what: keyof typeof WITHDRAWN): void {
   if (replayAllows('withdrawn')) return;
-  throw new RuleError(
-    'invalid_input',
-    what === 'step'
-      ? "Atlas no longer makes checklist steps. Add the text to the item's notes, or make an item of it."
-      : 'Atlas no longer records attachments. Add a link to the file instead.',
-    { withdrawn: what },
-  );
+  throw new RuleError('invalid_input', WITHDRAWN[what], { withdrawn: what });
 }
 
 /**

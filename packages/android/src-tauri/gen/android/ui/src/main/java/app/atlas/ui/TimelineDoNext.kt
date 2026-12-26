@@ -52,16 +52,13 @@ internal suspend fun Atlas.carry(group: CarryGroup, to: WindowChoice): Outcome {
 }
 
 @Composable
-internal fun DoNextPage(planning: Planning, atlas: Atlas, state: View<DoNextData>, scroll: LazyListState, act: (Row, TaskAction) -> Unit, split: (id: String) -> Unit, area: VisitArea) {
+internal fun DoNextPage(planning: Planning, atlas: Atlas, state: View<DoNextData>, scroll: LazyListState, act: (Row, TaskAction) -> Unit, area: VisitArea) {
     val view by planning.beside.collectAsStateWithLifecycle()
     val beside = (view as? View.Ready)?.data
     val offers = beside?.offers.orEmpty()
     val open = { row: Row -> planning.open(row.id, beside?.places.orEmpty(), area) }
     DoNextScreen(state, scroll, planning::retry, act, open,
         shift = planning::shift,
-        slipCounts = (state as? View.Ready)?.data?.slips.orEmpty(),
-        // An item's parts are the tasks of a topic made of it. A project has them already, on its page.
-        split = { row -> if (row.kind == "topic") open(row) else split(row.id) },
         carry = if (beside?.groups.isNullOrEmpty()) null else planning::beginCarry,
         offer = if (offers.isEmpty()) null else ({ offers.forEach { one -> key(one.node.id) { RoutineOffer(one.node.title) { atlas.offers.answer(one, it) } } } }))
     if (planning.carrying && beside != null) {

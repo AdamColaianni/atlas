@@ -18,7 +18,7 @@ data class LinkLine(val id: String, val label: String, val kind: String, val dir
     val target: Node? = null, val ref: String? = null)
 data class MergedLine(val title: String, val type: String, val date: String?, val fields: List<Pair<String, String>>,
     val notes: String?, val window: String?, val deadline: String?,
-    val droppedEntries: List<ItemListed> = emptyList(), val droppedLinks: List<LinkLine> = emptyList())
+    val droppedLinks: List<LinkLine> = emptyList())
 data class Original(val id: String, val words: String, val date: String, val private: Boolean = false, val erased: Boolean = false, val note: String? = null)
 data class WordingEdit(val field: String, val before: String?, val after: String?)
 data class HistoryChange(val title: String, val edits: List<WordingEdit> = emptyList())
@@ -37,6 +37,7 @@ data class ItemState(
     val showNext: Boolean = true,
     val merged: List<MergedLine> = emptyList(),
     val routineLog: List<String> = emptyList(),
+    val nextOccurrence: String? = null,
 )
 data class ThoughtState(val original: Original, val privacy: Privacy, val history: List<HistoryLine>, val historyOpen: Boolean = false,
     val trashed: Boolean = false, val problem: String? = null,
@@ -52,12 +53,13 @@ data class ItemActions(
     val schedule: (ScheduleChange) -> Unit, val rhythm: (String) -> Unit, val doneDate: (LocalDate) -> Unit,
     val follow: (LinkLine) -> Unit, val unlink: (String) -> Unit,
     val changeType: ((String) -> Unit)? = null,
+    val yearly: (Boolean) -> Unit = {},
 )
 
 @Composable
-internal fun SwitchLine(label: String, on: Boolean, hint: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) {
-    Line(Modifier.heightIn(min = target).clip(control).toggleable(on, enabled, Role.Switch, onValueChange = change)) {
-        Column(Modifier.weight(1f, fill = hint != null)) {
+internal fun SwitchLine(label: String, on: Boolean, hint: String? = null, enabled: Boolean = true, modifier: Modifier = Modifier, fill: Boolean = hint != null, change: (Boolean) -> Unit) {
+    Line(modifier.heightIn(min = target).clip(control).toggleable(on, enabled, Role.Switch, onValueChange = change)) {
+        Column(Modifier.weight(1f, fill = fill)) {
             Words(label, 15, weight = if (hint == null) 500 else 650)
             hint?.let { Space(4); Words(it, 13, colors.mute) }
         }
@@ -78,7 +80,7 @@ internal fun Access(privacy: Privacy, change: (Boolean) -> Unit, compact: Boolea
         privacy.readable -> "Visible to agents."
         else -> "Private · only you"
     }
-    SwitchLine("AI agents can read", privacy.readable && inherited == null, hint, inherited == null, change)
+    SwitchLine("AI agents can read", privacy.readable && inherited == null, hint, inherited == null, change = change)
 }
 
 @Composable
@@ -207,6 +209,7 @@ internal fun LinkRows(links: List<LinkLine>, follow: (LinkLine) -> Unit, unlink:
             if (link.target != null || link.kind == "url" && isWebAddress(link.ref.orEmpty())) {
                 Link(text, Mark.Link, Modifier.weight(1f).heightIn(min = 48.dp), size = 15) { follow(link) }
             } else Words(text, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+            link.target?.yearlyLabel?.let { YearlyMark(it) }
             if (unlink != null && link.direction != "Linked from") {
                 TapIcon(Mark.Close, "Remove link to ${link.label}", size = 48.dp) { unlink(link.id) }
             }
@@ -325,25 +328,48 @@ internal fun ItemSheet(state: ItemState, actions: ItemActions) {
         }
         Space(8); Rule(); Space(8)
         if (row.routine != null) {
-            Title("Rhythm", 15)
-            Space(10)
-            Chips {
-                listOf("Daily", "Weekly", "Every two weeks", "Monthly").forEach { label ->
-                    Button(label, filled = row.routine.rhythm == label, compact = true) { actions.rhythm(label) }
+            RhythmChoices(row.routine.rhythm, actions.rhythm)
+            Space(12)
+            Words("Last done", 13, colors.mute)
+            Space(5)
+            Line {
+                Column(Modifier.weight(1f)) {
+                    DateField("Last done", state.lastDone, state.schedule.today, labelled = false,
+                        minHeight = 48.dp, latest = state.schedule.today, change = actions.doneDate)
+                }
+                Box(Modifier.width(108.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (row.routine.doneToday) Pill("Done today", colors.acc, colors.tint)
+                    else Button("Done today", Modifier.heightIn(min = 48.dp), filled = true) { actions.act(NodeAction.Log) }
                 }
             }
-            Space(12)
+            Space(10)
+            Line(Modifier.heightIn(min = 24.dp)) {
+                Words("Next due", 13, colors.mute)
+                if (row.overdue) Pill("Overdue", colors.warn, colors.warnBg, Mark.Deadline)
+            }
+            Space(5)
             Line {
-                Column(Modifier.weight(1f)) { DateField("Last done", state.lastDone, state.schedule.today, change = actions.doneDate) }
-                if (row.routine.doneToday) Pill("Done today", colors.acc, colors.tint)
-                else Button("Done today", filled = true) { actions.act(NodeAction.Log) }
+                Column(Modifier.weight(1f)) {
+                    DateField("Next due", state.schedule.deadline, state.schedule.today, labelled = false,
+                        placeholder = "No date set", minHeight = 48.dp) { actions.schedule(ScheduleChange.Deadline(it)) }
+                }
+                Box(Modifier.width(108.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (state.schedule.deadline != null) Link("Clear", modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = "Clear next due date" }) {
+                        actions.schedule(ScheduleChange.Deadline(null))
+                    }
+                }
+            }
+            if (state.routineLog.isEmpty()) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                Words("Never done", 13, colors.mute)
             }
         }
         RoutineLog(row.id, state.routineLog)
         if (row.routine != null || state.routineLog.isNotEmpty()) { Space(16); Rule(); Space(10) }
         val showNext = state.showNext && !state.archived && state.archivedThrough == null && !row.done &&
             (row.onNext || row.kind == "task" && row.doable && row.waiting == null && row.routine == null)
-        Line(Modifier.fillMaxWidth()) {
+        // Logging takes a routine off Do next. Keep the state line as tall as its button.
+        Line(Modifier.fillMaxWidth().heightIn(min = if (row.routine != null) target else 0.dp)) {
             Words("State", 14, colors.mute, modifier = Modifier.width(50.dp))
             Wrap(Modifier.weight(1f), 8) {
                 Words(row.waiting ?: state.status)
@@ -356,15 +382,37 @@ internal fun ItemSheet(state: ItemState, actions: ItemActions) {
                 modifier = Modifier.semantics { contentDescription = if (row.onNext) "Remove from Do next" else "Add to Do next" },
                 filled = !row.onNext) { actions.act(NodeAction.ToggleNext) }
         }
-        state.fields.forEach { (key, value) -> Property(key) { Words(value) } }
+        val dateLabel = when (row.kind) {
+            "person" -> "Birthday"
+            "date" -> "Date"
+            else -> null
+        }
+        if (dateLabel != null && (row.kind == "date" || dateLabel in state.fields)) {
+            Property(dateLabel) { Words(state.fields[dateLabel] ?: "No date set") }
+            if (row.kind == "date") {
+                val hint = when {
+                    state.fields[dateLabel] == null -> "Set a date in Edit details"
+                    !row.yearly -> "One-time date"
+                    state.nextOccurrence == null -> "No upcoming date"
+                    else -> "Next · ${state.nextOccurrence}"
+                }
+                SwitchLine("Repeats every year", row.yearly, hint = hint,
+                    modifier = Modifier.heightIn(min = 48.dp), change = actions.yearly)
+            } else if (row.yearly) {
+                Property("Next") {
+                    Wrap { state.nextOccurrence?.let { Words(it) }; YearlyMark() }
+                }
+            }
+        }
+        state.fields.forEach { (key, value) -> if (key != dateLabel) Property(key) { Words(value) } }
         state.notes?.let { Property("Notes") { Words(it) } }
         if (row.routine == null && (row.kind == "task" || row.window != null)) {
             Property("Window") { if (row.window == null) Words("No window") else WindowBadge(row.copy(waiting = null)) }
         }
-        row.deadline?.let { Property("Deadline") { Words(it, color = if (row.overdue) colors.warn else colors.ink) } }
-        Property("On lists") { Words(state.lists.joinToString("\n").ifBlank { "None" }) }
+        if (row.routine == null) row.deadline?.let { Property("Deadline") { Words(it, color = if (row.overdue) colors.warn else colors.ink) } }
+        Property("On lists") { Words(state.lists.joinToString(", ").ifBlank { "None" }) }
         Space(9); Rule(); Space(8)
-        key(row.id) { Schedule(state.schedule.copy(warning = null), actions.schedule) }
+        key(row.id) { Schedule(state.schedule.copy(warning = null), showDeadline = row.routine == null, change = actions.schedule) }
         Space(20); Rule(); Space(14)
         Links(state.links, { actions.act(NodeAction.AddLink) }, actions.follow, actions.unlink)
         key(row.id) {
@@ -404,16 +452,10 @@ internal fun Merged(nodes: List<MergedLine>) {
             node.fields.forEach { (key, value) -> Property(key) { Words(value) } }
             node.notes?.takeIf { it.isNotBlank() }?.let { Property("Notes") { Words(it) } }
             node.window?.let { Property("Window") { Words(it) } }
-            node.deadline?.let { Property("Deadline") { Words(it) } }
-            if (node.droppedEntries.isNotEmpty() || node.droppedLinks.isNotEmpty()) {
+            node.deadline?.let { Property(if (node.type == "routine") "Next due" else "Deadline") { Words(it) } }
+            if (node.droppedLinks.isNotEmpty()) {
                 Space(10); Rule(); Space(10)
-                Words("Left out of the merge", 14, colors.mute, 650)
-                node.droppedEntries.forEach { (list, entry) ->
-                    Property("List") {
-                        Words(list.title, weight = 600)
-                        entry.note?.let { Words(it) }
-                    }
-                }
+                Words("Not carried over", 14, colors.mute, 650)
                 node.droppedLinks.forEach { link ->
                     Property(link.direction) {
                         Words(link.target?.title ?: link.ref.orEmpty(), weight = 600)

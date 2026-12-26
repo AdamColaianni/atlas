@@ -25,11 +25,12 @@ private val TYPE_FIELDS = mapOf(
 
 /** Kept in `fields` by core for itself, or shown by a control of its own. */
 internal val LEVEL_FIELDS = setOf("wasTopic", "wasArea", "promotedFromTopic", "promotedFromType")
-private val NOT_SHOWN = LEVEL_FIELDS + setOf("waitingOn", "rhythm")
+private val NOT_SHOWN = LEVEL_FIELDS + "waitingOn"
 private val FIELD_TYPES = TYPE_FIELDS.values.flatten().associateBy { it.name }
 internal fun fieldLabel(key: String): String = when (key) {
     "waitingOn" -> "Waiting on"
     "rhythm" -> "Rhythm"
+    "repeats" -> "Repeats"
     else -> FIELD_TYPES[key]?.label ?: key
 }
 internal const val NAME = "Name"
@@ -47,15 +48,21 @@ internal fun textOf(value: JsonElement?): String = when (value) {
     else -> value.toString()
 }
 
-/** The type's fields in its order, set or not, then whatever else is stored. */
+/** An item offers unset fields too. A place offers just what it kept, in the former type's order. */
 internal fun fieldsOf(node: Node): List<ItemField> {
-    val own = TYPE_FIELDS[node.itemType].orEmpty()
-    val more = node.fields.keys.filter { name -> name !in NOT_SHOWN && own.none { it.name == name } }.map { ItemField(it, it, false, "") }
+    val item = node.kind == "item"
+    val type = if (item) node.itemType else textOf(node.fields["promotedFromType"])
+    val own = TYPE_FIELDS[type].orEmpty()
+    val more = node.fields.keys.filter { name ->
+        name !in NOT_SHOWN && !(item && name == "rhythm") && !(node.itemType == "date" && name == "repeats") && own.none { it.name == name }
+    }.map { ItemField(it, if (item) it else fieldLabel(it), false, "") }
     val taken = mutableSetOf(NAME, NOTES)
-    return (own + more).map { field ->
+    return (own + more).mapNotNull { field ->
+        val text = textOf(node.fields[field.name])
+        if (!item && text.isEmpty()) return@mapNotNull null
         var label = field.label
         while (!taken.add(label)) label += " (field)"
-        field.copy(label = label, text = textOf(node.fields[field.name]))
+        field.copy(label = label, text = text)
     }
 }
 
@@ -131,10 +138,7 @@ internal fun itemOf(detail: ItemDetail, above: Collection<Node>, batches: Map<St
             status = statusOf(node, more, format),
             privacy = privacyOf(node, above),
             schedule = scheduleOf(node, more, context, project, detail.anchor, anchors),
-            lists = detail.lists.map { (list, entry) ->
-                val note = entry.note?.takeUnless { it.isBlank() || it == PULLED_FORWARD }
-                if (note == null) list.title else "${list.title} · $note"
-            },
+            lists = detail.lists.map { it.list.title },
             links = detail.links.lines(),
             merged = context.merged(detail.mergedFrom),
             routineLog = format.logDays(detail.routineLog),
@@ -149,6 +153,7 @@ internal fun itemOf(detail: ItemDetail, above: Collection<Node>, batches: Map<St
             // What the engine takes, but for a full list, which it refuses in words.
             showNext = node.id in context.next || node.itemType == "task" && node.status == "open",
             lastDone = dayOrNull(node.lastDoneAt?.let(format::dayOf)),
+            nextOccurrence = node.dated?.next?.let(format::date),
         ),
         detail,
     )
@@ -172,7 +177,7 @@ internal class ItemPlaces(val areas: List<EntryLine> = emptyList(), val topics: 
 internal fun placesOf(trees: List<ItemTree>) = ItemPlaces(
     trees.map { EntryLine(it.area.id, it.area.title, ReviewWords.home(it.area), private = it.area.effectivePrivacy == "none") },
     trees.flatMap { it.topics }.map { EntryLine(it.topic.id, it.topic.title, it.topic.areaTitle, private = it.topic.effectivePrivacy == "none") },
-    trees.flatMap { it.topics }.flatMap { it.items }.map { (node) -> EntryLine(node.id, node.title, listOfNotNull(node.areaTitle, node.topicTitle).joinToString(" › "), private = node.effectivePrivacy == "none") },
+    trees.flatMap { it.topics }.flatMap { it.items }.map { (node) -> EntryLine(node.id, node.title, listOfNotNull(node.areaTitle, node.topicTitle).joinToString(" › "), private = node.effectivePrivacy == "none", yearlyLabel = node.yearlyLabel) },
 )
 
 // ------------------------------------------------------------------ erasing
@@ -234,7 +239,7 @@ internal fun Format.keptFields(fields: JsonObject, topic: Boolean = false): List
     }
 }
 
-internal fun RowContext.merged(nodes: List<MergedNode>) = nodes.map { (node, at, droppedEntries, droppedLinks) ->
+internal fun RowContext.merged(nodes: List<MergedNode>) = nodes.map { (node, at, droppedLinks) ->
     val window = node.windowKind?.let { kind ->
         val label = row(node).window
         if (kind in listOf("relative", "period") && node.effectiveStart != null && node.effectiveEnd != null)
@@ -242,7 +247,7 @@ internal fun RowContext.merged(nodes: List<MergedNode>) = nodes.map { (node, at,
     }
     MergedLine(node.title, (node.itemType ?: if (node.isProject == true) "project" else node.kind).replace('_', ' '),
         at?.let(format::instant), format.keptFields(node.fields), node.body, window, node.deadline?.let(format::date),
-        droppedEntries, droppedLinks.map { (link, other) ->
+        droppedLinks.map { (link, other) ->
             val outgoing = link.fromNode == node.id
             val ref = if (link.toKind in listOf("node", "person")) "Deleted node" else link.toRef
             LinkLine(link.id, link.label.orEmpty(), link.toKind, if (outgoing) "Link to" else "Link from", other, ref)

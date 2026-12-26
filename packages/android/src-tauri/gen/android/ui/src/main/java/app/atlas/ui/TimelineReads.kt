@@ -33,7 +33,10 @@ object FinishableReader : KSerializer<Finishable> {
 }
 
 @Serializable
-data class DateFlag(val kind: String, val date: String, val nodeId: String, val title: String)
+data class DateFlag(
+    val kind: String, val date: String, val nodeId: String, val title: String,
+    val repeats: String? = null, val itemType: String? = null, val private: Boolean = false,
+)
 
 @Serializable
 data class TimelineDates(val flags: List<DateFlag>, val planned: List<Node>, val finished: List<Finishable>, val deadlines: List<Node>)
@@ -56,7 +59,7 @@ data class TopicProgress(val done: Int, val total: Int)
 internal val TopicProgress.words get() = if (total == 0) null else "$done of $total done"
 
 @Serializable
-data class PeriodEntry(val node: Finishable, val bucket: String, val progress: TopicProgress? = null, val note: String? = null)
+data class PeriodEntry(val node: Finishable, val bucket: String, val progress: TopicProgress? = null)
 
 @Serializable
 data class PeriodContents(val entries: List<PeriodEntry>)

@@ -45,7 +45,7 @@ typealias ItemLinks = NodeLinks
 @Serializable
 data class MergedNode(
     val node: Node, val mergedAt: String? = null,
-    val droppedEntries: List<ItemListed> = emptyList(), val droppedLinks: List<DroppedLink> = emptyList(),
+    val droppedLinks: List<DroppedLink> = emptyList(),
 )
 
 @Serializable
@@ -58,7 +58,7 @@ data class RoutineLogEntry(val doneAt: String)
 data class ItemList(val title: String)
 
 @Serializable
-data class ItemListed(val list: ItemList, val entry: ListEntry)
+data class ItemListed(val list: ItemList)
 
 @Serializable
 data class ItemDevice(val name: String)

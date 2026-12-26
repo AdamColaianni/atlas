@@ -8,7 +8,7 @@ How the pieces of the model affect each other.
 2. **Window and deadline are different, and both exist.** A window is when the user plans to work on something. A deadline is a fixed date something is due. Both are optional. The timeline draws a window as a bar and a deadline as a mark at its date.
 3. **A project topic's window is a span.** Items inside it with no window of their own are taken as inside that span. An item can have its own narrower window. An item window outside its topic's window gets a warning, not a block.
 4. **Slipping is about windows.** A window that closes with the work unfinished produces one decision. A passed deadline is shown as overdue and stays visible until handled.
-5. **Slips are counted.** Each slip that is decided adds one, so an item that keeps slipping can be asked about: is it still worth doing, or should it go to Someday?
+5. **Slips are counted.** Each slip that is decided adds one, so an item that keeps slipping can be asked about from its third slip on: is it still worth doing, or should it go to Someday?
 6. **A finished project.** When the last open task under a project topic is done, core reports that the project may be finished. The Android app then asks once, and an agent is told. A finished project moves to the past side of the timeline.
 
 ## Windows that keep up

@@ -618,6 +618,42 @@ a.it:hover {
 .actions .btn {
   font-size: 13px;
 }
+/* Logging changes all three labels together. Reserve their space on the first render. */
+.actions .routine-done {
+  width: 96px;
+  justify-content: center;
+  min-height: var(--hit);
+}
+.routine-due {
+  width: 212px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  container-type: inline-size;
+}
+@container (min-width: 720px) {
+  .routine-due {
+    width: 284px;
+  }
+}
+.routine-due .due:not(.late),
+.routine-due .meta {
+  padding: 3px 8px;
+}
+.tt:has(.routine-summary) {
+  container-type: inline-size;
+}
+@container (max-width: 285px) {
+  .routine-summary {
+    min-height: 2lh;
+  }
+}
+@container (max-width: 283px) {
+  .routine-due > * {
+    min-height: calc(2lh + 6px);
+  }
+}
 .more {
   width: 100%;
   color: var(--acc);
@@ -1303,9 +1339,12 @@ html {
 }
 .lock {
   display: inline-flex;
+  color: inherit;
+}
+.lock,
+.yearly {
   vertical-align: middle;
   margin-right: 5px;
-  color: inherit;
 }
 .lock svg {
   width: 15px;
@@ -1581,6 +1620,34 @@ html {
 .dates .label:has(button) label svg {
   display: none;
 }
+/* Keep the date fields aligned when Done today becomes a mark or Clear goes away. */
+.dateform .routine-date {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px;
+}
+.dateform .routine-date input {
+  width: 100%;
+  font-size: 15px;
+}
+.routine-date :is(.pill, .sectionlink) {
+  justify-self: center;
+}
+.due-heading {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 26px;
+  margin: 10px 0 5px;
+}
+#detail .routine-log {
+  min-height: var(--hit);
+}
+#detail .routine-log > .sectionlink {
+  display: flex;
+}
+.occurrence {
+  min-height: 1lh;
+}
 .erase:hover {
   color: var(--warn);
 }
@@ -1764,7 +1831,8 @@ html {
   }
 }
 @media (max-width: 820px), (pointer: coarse) and (max-width: 1000px) and (max-height: 500px) {
-  .control {
+  .control,
+  .dateform .routine-date input {
     font-size: 16px;
   }
   .signal {
@@ -2329,10 +2397,10 @@ button:disabled {
   scroll-margin-block: 12px;
 }
 
-/* Text kept with a node, a thought or a list entry. */
+/* Text kept with a node or a thought. */
 .area-summary,
 .node-notes dd,
-.entry-note,
+.link-label,
 .server-note,
 .shorthand,
 .wording > div {
@@ -2383,7 +2451,8 @@ button:disabled {
 #detail .merged article .node-notes {
   margin-top: 8px;
 }
-.entry-note,
+.link-label,
+.slip-question,
 .server-note {
   display: block;
   margin-top: 3px;
@@ -2391,9 +2460,9 @@ button:disabled {
   color: var(--ink);
   font-weight: 400;
 }
-.done .tt .entry-note {
-  display: inline-block;
-  width: 100%;
+.slip-question {
+  color: var(--warn);
+  font-weight: 600;
 }
 .server-note {
   border-left: 2px solid var(--edge);
@@ -2433,10 +2502,79 @@ button:disabled {
   margin: 6px 0 0;
   padding: 0;
 }
+.shorthand-table {
+  container-type: inline-size;
+}
 .lineup.shorthand {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 136px;
+  grid-template-rows: minmax(max(38px, var(--hit)), auto) 20px;
+  align-items: center;
+  padding-block: 10px 4px;
+  gap: 3px 10px;
+}
+/* The original words still size a long row while its inputs are open. */
+.shorthand .short-word {
+  grid-area: 1 / 1;
+}
+.shorthand .expansion {
+  grid-area: 1 / 2;
+}
+.shorthand > [aria-hidden='true'] {
+  visibility: hidden;
+}
+.shorthand label {
+  display: grid;
+  align-self: end;
+  gap: 3px;
+  color: var(--mute);
+  font-size: 13px;
+}
+.shorthand .control {
+  min-width: 0;
+  font-size: 15px;
+}
+.shorthand .actions {
+  grid-area: 1 / 3;
+  flex-wrap: nowrap;
+  align-self: center;
+  justify-content: end;
+  min-height: max(38px, var(--hit));
+  gap: 10px;
+}
+.shorthand:has(label > span) .actions {
+  align-self: end;
+}
+.shorthand-problem {
+  grid-column: 1/-1;
+  align-self: stretch;
+  color: var(--warn);
+  font-size: 13px;
+  overflow: auto;
+}
+.shorthand-problem .notice {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+}
+@container (max-width: 460px) {
+  .lineup.shorthand {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    grid-template-rows: minmax(max(38px, var(--hit)), auto) max(40px, var(--hit));
+    row-gap: 6px;
+    padding-block: 10px;
+  }
+  .shorthand .actions {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .shorthand-problem {
+    grid-row: 2;
+    margin-right: 146px;
+  }
+  .shorthand:has(#shorthand-new-add) .shorthand-problem {
+    margin-right: 72px;
+  }
 }
 .wording > div {
   margin-top: 6px;

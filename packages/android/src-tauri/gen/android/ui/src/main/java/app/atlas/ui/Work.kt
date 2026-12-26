@@ -52,8 +52,27 @@ internal fun WindowBadge(row: Row) {
 }
 
 @Composable
-internal fun EntryNote(row: Row) {
-    row.entryNote?.takeIf { it.isNotBlank() }?.let { Space(4); Words(it) }
+internal fun YearlyMark(label: String = "Yearly") {
+    Pill(label, colors.proj, colors.projBg, Mark.Repeat)
+}
+
+@Composable
+internal fun EntryDetails(row: Row) {
+    if (row.yearly) { Space(4); YearlyMark(yearlyLabel(row.kind)) }
+    if (row.routine != null) { Space(4); RoutineDue(row) }
+}
+
+@Composable
+private fun RoutineDue(row: Row) {
+    val date = row.deadline
+    when {
+        date == null -> Line(Modifier.heightIn(min = 24.dp)) { Words("No date set", 13, colors.mute) }
+        row.overdue -> Pill("Overdue · Next due $date", colors.warn, colors.warnBg, Mark.Deadline)
+        else -> Line(Modifier.heightIn(min = 24.dp), 4) {
+            Glyph(Mark.Deadline, colors.acc, 15)
+            Words("Next due $date", 12, weight = 650)
+        }
+    }
 }
 
 @Composable
@@ -64,6 +83,8 @@ internal fun TaskRow(
 ) {
     val routine = row.routine
     val finished = row.done || routine?.doneToday == true
+    val nextBadge = row.onNext && !today
+    val deadline = row.deadline?.takeIf { routine == null && dueDate == null && !row.done && row.waiting == null }
     Row(Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
         .padding(start = 4.dp, end = if (remove != null) 9.dp else 11.dp, top = if (today) 6.dp else 10.dp, bottom = if (today) 11.dp else 12.dp)) {
         val canFinish = row.doable && finish != null && routine?.doneToday != true
@@ -77,40 +98,50 @@ internal fun TaskRow(
             } else Glyph(if (row.doable && routine == null) Mark.Task else glyphFor(row.kind), if (canFinish) colors.edge else colors.mute, 21)
         }
         Space(4)
-        Column(Modifier.weight(1f).padding(top = 9.dp)) {
-            if (typeLabel) Words(row.kind.replace('_', ' ').replaceFirstChar { it.uppercase() }, 13, colors.mute, 500)
-            Line(gap = 4) {
-                row.locked?.let { Glyph(Mark.Lock, colors.mute, 15, it) }
-                Words(row.title, if (today) 16 else 15, if (row.done) colors.mute else colors.ink, if (today) 650 else 500,
-                    modifier = Modifier.weight(1f, false), strike = row.done && row.finished == null)
-                if (dueDate != null) {
-                    Glyph(Mark.Deadline, colors.acc, 15, "Due")
-                    Words(dueDate, 13, colors.acc, 600)
+        Column(Modifier.weight(1f)) {
+            // Only the title shares its width with Done. The rhythm and the badges have the whole line.
+            Line(gap = 6) {
+                Column(Modifier.weight(1f).padding(top = 9.dp)) {
+                    if (typeLabel) Words(row.kind.replace('_', ' ').replaceFirstChar { it.uppercase() }, 13, colors.mute, 500)
+                    Line(gap = 4) {
+                        row.locked?.let { Glyph(Mark.Lock, colors.mute, 15, it) }
+                        Words(row.title, if (today) 16 else 15, if (row.done) colors.mute else colors.ink, if (today) 650 else 500,
+                            modifier = Modifier.weight(1f, false), strike = row.done && row.finished == null)
+                        if (dueDate != null) {
+                            Glyph(Mark.Deadline, colors.acc, 15, "Due")
+                            Words(dueDate, 13, colors.acc, 600)
+                        }
+                    }
+                }
+                if (routine != null && !today && finish != null) {
+                    Box(Modifier.width(84.dp).heightIn(min = 48.dp), contentAlignment = Alignment.CenterEnd) {
+                        if (finished) Pill("Done today", colors.acc, colors.tint)
+                        else Button("Done", Modifier.heightIn(min = 48.dp), click = finish)
+                    }
                 }
             }
-            if (routine != null) Words("${routine.rhythm} · " + (routine.lastDone?.let { "Last done $it" } ?: "Never done"), 13, colors.mute)
+            if (routine != null) {
+                Words("${routine.rhythm} · " + (routine.lastDone?.let { "Last done $it" } ?: "Never done"), 13, colors.mute)
+            }
             val address = listOfNotNull(row.home.takeIf { home && it.isNotEmpty() }, row.progress)
             if (address.isNotEmpty()) { Space(2); Words(address.joinToString(" · "), 13, colors.mute) }
-            EntryNote(row)
+            if (row.yearly) { Space(4); YearlyMark(yearlyLabel(row.kind)) }
             if (row.finished != null) { Space(2); Words("Finished ${row.finished}", 13, colors.done, 600) }
-            else if (row.repeats > 0 || row.window != null || row.deadline != null && dueDate == null || row.waiting != null || row.pulledForward || row.onNext && !today) {
+            else if (row.repeats > 0 || row.window != null || deadline != null || row.waiting != null || row.pulledForward || nextBadge || routine != null) {
                 Space(4)
                 Wrap {
-                    if (!today && row.onNext) Pill("Do next", colors.acc, colors.tint, Mark.Next)
+                    if (nextBadge) Pill("Do next", colors.acc, colors.tint, Mark.Next)
                     if (row.pulledForward) Pill("Pulled forward")
                     if (row.repeats > 0) Pill("×${row.repeats}", colors.proj, colors.projBg, Mark.Repeat)
                     WindowBadge(row)
-                    if (dueDate == null && row.deadline != null && !row.done && row.waiting == null) {
-                        if (row.overdue) Pill("Overdue · ${row.deadline}", colors.warn, colors.warnBg, Mark.Deadline)
-                        else Line(gap = 4) { Glyph(Mark.Deadline, colors.acc, 15); Words("Due ${row.deadline}", 12, weight = 650) }
+                    if (routine != null) RoutineDue(row)
+                    else if (deadline != null) {
+                        if (row.overdue) Pill("Overdue · $deadline", colors.warn, colors.warnBg, Mark.Deadline)
+                        else Line(gap = 4) { Glyph(Mark.Deadline, colors.acc, 15); Words("Due $deadline", 12, weight = 650) }
                     }
                 }
             }
             if (actions != null) { Space(10); actions() }
-        }
-        if (routine != null && !today && finish != null) {
-            Space(6)
-            if (finished) Pill("Done today", colors.acc, colors.tint) else Button("Done", click = finish)
         }
         if (plus != null) Box(Modifier.align(Alignment.CenterVertically).size(46.dp).clip(control)
             .border(1.dp, colors.acc, control).clickable(role = Role.Button, onClick = plus), contentAlignment = Alignment.Center) {
@@ -202,7 +233,6 @@ internal fun DoNextScreen(
     state: View<DoNextData>, scroll: LazyListState, retry: () -> Unit, act: (Row, TaskAction) -> Unit,
     open: ((Row) -> Unit)? = null, carry: (() -> Unit)? = null,
     shift: ((String, Int) -> Unit)? = null,
-    slipCounts: Map<String, Int> = emptyMap(), split: ((Row) -> Unit)? = null,
     offer: (@Composable () -> Unit)? = null,
 ) {
     val data = (state as? View.Ready)?.data
@@ -267,13 +297,8 @@ internal fun DoNextScreen(
                         plus = if (!warning && row.doable && !row.done && !row.onNext && row.routine == null && row.waiting == null)
                             ({ act(row, TaskAction.Add) }) else null,
                         actions = if (!slipped) null else ({
-                            val count = slipCounts[row.id] ?: 0
-                            if (count >= 3) {
-                                Words("Slipped $count times. Still worth doing?", 14, colors.warn, 600)
-                                if (row.kind != "routine" && split != null) {
-                                    Words("Split it into steps or leave it for Someday?", 14)
-                                    Link("Split into steps…") { split(row) }
-                                }
+                            data.slips[row.id]?.takeIf { it >= data.slipsBeforeAsking }?.let { count ->
+                                Words("Slipped $count times. Still worth doing?", 15, colors.warn, 600)
                                 Space(6)
                             }
                             Line {

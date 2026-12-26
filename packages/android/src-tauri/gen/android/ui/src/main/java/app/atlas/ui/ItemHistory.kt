@@ -143,6 +143,5 @@ internal fun wordingEdits(event: ItemEvent): List<WordingEdit> = buildList {
         "lists", "periods" -> compare("title", "Title")
         "thoughts" -> compare("text", "Thought")
         "links" -> compare("label", "Link")
-        "list_entries" -> compare("note", "Entry note")
     }
 }

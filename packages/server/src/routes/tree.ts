@@ -143,7 +143,7 @@ export const treeRoutes: readonly RouteDef[] = [
   route('POST', '/items/:id/routine-log', {
     group: 'items',
     op: 'logRoutine',
-    summary: 'Record that a routine was done once.',
+    summary: 'Record that a routine was done once, and move the date it is next due on by its rhythm.',
     input: core.logRoutineInputSchema,
     params: { id: 'itemId' },
     refs: refs({ nodes: ['itemId'] }),

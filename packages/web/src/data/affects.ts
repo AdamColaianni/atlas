@@ -38,6 +38,7 @@ const READS = {
   listRepeats: true,
   getTimeline: true,
   timelineFlags: true,
+  getDueDays: true,
   listPeriods: true,
   getList: true,
   listLists: true,
@@ -102,6 +103,7 @@ const NODE_READS: readonly ReadName[] = [
   'listRepeats',
   'getTimeline',
   'timelineFlags',
+  'getDueDays',
   'getList',
   'listLists',
   // A thought's reads say where it was filed.

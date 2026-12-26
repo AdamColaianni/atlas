@@ -6,7 +6,7 @@ import { Icon } from '../ui/icons.js';
 
 const previewLength = 180;
 const long = (text: string | null) => text !== null && text.length > previewLength;
-const changed = { title: 'Title', notes: 'Notes', field: 'Field', thought: 'Thought', link: 'Link', entryNote: 'Entry note' };
+const changed = { title: 'Title', notes: 'Notes', field: 'Field', thought: 'Thought', link: 'Link' };
 // History can include fields from a type the item no longer has.
 const fieldLabels = new Map([
   ['waitingOn', 'Waiting on'],

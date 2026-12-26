@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import { useCommand, type CommandId } from '../index.js';
+import { useCommandWhen, type CommandId } from '../index.js';
 
 /** A row command can open a particular control in the detail panel. */
 export type ItemRequest = { id: string; control: 'edit' | 'move' | 'schedule' | 'promote' };
@@ -11,12 +11,5 @@ export const RequestItem = createContext<((request: ItemRequest) => void) | null
  * to the row that has the cursor.
  */
 export function usePanelCommand(command: CommandId, run: () => void, enabled = true) {
-  useCommand(
-    command,
-    () => {
-      if (!document.activeElement?.closest('#detail')) return false;
-      run();
-    },
-    enabled,
-  );
+  useCommandWhen(command, () => run(), () => enabled && !!document.activeElement?.closest('#detail'));
 }

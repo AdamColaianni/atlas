@@ -6,8 +6,8 @@ import { buildFixture, type Fixture } from './fixtures.js';
 import { ulid } from './ids.js';
 import { demoteArea } from './levels.js';
 import { addLink, linkRelated } from './links.js';
-import { addListEntry, createList } from './lists.js';
-import { demoteTopic as demoteTopicBefore } from './made-before.js';
+import { createList } from './lists.js';
+import { addListEntry, demoteTopic as demoteTopicBefore } from './made-before.js';
 import { getNode, type NodeHistoryEvent } from './queries.js';
 import { SCRUBBED_MARK, scrubThought } from './scrub.js';
 import { applyForSync } from './sync-policy.js';
@@ -142,7 +142,7 @@ describe('what a merged node held is read with the one it went into', () => {
     }
   });
 
-  test('its list notes and link labels the merge dropped, for the reader who may see the other end', () => {
+  test('its link labels the merge dropped, for the reader who may see the other end, and not its list notes', () => {
     const f = buildFixture();
     const { plumber: loser, refreshVarnish: survivor, fenderRopes: open, walnutLoaf: hidden } = f.items;
     const list = createList(f.db, f.ctx, { title: 'Saturday', kind: 'manual' }).id;
@@ -160,13 +160,12 @@ describe('what a merged node held is read with the one it went into', () => {
     mergeNodes(f.db, f.ctx, { loserId: loser, survivorId: survivor });
 
     const [merged] = getNode(f.db, survivor, NOW).mergedFrom;
-    expect(merged?.droppedEntries).toMatchObject([{ list: { id: list, title: 'Saturday' }, entry: { note: 'ENTRYNOTE before noon' } }]);
+    expect(merged).not.toHaveProperty('droppedEntries');
     expect(merged?.droppedLinks.map(({ link, other }) => [link.label, other?.id ?? null]).sort()).toEqual(
       [['OPEN out', open], ['OPEN in', open], ['ZQHIDDEN out', hidden], ['ZQHIDDEN in', hidden], ['the good diagram', null], ['maybe the same', survivor]].sort(),
     );
     const agent = getNode(f.db, survivor, READS_AS_AGENT);
     expect(agent.mergedFrom[0]?.droppedLinks.map(({ link }) => link.label).sort()).toEqual(['OPEN in', 'OPEN out', 'maybe the same', 'the good diagram']);
-    expect(agent.mergedFrom[0]?.droppedEntries).toHaveLength(1);
     expect(JSON.stringify(agent)).not.toContain('ZQHIDDEN');
     expect(JSON.stringify(agent)).not.toContain(hidden);
   });

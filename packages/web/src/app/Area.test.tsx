@@ -155,6 +155,56 @@ describe('d d', () => {
   });
 });
 
+it.each(['topic', 'area'])('shows and edits the rhythm a %s kept from a former routine', async (kind) => {
+  const { engine, ids } = world;
+  const { id } = engine.run('createItem', {
+    topicId: ids.topics.planting, title: 'Water seedlings', itemType: 'routine', fields: { rhythm: 'every-two-weeks' },
+  });
+  engine.run('changeItemType', { itemId: id, itemType: 'task', fields: { rhythm: 'every-two-weeks' } });
+  engine.run('promoteItem', { itemId: id });
+  if (kind === 'area') engine.run('promoteTopic', { topicId: id });
+  await openShell({ world, at: kind === 'area' ? { name: 'area', areaId: id } : garden() });
+  const label = await screen.findByText('Rhythm', { selector: 'dt' });
+  expect(label.nextElementSibling?.textContent).toBe('Every two weeks');
+  fireEvent.click((await settings('Water seedlings')).getByText('Edit details'));
+  const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Rhythm' });
+  expect(select.value).toBe('every-two-weeks');
+  expect(Array.from(select.options, (option) => option.text)).toEqual(['Daily', 'Weekly', 'Every two weeks', 'Monthly']);
+  fireEvent.change(select, { target: { value: 'monthly' } });
+  submit();
+  await noDialog();
+  await screen.findByText('Monthly', { selector: 'dd' });
+  expect((await node(world, id)).fields['rhythm']).toBe('monthly');
+});
+
+it.each(['topic', 'area'])('edits and clears the web address a %s kept from a link', async (kind) => {
+  const { engine, ids } = world;
+  const url = 'https://example.com/seeds';
+  const { id } = engine.run('createItem', { topicId: ids.topics.planting, title: 'Seed catalog', itemType: 'link', fields: { url } });
+  engine.run('promoteItem', { itemId: id });
+  if (kind === 'area') engine.run('promoteTopic', { topicId: id });
+  await openShell({ world, at: kind === 'area' ? { name: 'area', areaId: id } : garden() });
+  const box = await settings('Seed catalog');
+  const edit = () => fireEvent.click(box.getByText('Edit details'));
+  const address = () => screen.getByLabelText<HTMLInputElement>('URL');
+  edit();
+  expect(address().type).toBe('url');
+  expect(address().value).toBe(url);
+  expect(screen.getByLabelText('Notes').compareDocumentPosition(address()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  type('URL', url + '/new');
+  submit();
+  await noDialog();
+  await screen.findByText(url + '/new', { selector: 'dd' });
+  edit();
+  expect(address().value).toBe(url + '/new');
+  type('URL', '');
+  submit();
+  await noDialog();
+  await waitFor(() => expect(screen.queryByText('URL', { selector: 'dt' })).toBeNull());
+  edit();
+  expect(screen.queryByLabelText('URL')).toBeNull();
+});
+
 it('counts what is left in a topic, then what is done', async () => {
   const { ids, runtime } = world;
   made(await runtime.run('markDone', { nodeId: ids.items.hoseSplitter }));

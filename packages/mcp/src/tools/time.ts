@@ -10,7 +10,7 @@ import { each, id, ids, lookup, placeText, placement, single } from './common.js
 
 const schedule = defineTool({
   name: 'schedule',
-  description: `Sets or clears (null) the window (when the owner plans to work on it) and/or the deadline (fixed due date) of up to 100 nodes. Window forms: ${WINDOW_FORMS}.`,
+  description: `Sets or clears (null) the window (when the owner plans to work on it) and/or the deadline (fixed due date) of up to 100 nodes. A routine's deadline is the date it is next due. Window forms: ${WINDOW_FORMS}.`,
   kind: 'write',
   input: z.object({
     nodeIds: ids(100),
@@ -64,7 +64,7 @@ const slip = defineTool({
 const status = defineTool({
   name: 'status',
   description:
-    'done: finish tasks or project topics (only when the owner says so). reopen: back to open. waiting: on someone (waitingOn). log: a routine was done once (never mark routines done). again: a new open occurrence of a finished item.',
+    'done: finish tasks or project topics (only when the owner says so). reopen: back to open. waiting: on someone (waitingOn). log: a routine was done once (never mark routines done); a deadline it has moves to that day plus one step of its rhythm (an earlier day never moves it closer). again: a new open occurrence of a finished item.',
   kind: 'write',
   input: z.object({
     action: z.enum(['done', 'reopen', 'waiting', 'log', 'again']),

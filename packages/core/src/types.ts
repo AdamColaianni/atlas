@@ -122,6 +122,21 @@ export const nodeSchema = z.object({
 });
 export type Node = z.infer<typeof nodeSchema>;
 
+/** One turn of a routine's rhythm: so many days, or so many calendar months. */
+export const rhythmStepSchema = z.object({ unit: z.enum(['day', 'month']), count: z.number().int().min(1) });
+export type RhythmStep = z.infer<typeof rhythmStepSchema>;
+
+/** The date of a date item, or a person's birthday. */
+export const datedSchema = z.object({
+  /** As stored. */
+  date: z.string(),
+  /** `yearly` for a birthday, and for a date item whose `fields.repeats` says so. Null for a single date. */
+  repeats: z.literal('yearly').nullable(),
+  /** The first day it falls on, today included. Null for a single date that has passed. */
+  next: z.string().nullable(),
+});
+export type Dated = z.infer<typeof datedSchema>;
+
 /**
  * A node together with what it inherits from its place in the tree. Every
  * operation and read query returns nodes in this shape.
@@ -167,6 +182,15 @@ export const nodeViewSchema = nodeSchema.extend({
    * logged, and for everything that is not a routine.
    */
   lastDoneAt: z.string().nullable(),
+  /**
+   * For a routine: how far one turn of its rhythm goes, which is how far
+   * logging it moves its `deadline`, the date it is next due. Null when its
+   * rhythm is unset or not one of `RHYTHMS`, and for everything that is not
+   * a routine.
+   */
+  rhythmStep: rhythmStepSchema.nullable(),
+  /** For a date item with a date, and a person with a birthday. Null for everything else. */
+  dated: datedSchema.nullable(),
 });
 export type NodeView = z.infer<typeof nodeViewSchema>;
 

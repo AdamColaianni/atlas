@@ -72,7 +72,6 @@ function Detail({ list, actions }: { list: ListDetail; actions: ListsActions }) 
             <Ordered
               key={row.id}
               row={row}
-              note={row.note}
               index={index}
               count={all.length}
               step={(d) => actions.step(list, row.id, d)}

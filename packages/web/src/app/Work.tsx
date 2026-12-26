@@ -2,6 +2,7 @@ import { useState, useRef, useLayoutEffect, type DragEvent, type ReactNode } fro
 import {
   useSelection,
   useCommand,
+  useCommandWhen,
   useNodePicker,
   moveDestinations,
   useWindowChoices,
@@ -12,7 +13,7 @@ import {
   type AreaPageActions,
   type DropResult,
 } from '../index.js';
-import { Button, Quiet, IconButton, RowLock, WindowButtons, DateField } from '../ui/controls.js';
+import { Button, Quiet, IconButton, RowMarks, WindowButtons, DateField } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Editor } from '../ui/overlay.js';
@@ -124,15 +125,19 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
   };
   useCommand('list.extendNext', () => extend('next'), !!items.length);
   useCommand('list.extendPrevious', () => extend('previous'), !!items.length);
-  const toggle = (range = false) => {
+  const focusedItem = () => {
     const id = focusedRow()?.closest<HTMLElement>('[data-i]')?.dataset.i;
-    if (!id || !items.some((i) => i.id === id)) return false;
+    return id && items.some((i) => i.id === id) ? id : null;
+  };
+  const toggle = (range = false) => {
+    const id = focusedItem();
+    if (!id) return false;
     set('select');
     selection.click(id, { ctrlKey: true, shiftKey: range });
     return true;
   };
-  useCommand('list.toggle', () => toggle(), !!items.length);
-  useCommand('list.selectRange', () => toggle(true), !!items.length);
+  useCommandWhen('list.toggle', () => toggle(), () => !!focusedItem());
+  useCommandWhen('list.selectRange', () => toggle(true), () => !!focusedItem());
   useCommand(
     'list.selectAll',
     () => {
@@ -148,14 +153,7 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
     void action.run(async () => actionResult(await (remove ? actions.trashMany(ids) : actions.archiveMany(ids))), done);
   };
   // The rows chosen are deleted from one of the rows, never with focus somewhere else.
-  useCommand(
-    'item.trash',
-    () => {
-      if (!focusedRow()) return false;
-      apply(true);
-    },
-    !!ids.length,
-  );
+  useCommandWhen('item.trash', () => apply(true), () => !!ids.length && !!focusedRow());
   useCommand('item.archive', () => apply(false), !!ids.length);
   const bar = mode ? (
     <>
@@ -198,7 +196,6 @@ const keyOf = (command: 'item.moveUp' | 'item.moveDown') => SHORTCUTS.find((shor
 const REORDER_HINT = keyOf('item.moveDown') + ' moves it down, ' + keyOf('item.moveUp') + ' moves it up.';
 export function Ordered({
   row,
-  note,
   index,
   count,
   drag,
@@ -207,7 +204,6 @@ export function Ordered({
   children,
 }: {
   row: NodeRow;
-  note?: string | null;
   index: number;
   count: number;
   step: (direction: 'up' | 'down') => Promise<DropResult>;
@@ -278,9 +274,8 @@ export function Ordered({
       >
         {draggable && <Icon name="grip" />}
         <span>
-          <RowLock row={row} />
+          <RowMarks row={row} />
           {row.title}
-          {note && <span className="entry-note">{note}</span>}
         </span>
         <div className="arrows">
           <IconButton name="up" data-arrow="up" label={'Move ' + row.title + ' up'} disabled={!index || action.busy} onClick={() => move('up', true)} />

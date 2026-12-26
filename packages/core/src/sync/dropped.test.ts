@@ -3,7 +3,8 @@ import { captureThought } from '../capture.js';
 import { buildFixture, type Fixture } from '../fixtures.js';
 import { selectRows, type AtlasDb } from '../events.js';
 import { ulid } from '../ids.js';
-import { addListEntry, createList } from '../lists.js';
+import { createList } from '../lists.js';
+import { addListEntry } from '../made-before.js';
 import { forgetDropped, scrubThought } from '../scrub.js';
 import { emptyTrash, trashNode } from '../tree.js';
 

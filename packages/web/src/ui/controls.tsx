@@ -27,6 +27,20 @@ export function Lock({ label = 'Private' }: { label?: string }) {
 export function RowLock({ row }: { row: Pick<NodeRow, 'privateLabel'> }) {
   return row.privateLabel === null ? null : <Lock label={row.privateLabel} />;
 }
+export function yearlyLabel(row: NodeRow | null) {
+  return row?.itemType === 'person' ? 'Birthday · Yearly' : 'Yearly';
+}
+export function Yearly({ row }: { row: NodeRow }) {
+  return row.dated?.yearly ? <span className="pill yearly">{yearlyLabel(row)}</span> : null;
+}
+export function RowMarks({ row }: { row: NodeRow }) {
+  return (
+    <>
+      <RowLock row={row} />
+      <Yearly row={row} />
+    </>
+  );
+}
 export function Switch({ label, checked, ...props }: ButtonProps & { label: string; checked: boolean }) {
   return <button type="button" role="switch" aria-label={label} aria-checked={checked} {...props} />;
 }

@@ -6,6 +6,7 @@ import {
   mutate,
   parseInput,
   sameWriter,
+  selectRow,
   selectRows,
   toEvent,
   updateRow,
@@ -70,6 +71,29 @@ function writerOf(event: AtlasEvent): Writer {
   return { actor: event.actor, deviceId: event.device?.id ?? null };
 }
 
+/**
+ * Undoing a log of a routine puts back the date it was next due before it. A
+ * log written after it may have found that date moved already and left it, so
+ * the date would then be missing that log's step. Such an undo is refused:
+ * the later one is undone first. Asked once everything is reversed, so a
+ * batch that holds both can be undone.
+ */
+function refuseLoggedSince(tx: Tx, events: readonly AtlasEvent[]): void {
+  for (const { opId, seq, entity, before, after } of events) {
+    if (entity !== 'routine_log' || before !== null || after === null) continue;
+    const itemId = after['item_id'] ?? null;
+    const moved = events.some((one) => one.opId === opId && one.entity === 'nodes' && one.entityId === itemId && one.before?.['deadline'] !== one.after?.['deadline']);
+    if (!moved) continue;
+    const later = selectRow(
+      tx.db,
+      `SELECT 1 AS found FROM routine_log r WHERE r.item_id = :item
+       AND (SELECT max(e.seq) FROM events e WHERE e.entity = 'routine_log' AND e.entity_id = r.id AND e.before IS NULL) > :seq LIMIT 1`,
+      { item: itemId, seq },
+    );
+    if (later) throw new RuleError('undo_conflict', 'This routine was logged again after that. Undo the later log first.', { opId, loggedSince: true });
+  }
+}
+
 export interface UndoResult {
   /** How many row changes were reversed. */
   readonly reversed: number;
@@ -100,6 +124,7 @@ export function undoBatch(db: AtlasDb, ctx: OperationContext, batchId: string): 
     requireOwnWork(tx, [{ actor: batch['actor'], deviceId: batch['device_id'] }, ...events.map(writerOf)], 'batch');
     refuseIrreversible(events, true);
     const reversed = invertAll(tx, events);
+    refuseLoggedSince(tx, events);
     updateRow(tx, 'batches', { id }, { undone_at: tx.now });
     return { reversed, opId: tx.opId };
   });
@@ -123,6 +148,8 @@ export function undoOperation(db: AtlasDb, ctx: OperationContext, opId: string):
     if (events.some((event) => event.op === 'batch.start')) {
       throw new RuleError('undo_conflict', 'Starting a batch cannot be undone; undo the batch instead.');
     }
-    return { reversed: invertAll(tx, events), opId: tx.opId };
+    const reversed = invertAll(tx, events);
+    refuseLoggedSince(tx, events);
+    return { reversed, opId: tx.opId };
   });
 }

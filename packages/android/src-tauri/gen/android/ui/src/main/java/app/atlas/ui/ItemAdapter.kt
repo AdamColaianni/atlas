@@ -87,13 +87,13 @@ private typealias Step = suspend (name: String, input: JsonObject) -> Outcome
 
 /** Sentences for a refusal where the action can say more than its code (`packages/web/src/views/refusals.ts`). */
 private val SCHEDULING = mapOf("invalid_input" to "That date has already passed. Choose a later one.")
+private val LOGGING = mapOf("invalid_input" to "That day hasn’t come yet. Choose today or an earlier one.")
 private val UNDOING = mapOf("undo_conflict" to "Can’t undo this batch. One of its items changed again.", "already_undone" to "This batch was already undone.")
 
 private fun Outcome.explained(sentences: Map<String, String>): Outcome =
     if (this is Outcome.Failed) sentences[error.code]?.let(::worded) ?: this else this
 
 private val Outcome.Failed.words get() = if (uncertain) MAY_HAVE_APPLIED else error.message
-private val RHYTHMS = mapOf("Daily" to "daily", "Weekly" to "weekly", "Every two weeks" to "every-two-weeks", "Monthly" to "monthly")
 
 /**
  * The item and the thought sheet, and what opens from them: the one reader
@@ -291,10 +291,17 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
 
     private fun promoted(item: Node) = "It stays in ${item.areaTitle}. Its window follows it. $LEVEL_NOTE"
 
-    /** The sheets asked for from elsewhere: an area's or a topic's settings, or a row on Do next. What they say of it is read first. */
+    /** The sheets asked for from elsewhere: an area’s or a topic’s settings. What they say of it is read first. */
     fun ask(id: String, action: NodeAction) = opening(id) { node ->
         when (action) {
-            NodeAction.Edit -> ItemOver.Edit(id, node.kind, emptyList(), mapOf(NAME to node.title, NOTES to node.body.orEmpty()))
+            NodeAction.Edit -> {
+                val fields = fieldsOf(node)
+                ItemOver.Edit(id, node.kind, fields, buildMap {
+                    put(NAME, node.title)
+                    put(NOTES, node.body.orEmpty())
+                    fields.forEach { put(it.label, it.text) }
+                })
+            }
             NodeAction.Merge -> ItemOver.Merge(id, node.title, node.kind)
             NodeAction.Wait -> ItemOver.Waiting(id)
             NodeAction.AddLink -> ItemOver.AddLink(id)
@@ -333,8 +340,16 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
 
     fun setRhythm(id: String, label: String) = act(id) { run("editNode") { put("nodeId", id); putJsonObject("fields") { put("rhythm", RHYTHMS[label] ?: label) } } }
 
-    /** A day alone is recorded at noon UTC, as on the web. */
-    fun logDone(id: String, day: LocalDate) = act(id) { run("logRoutine") { put("itemId", id); put("doneAt", "${day}T12:00:00.000Z") } }
+    fun setYearly(id: String, on: Boolean) = act(id) { run("editNode") { put("nodeId", id); putJsonObject("fields") { put("repeats", if (on) "yearly" else null) } } }
+
+    fun logDone(id: String, day: LocalDate) = act(id) {
+        run("logRoutine") {
+            put("itemId", id)
+            put("doneOn", day.toString())
+            // Older servers only understand doneAt. The engine uses doneOn when both are present.
+            put("doneAt", "${day}T12:00:00.000Z")
+        }.explained(LOGGING)
+    }
 
     fun undoBatch(batchId: String) {
         if (!pending.add(batchId)) return
@@ -625,6 +640,7 @@ internal fun ItemSheets(items: Items) {
                     act = { items.act(shown, it) },
                     schedule = { items.schedule(shown.node, it) },
                     rhythm = { items.setRhythm(id, it) },
+                    yearly = { items.setYearly(id, it) },
                     doneDate = { items.logDone(id, it) },
                     follow = { items.follow(it, uris::openUri) },
                     unlink = { items.unlink(shown, it) },
@@ -649,7 +665,8 @@ private fun Over(items: Items, over: ItemOver) {
             EditorState("Edit ${over.type}", "Save changes", over.now, items.today,
                 // A date stored as other words stays text: a calendar could not show it.
                 dates = over.fields.filter { it.date && (it.text == "" || dayOrNull(it.text) != null) }.mapTo(HashSet()) { it.label },
-                longText = setOf(NOTES), problem = over.problem, onDraft = { items.typing(over.copy(now = it)) }),
+                rhythm = over.fields.find { it.name == "rhythm" }?.label,
+                kept = over.type == "area" || over.type == "topic", longText = setOf(NOTES), problem = over.problem, onDraft = { items.typing(over.copy(now = it)) }),
             items::closeOver, { items.edit(over, it) }, items::cancelOver)
         is ItemOver.Wording -> EditSheet(
             EditorState("Edit original thought", "Save wording", mapOf(WORDS to over.now), items.today, longText = setOf(WORDS),

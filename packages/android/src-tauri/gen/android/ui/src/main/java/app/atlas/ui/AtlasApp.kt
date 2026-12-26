@@ -307,7 +307,7 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
     else Frame(frame, events, menuAreas = { close -> AreasInMenu(areas) { phone.choose(it); close() } }, field, drawer) {
         Stations(phone.trail, page, query) { page, query -> if (query != null) SearchDestination(atlas, phone.review, query, visit)
         else when (page) {
-            Destination.Next -> DoNextPage(planning, atlas, next, nextScroll, phone::task, { phone.items.ask(it, NodeAction.Promote) }, visit)
+            Destination.Next -> DoNextPage(planning, atlas, next, nextScroll, phone::task, visit)
             Destination.Timeline -> TimelinePages(planning, timelineScroll, finish, visit)
             Destination.Changed -> ChangesDestination(atlas, phone.review, visit)
             Destination.Inbox -> {
@@ -325,7 +325,7 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
                 PreferencesScreen(PreferencesState(phone.host, connection, dark, phone.saving, phone.error, phone.addressDraft, phone::typeAddress),
                     { phone.connection() }, { phone.connection("setServerUrl", "url", it) },
                     { phone.connection("replaceDeviceToken", "token", it) }, setTheme,
-                    { LimitSlot(atlas, phone.review) }, { ExtraSlot(phone.review) }, { DevicesSlot(phone.review) })
+                    { LimitSlot(atlas, phone.review) }, { ExtraSlot(phone.review) }, { DevicesSlot(atlas, phone.review) })
             }
         } }
     }

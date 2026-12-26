@@ -10,7 +10,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
-data class EntryLine(val id: String, val title: String, val meta: String, val date: String? = null, val archived: Boolean = false, val private: Boolean = false, val note: String? = null)
+data class EntryLine(val id: String, val title: String, val meta: String, val date: String? = null, val archived: Boolean = false, val private: Boolean = false, val note: String? = null, val yearlyLabel: String? = null)
 data class SearchState(
     val query: String, val results: List<EntryLine>, val total: Int = results.size, val hasMore: Boolean = false,
     val pages: Int = 1, val retry: Boolean = false,
@@ -41,6 +41,7 @@ internal fun Entry(line: EntryLine, open: (String) -> Unit) {
         Column(Modifier.weight(1f)) {
             Words(line.title)
             ThoughtNote(line.note)
+            line.yearlyLabel?.let { YearlyMark(it) }
             Space(3)
             Words(line.meta + if (line.archived) " · Archived" else "", 13, colors.mute)
         }
@@ -221,6 +222,7 @@ internal fun TrashScreen(state: TrashState, restore: (TrashEntry) -> Unit, confi
                 else Line(Modifier.padding(12.dp)) {
                     Column(Modifier.weight(1f)) {
                         Line(gap = 5) { PrivacyMark(entry.private); Words(entry.title, weight = 650) }
+                        entry.yearlyLabel?.let { YearlyMark(it) }
                         Words(entry.meta, 13, colors.mute)
                         entry.date?.let { Words(it, 13, colors.mute) }
                     }
@@ -302,22 +304,6 @@ internal fun Devices(devices: List<DeviceLine>) {
                     Words(device.kind, 13, colors.mute)
                 }
                 Words(device.seen, 13, colors.mute)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun Shorthand(aliases: List<Alias>) {
-    if (aliases.isEmpty()) return
-    Space(16)
-    Panel {
-        PanelHead("Shorthand")
-        aliases.forEachIndexed { index, alias ->
-            if (index > 0) Rule()
-            Line(Modifier.fillMaxWidth().padding(12.dp)) {
-                Words(alias.term, weight = 650, modifier = Modifier.weight(1f))
-                Words(alias.expansion, modifier = Modifier.weight(2f))
             }
         }
     }

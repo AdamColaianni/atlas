@@ -217,6 +217,7 @@ function inputsFor(name: ReadName): unknown[] {
     listRepeats: [undefined, { minimum: 1 }],
     getTimeline: [near, hiddenTime],
     timelineFlags: [near, hiddenTime],
+    getDueDays: [undefined, { days: 366 }],
     listPeriods: [undefined, { includeArchived: true }],
     getList: each('listId'),
     listLists: [undefined, { includeArchived: true }],

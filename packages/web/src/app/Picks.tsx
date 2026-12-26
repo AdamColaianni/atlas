@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { filterPicks, type PickRow } from '../index.js';
-import { RowLock } from '../ui/controls.js';
+import { RowMarks } from '../ui/controls.js';
 export function Picks({
   choices,
   chosen,
@@ -34,7 +34,7 @@ export function Picks({
               onChange={(e) => change(multiple ? (e.target.checked ? [...chosen, p.id] : chosen.filter((id) => id !== p.id)) : [p.id])}
             />
             <span>
-              <RowLock row={p.row} />
+              <RowMarks row={p.row} />
               {p.title}
               <span className="meta">
                 {p.kindLabel} · {p.address}

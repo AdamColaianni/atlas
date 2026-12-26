@@ -14,7 +14,9 @@ function registry(): { commands: CommandRegistry; ran: CommandId[]; clock: { now
 
 describe('the shortcut table', () => {
   it('has every command once', () => {
-    const names = SHORTCUTS.map((entry) => entry.command);
+    const names: string[] = SHORTCUTS.map((entry) => entry.command);
+    // These did nothing: no screen ever handled them.
+    for (const gone of ['item.add', 'item.moveToPreviousParent', 'item.moveToNextParent', 'timeline.shiftEarlier', 'timeline.shiftLater']) expect(names).not.toContain(gone);
     expect(new Set(names).size).toBe(names.length);
   });
 

@@ -3,12 +3,11 @@ import { captureThought } from './capture.js';
 import { DO_NEXT_LIST_ID } from './db.js';
 import { markDone } from './doing.js';
 import { listEvents, startBatch } from './events.js';
-import { demoteArea, demoteTopic } from './made-before.js';
+import { addListEntry, demoteArea, demoteTopic } from './made-before.js';
 import { listVisibleBatches, listVisibleEvents } from './privacy.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
 import {
   PULLED_FORWARD,
-  addListEntry,
   addToDoNext,
   archiveList,
   createList,

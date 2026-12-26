@@ -1,6 +1,7 @@
 import {
   assertCanSeeBatch,
   changesBetweenInputSchema,
+  dueDaysInputSchema,
   filterVisibleBatches,
   findInboxMatches,
   findInboxMatchesInputSchema,
@@ -11,6 +12,7 @@ import {
   getAreaTree,
   getBatch,
   getDoNext,
+  getDueDays,
   getList,
   getNode,
   getNodes,
@@ -169,6 +171,8 @@ export const reads = {
   ),
   getTimeline: read(timelineInputSchema, (c, i) => getTimeline(c.db, i, options(c))),
   timelineFlags: read(timelineInputSchema, (c, i) => timelineFlags(c.db, i, options(c))),
+  // What falls on each coming day, for the phone's daily notification.
+  getDueDays: read(dueDaysInputSchema.optional(), (c, i) => getDueDays(c.db, i ?? {}, options(c))),
   // Periods are not private, so they take no reader.
   listPeriods: read(includeArchived, (c, i) =>
     listPeriods(c.db, i?.includeArchived !== undefined ? { includeArchived: i.includeArchived } : {}),

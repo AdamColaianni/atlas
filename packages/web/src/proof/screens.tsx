@@ -329,7 +329,6 @@ function ListBlock({ list, actions }: { readonly list: ListDetail; readonly acti
             {' '}
             <small>
               {row.bucket}
-              {row.note === null ? '' : ` · ${row.note}`}
               {row.inherited ? ` · from ${row.inheritedFrom ?? 'its topic'}` : ''}
               {row.progress === null ? '' : ` · ${row.progress.done}/${row.progress.total}`}
             </small>

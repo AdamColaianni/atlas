@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -76,6 +77,63 @@ class ItemAdapterTest {
                 app.scope.cancel()
             }
         }
+    }
+
+    @Test
+    fun `last done rejects tomorrow and keeps the chosen day east of UTC plus twelve`() = with {
+        val topic = open().node.topicId!!
+        assertTrue(atlas.run("setSetting", buildJsonObject {
+            put("key", "timezone"); put("value", "Pacific/Kiritimati")
+        }) is Outcome.Applied)
+        assertTrue(atlas.run("createItem", buildJsonObject {
+            put("topicId", topic); put("title", "Check the pump"); put("itemType", "routine")
+            putJsonObject("fields") { put("rhythm", "weekly") }
+        }) is Outcome.Applied)
+        val id = atlas.reads.answerOf(ReviewReads.ofType("routine")).single { it.title == "Check the pump" }.id
+        atlas.show(Opened.Item(id))
+        val today = LocalDate.parse("2026-12-25")
+        until("today in the new zone") { shown()?.node?.id == id && shown()?.state?.schedule?.today == today }
+        assertEquals(items.today, shown()!!.state.schedule.today)
+        // A stale calendar can still submit a day the engine now refuses.
+        items.logDone(id, today.plusDays(1))
+        until("the refusal on the sheet") { items.refusal() != null }
+        assertEquals("That day hasn’t come yet. Choose today or an earlier one.", items.refusal())
+        assertNull(shown()!!.state.lastDone)
+        items.logDone(id, today.minusDays(1))
+        until("the day picked") { shown()?.state?.lastDone == today.minusDays(1) }
+        assertNull(items.refusal())
+        assertTrue(""""doneOn":"2026-12-24"""" in engine.runs.last())
+        assertTrue(""""doneAt":"2026-12-24T12:00:00.000Z"""" in engine.runs.last())
+        assertEquals("Thu, Dec 24", shown()!!.state.row.routine!!.lastDone)
+    }
+
+    @Test
+    fun `relative windows skip birthdays and later occurrences of yearly dates`() = with {
+        val topic = open().node.topicId!!
+        suspend fun add(title: String, date: String, birthday: Boolean = false) {
+            val made = atlas.run("createItem", buildJsonObject {
+                put("topicId", topic)
+                put("itemType", if (birthday) "person" else "date")
+                put("title", title)
+                putJsonObject("fields") {
+                    if (birthday) put("birthday", date) else {
+                        put("date", date)
+                        put("repeats", "yearly")
+                    }
+                }
+            })
+            assertTrue(made is Outcome.Applied)
+        }
+        add("Romy Green", "1992-05-08", birthday = true)
+        add("Past start", "2024-04-13")
+        add("Future start", "2026-12-28")
+        val flags = atlas.reads.answerOf(PlanQueries.flagsFrom(LocalDate.parse("2026-12-25")))
+        assertTrue(flags.any { it.title == "Romy Green" && it.itemType == "person" && it.repeats == "yearly" })
+        assertTrue(flags.any { it.title == "Past start" })
+        until("the stored future date is offered") { shown()?.state?.schedule?.anchors?.any { it.title == "Future start" } == true }
+        val anchors = shown()!!.state.schedule.anchors!!
+        assertTrue(anchors.none { it.title == "Romy Green" || it.title == "Past start" })
+        assertEquals("Yearly", anchors.single { it.title == "Future start" }.yearlyLabel)
     }
 
     @Test

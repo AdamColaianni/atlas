@@ -7,8 +7,8 @@ import { FIXTURE_NOW, buildFixture, buildHiddenWorld, ruleCode, type Fixture } f
 import { ulid } from './ids.js';
 import { promoteTopic } from './levels.js';
 import { addLink, linkRelated } from './links.js';
-import { addListEntry, addToDoNext, archiveList, createList, pinList, removeListEntry, renameList } from './lists.js';
-import { addStep, demoteArea, demoteTopic } from './made-before.js';
+import { addToDoNext, archiveList, createList, pinList, removeListEntry, renameList } from './lists.js';
+import { addListEntry, addStep, demoteArea, demoteTopic } from './made-before.js';
 import { operationNames, type OperationName } from './operations.js';
 import { listVisibleBatches, listVisibleEvents } from './privacy.js';
 import { getDoNext, getNode, getThought, listInbox, listLists } from './queries.js';

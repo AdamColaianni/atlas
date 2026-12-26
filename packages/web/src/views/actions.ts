@@ -52,7 +52,7 @@ export interface NodeActions {
   reopen(nodeId: string): Promise<RunOutcome<'reopen'>>;
   /** Finishes an open thing; reopens a finished one. */
   toggleDone(row: { readonly id: string; readonly done: boolean }): Promise<RunOutcome<'markDone'> | RunOutcome<'reopen'>>;
-  /** Records that a routine was done once: now, or on the date given (`YYYY-MM-DD`, recorded at noon UTC). */
+  /** Records that a routine was done once: now, or on the date given (`YYYY-MM-DD`, in the user's time zone, today at the latest). */
   logRoutine(itemId: string, on?: string): Promise<RunOutcome<'logRoutine'>>;
   /** Marks it waiting, with whom or what it waits on. */
   setWaiting(nodeId: string, waitingOn?: string): Promise<RunOutcome<'setWaiting'>>;
@@ -194,7 +194,8 @@ export function useNodeActions(): NodeActions {
       finish: (nodeId) => run('markDone', { nodeId }),
       reopen: (nodeId) => run('reopen', { nodeId }),
       toggleDone: (row) => (row.done ? run('reopen', { nodeId: row.id }) : run('markDone', { nodeId: row.id })),
-      logRoutine: (itemId, on) => run('logRoutine', { itemId, ...(on !== undefined ? { doneAt: `${on}T12:00:00.000Z` } : {}) }),
+      // `doneOn` counts. `doneAt` is for a server that does not know it yet.
+      logRoutine: async (itemId, on) => explained(await run('logRoutine', { itemId, ...(on !== undefined ? { doneOn: on, doneAt: `${on}T12:00:00.000Z` } : {}) }), 'logRoutine'),
       setWaiting: (nodeId, waitingOn) => run('setWaiting', { nodeId, ...(waitingOn !== undefined && waitingOn.trim() !== '' ? { waitingOn } : {}) }),
       clearWaiting: (nodeId) => run('reopen', { nodeId }),
       doAgain: (nodeId) => run('doAgain', { nodeId }),

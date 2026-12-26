@@ -6,7 +6,7 @@ Atlas is a personal application that turns a constant flow of captured thoughts 
 
 - The structure is the data. Atlas is not a layer of folders over documents.
 - It does not read or write a calendar.
-- It sends no reminders and no notifications. Things become visible when their time comes.
+- It sends no reminders. Things become visible when their time comes. The one notification there is, on Android, lists once a day what is due that day. It is optional and off by default.
 
 ## Contents
 
@@ -162,9 +162,10 @@ Nothing else deletes a thought. Emptying the trash and erasing also remove the b
 | Agent tools | Linux only. Whether they run, and **Copy local secret**. |
 | Theme | For this device. |
 | Do next limit, Open timeline, Time zone | The same on every device. **Open timeline** is around today or where you left it. **Time zone** decides what "today" is. |
+| Shorthand | In both apps, use Settings to add, change, or delete short words and what they stand for. |
 | Devices | Every device and when the server last heard from it: a few minutes old at most while the app is connected, and from the last connection while it is offline. See [List devices](#list-devices). |
 
-Three settings have no screen and are changed through the server's [HTTP API](#the-http-api): your shorthand, how often a thing must come back to be a candidate, and when an area is said to have too many topics.
+Two settings are changed only through the server's [HTTP API](#the-http-api). They control how often a thing must come back to be a candidate and when an area is said to have too many topics.
 
 ### Keys on Linux
 
@@ -588,7 +589,7 @@ read -rs TOKEN
 curl -H "Authorization: Bearer $TOKEN" https://atlas.example.com/openapi.json
 ```
 
-Three settings can be changed only here. The apps pick them up through sync.
+Both apps also manage shorthand in Settings. The two thresholds below can be changed only here. The apps pick up changes through sync.
 
 ```sh
 # Shorthand: capture then matches "sw" with "sea witch". GET /aliases lists them.

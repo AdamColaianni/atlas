@@ -61,7 +61,7 @@ internal val UNCERTAIN = setOf("timeout", "connection_lost", "closed", "internal
 private val NOT_LOOKED_AT = setOf("not_kept", "cannot_open")
 private val NEVER_UNDONE = setOf("undoOperation", "undoBatch", "startBatch", "scrubThought", "emptyTrash")
 
-/** They remove text for good, so the files that may hold it, the last screen's and the open form's, go before they do. */
+/** They remove text for good, so the files that may hold it, the last screen's, the open form's, and the notification's, go before they do. */
 private val ERASING = setOf("scrubThought", "emptyTrash")
 
 /** How long after it was sent a change that failed can be tried again as the same one: a minute after the longest wait for its answer. */
@@ -127,7 +127,7 @@ fun connectionOf(mark: String): Connection = when (mark) {
     else -> Connection("Checking", null)
 }
 
-data class DoNextData(val today: String, val limit: Int, val over: Int, val entries: List<Row>, val overdue: List<Row>, val slipped: List<Row>, val open: List<Row>, val returning: List<Row>, val windows: List<WindowChoice> = emptyList(), /** How often each of `slipped` has slipped, this time too. */ val slips: Map<String, Int> = emptyMap())
+data class DoNextData(val today: String, val limit: Int, val over: Int, val entries: List<Row>, val overdue: List<Row>, val slipped: List<Row>, val open: List<Row>, val returning: List<Row>, val windows: List<WindowChoice> = emptyList(), /** How often each of `slipped` has slipped, this time too. */ val slips: Map<String, Int> = emptyMap(), val slipsBeforeAsking: Int)
 
 data class InboxEntry(val id: String, val text: String, val captured: String, val erased: Boolean, val private: Boolean, /** Written by sync: why something typed elsewhere came here. */ val note: String?, /** The title of the existing thing it most likely repeats. */ val closest: String?)
 
@@ -142,9 +142,10 @@ private const val RETURNING = 8
  * the app. For the main thread. With `last`, the last run's screen shows
  * until the engine answers. `elapsed`: milliseconds on a clock that goes on
  * while the phone sleeps. `forms`: the file for what is typed in a form.
+ * `notifications`: the one of each day (`Notifications.kt`).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: CoroutineDispatcher = Dispatchers.Default, private val last: LastScreen? = null, private val timing: Timing? = null, private val elapsed: () -> Long = System::currentTimeMillis, forms: PrivateStore? = null) {
+class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: CoroutineDispatcher = Dispatchers.Default, private val last: LastScreen? = null, private val timing: Timing? = null, private val elapsed: () -> Long = System::currentTimeMillis, forms: PrivateStore? = null, val notifications: Notifications? = null) {
     val engine = EngineClient(scope, link, work)
     val reads = ReadStore(engine, scope, last?.answers().orEmpty())
 
@@ -176,6 +177,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
 
     init {
         last?.begin(scope, reads)
+        notifications?.begin(scope, reads)
         engine.onChange = { change ->
             heard(change)
             reads.changed(change.reads)
@@ -189,7 +191,11 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
         engine.onStarted = { timing?.engine(it) }
         reads.onAnswer = {
             last?.settle()
-            if (reads.fresh(Queries.doNext) != null) timing?.started()
+            if (reads.fresh(Queries.doNext) != null) {
+                timing?.started()
+                notifications?.engineReady()
+            }
+            notifications?.settle()
         }
         engine.onRestart = { reads.changed(null) }
         scope.launch { this@Atlas.forms.settle(reads) }
@@ -197,6 +203,8 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
 
     private fun heard(change: Change) {
         last?.drop()
+        // A scrub or an emptied trash, wherever it was made, says to read everything again (`everything` in the sync client).
+        if (change.reads == null) notifications?.erased()
         if (change.opId == null) dropErased()
         if (change.opId != null && !change.wrote) {
             empty += change.opId
@@ -290,7 +298,8 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
         return try {
             val erasing = name in ERASING
             suspend fun go() = if (last == null) engine.run(name, input, id, batchId) else last.during(erasing) { engine.run(name, input, id, batchId) }
-            applied(answerOf(if (erasing) forms.erasing(::go).also { dropErased() } else go()))
+            suspend fun erase() = forms.erasing { if (notifications == null) go() else notifications.erasing(::go) }
+            applied(answerOf(if (erasing) erase().also { dropErased() } else go()))
         } catch (error: EngineError) {
             // The id is this change's own, so the only earlier use of it is this change: it is on the copy.
             if (error.code == "duplicate_operation") return applied(null)
@@ -457,6 +466,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
 
     /** The app is on screen again. Everything shown is read again, whatever was missed meanwhile. */
     fun returned() {
+        notifications?.refresh()
         engine.askState()
         reads.changed(null)
     }
@@ -491,7 +501,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
         RowContext(
             Format(clock.timezone, clock.today),
             periods.data!!.associateBy { it.id },
-            doNext.data!!.entries.associate { it.entry.nodeId to it.entry.note },
+            doNext.data!!.entries.associate { it.entry.nodeId to it.entry.pulledForward },
             areas.data.orEmpty().filter { it.area.privacy == "none" }.mapTo(HashSet()) { it.area.id },
             offers,
         )
@@ -508,13 +518,14 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
             today = context.format.long(context.format.today),
             limit = list.limit,
             over = list.over,
-            entries = list.entries.map { context.row(it.node).copy(entryNote = it.entry.note?.takeUnless { note -> note == PULLED_FORWARD }) },
+            entries = list.entries.map { context.row(it.node) },
             overdue = of(overdue.data!!),
             slipped = of(list.candidates.slipped),
             open = of(list.candidates.openWindows),
             returning = of(list.candidates.oftenRepeated.take(RETURNING)),
             windows = context.windows,
             slips = list.candidates.slipped.associate { it.id to it.slipCount + 1 },
+            slipsBeforeAsking = list.slipsBeforeAsking,
         )
     }
 

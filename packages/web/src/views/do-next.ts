@@ -55,6 +55,16 @@ export function carryGroups(slipped: readonly NodeView[], context: RowContext): 
   return groups;
 }
 
+/** A slipped candidate, with how often it has slipped. */
+export interface SlippedRow extends NodeRow {
+  readonly slips: {
+    /** How many times, the slip now open counted: `slipCount` counts only those already decided. */
+    readonly times: number;
+    /** It slipped often enough for the line "Slipped 3 times. Still worth doing?" (core's `slipsBeforeAsking`). */
+    readonly ask: boolean;
+  };
+}
+
 export interface DoNextData {
   readonly today: DateValue;
   /** The Do next list's own id, for reordering its entries. */
@@ -70,7 +80,7 @@ export interface DoNextData {
   readonly entries: readonly NodeRow[];
   readonly candidates: {
     /** Open, and the window has ended. Each asks for one decision (`actions.resolveSlip`). */
-    readonly slipped: readonly NodeRow[];
+    readonly slipped: readonly SlippedRow[];
     /** Open, and today falls inside the window. */
     readonly openWindows: readonly NodeRow[];
     /** Came back often and still has no window. Most repeated first. */
@@ -174,7 +184,10 @@ export function useDoNextView(): DoNextView {
           slots: Array.from({ length: view.limit }, (_, index) => index < view.entries.length),
           entries: view.entries.map(({ node }) => rowOf(node, context)),
           candidates: {
-            slipped: rows(view.candidates.slipped),
+            slipped: view.candidates.slipped.map((node) => {
+              const times = node.slipCount + 1;
+              return { ...rowOf(node, context), slips: { times, ask: times >= view.slipsBeforeAsking } };
+            }),
             openWindows: rows(view.candidates.openWindows),
             oftenRepeated: rows(view.candidates.oftenRepeated),
           },

@@ -1,7 +1,11 @@
+import { effectiveTimeZone } from './clock.js';
+import { dateInTimeZone } from './dates.js';
 import { NotFoundError, RuleError } from './errors.js';
 import { TRASHED_THOUGHT, getRow, selectRow, selectRows, type AtlasDb } from './events.js';
 import { NoRoomError, positionBetween } from './position.js';
+import { rhythmStepOf } from './rhythm.js';
 import { replayAllows } from './sync-replay.js';
+import { datedOf } from './yearly.js';
 import type {
   Alias,
   Attachment,
@@ -168,6 +172,8 @@ function toNodeViewFor(row: Row, today: string): NodeView {
   const topicId = textOrNull(row, 'topic_id');
   const inheritedStart = textOrNull(row, 'inherited_start');
   const inheritedEnd = textOrNull(row, 'inherited_end');
+  const itemType = textOrNull(row, 'item_type') as NodeView['itemType'];
+  const fields = jsonObject(row, 'fields');
   const address = [areaTitle, topicTitle, kind === 'item' ? title : null].filter((part) => part !== null).join(' › ');
   return {
     id: text(row, 'id'),
@@ -180,8 +186,8 @@ function toNodeViewFor(row: Row, today: string): NodeView {
     areaKind: textOrNull(row, 'area_kind') as NodeView['areaKind'],
     isProject: row['is_project'] === null ? null : row['is_project'] === 1,
     defaultType: textOrNull(row, 'default_type') as NodeView['defaultType'],
-    itemType: textOrNull(row, 'item_type') as NodeView['itemType'],
-    fields: jsonObject(row, 'fields'),
+    itemType,
+    fields,
     status,
     doneAt: textOrNull(row, 'done_at'),
     windowKind: textOrNull(row, 'window_kind') as NodeView['windowKind'],
@@ -218,17 +224,52 @@ function toNodeViewFor(row: Row, today: string): NodeView {
         : null,
     windowOutsideTopic: row['window_outside_topic'] === 1,
     lastDoneAt: textOrNull(row, 'last_done_at'),
+    rhythmStep: rhythmStepOf({ itemType, fields }),
+    dated: datedOf({ itemType, fields }, today),
   };
 }
 
 /**
  * What a node is read with: every column of `node_view` (aliased `v`), and
  * `last_done_at`, the latest `done_at` in a routine's log. Every row given
- * to `toNodeView` is selected with this.
+ * to `toNodeView` is selected with this, and passed through `lastDoneOnly`.
  */
 export const NODE_VIEW_SELECT = `SELECT v.*,
   CASE WHEN v.item_type = 'routine' THEN (SELECT max(r.done_at) FROM routine_log r WHERE r.item_id = v.id) END AS last_done_at
   FROM node_view v`;
+
+/**
+ * When a routine was last done: the newest `done_at` in its log. An entry for
+ * a day that had not come when it was written is a slip of the hand and is
+ * passed over until that day. One written on its day counts also for an
+ * operation of an earlier day, which another device sends late.
+ */
+export function newestDone(db: AtlasDb, itemId: string, today: string): string | null {
+  const { timeZone } = effectiveTimeZone(db);
+  const dayOf = (at: string): string => dateInTimeZone(new Date(at), timeZone);
+  // Sorts after every time.
+  let before = '~';
+  for (;;) {
+    const row = selectRow(
+      db,
+      `SELECT r.done_at, (SELECT e.at FROM events e WHERE e.entity = 'routine_log' AND e.entity_id = r.id ORDER BY e.seq LIMIT 1) AS written_at
+       FROM routine_log r WHERE r.item_id = :id AND r.done_at < :before ORDER BY r.done_at DESC, r.id LIMIT 1`,
+      { id: itemId, before },
+    );
+    if (!row) return null;
+    const doneAt = text(row, 'done_at');
+    const written = textOrNull(row, 'written_at');
+    const day = dayOf(doneAt);
+    if (day <= today || (written !== null && day <= dayOf(written))) return doneAt;
+    before = doneAt;
+  }
+}
+
+/** The row with `last_done_at` as `newestDone` has it. A day in UTC before today is not after today in any zone, so most rows need no look at the log. */
+function lastDoneOnly(db: AtlasDb, row: Row, today: string): Row {
+  const last = row['last_done_at'];
+  return typeof last !== 'string' || last.slice(0, 10) < today ? row : { ...row, last_done_at: newestDone(db, text(row, 'id'), today) };
+}
 
 export function toStep(row: Row): Step {
   return {
@@ -343,12 +384,12 @@ export function resolveNodeId(db: AtlasDb, nodeId: string): string {
 }
 
 /** The node's row from `node_view`, after following merges, when the reader may see it. */
-function visibleNodeRow(db: AtlasDb, nodeId: string, viewer: Viewer | undefined): Row {
+function visibleNodeRow(db: AtlasDb, nodeId: string, { today, viewer }: ReturnType<typeof readerOf>): Row {
   const id = resolveNodeId(db, nodeId);
   const row = selectRow(db, `${NODE_VIEW_SELECT} WHERE v.id = :id`, { id });
   // Hidden is refused in the words used for missing, so the two cannot be told apart.
   if (!row || !allows(viewer, row['effective_privacy'] as Privacy)) throw new NotFoundError('node', nodeId);
-  return row;
+  return lastDoneOnly(db, row, today);
 }
 
 /**
@@ -360,7 +401,7 @@ function visibleNodeRow(db: AtlasDb, nodeId: string, viewer: Viewer | undefined)
  * `requireNode` for that.
  */
 export function loadNode(db: AtlasDb, nodeId: string, at: ReadAt): NodeView {
-  return toNodeView(visibleNodeRow(db, nodeId, readerOf(at).viewer), at);
+  return toNodeView(visibleNodeRow(db, nodeId, readerOf(at)), at);
 }
 
 export interface NodeRequirements {
@@ -384,7 +425,7 @@ export function requireNode(
   requirements: NodeRequirements = {},
 ): NodeView {
   const reader = readerOf(at);
-  const node = toNodeViewFor(visibleNodeRow(db, nodeId, reader.viewer), reader.today);
+  const node = toNodeViewFor(visibleNodeRow(db, nodeId, reader), reader.today);
   const kinds = requirements.kind === undefined ? null : [requirements.kind].flat();
   if (kinds && !kinds.includes(node.kind)) {
     throw new RuleError('wrong_kind', `Expected ${kinds.join(' or ')}, but "${node.title}" is ${node.kind}.`, {
@@ -417,9 +458,10 @@ export function selectNodes(
   at: ReadAt,
   orderBy = 'v.position, v.id',
 ): NodeView[] {
-  const visible = privacyClause(readerOf(at).viewer);
+  const { today, viewer } = readerOf(at);
+  const visible = privacyClause(viewer);
   return selectRows(db, `${NODE_VIEW_SELECT} WHERE (${where}) AND ${visible} ORDER BY ${orderBy}`, params).map((row) =>
-    toNodeView(row, at),
+    toNodeView(lastDoneOnly(db, row, today), at),
   );
 }
 

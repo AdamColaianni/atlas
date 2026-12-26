@@ -11,7 +11,7 @@ import {
   type TimelineGroup,
   type TimelineActions,
 } from '../index.js';
-import { Button, Quiet, IconButton, Lock, RowLock, Card } from '../ui/controls.js';
+import { Button, Quiet, IconButton, Lock, RowLock, Card, yearlyLabel } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { Deadline } from '../ui/row.js';
 import { ReadStatus, CopyStatus } from '../ui/feedback.js';
@@ -90,7 +90,7 @@ function AreaTrack({ group, x, width, grid }: { group: TimelineGroup; x: (day: s
       top = 10 + 40 * plan.place(left, Math.min(374, widthOf(row.title) + 168));
     return (
       <button data-cursor="" key={row.id} className={'deadpoint' + (overdue ? ' late' : '')} style={{ left, top }} onClick={() => visit(row)}>
-        {row.deadline && <Deadline value={row.deadline} />}
+        {row.deadline && <Deadline value={row.nextDue ?? row.deadline} />}
         <RowLock row={row} />
         <em>· {row.title}</em>
       </button>
@@ -169,21 +169,22 @@ function Chart({ data }: { data: TimelineData }) {
     );
   });
   const flags = data.datedItems.map((d) => {
+    const label = d.yearly ? yearlyLabel(d.row) : '';
     const left = x(d.date.date),
-      top = 28 + dates.place(left, widthOf(d.title) + 32) * 34;
+      top = 28 + dates.place(left, widthOf(d.title) + 32 + (label ? widthOf(label) : 0)) * 34;
     return (
       <button
         data-cursor=""
         className="mk"
-        key={d.nodeId}
+        key={d.nodeId + d.date.date}
         style={{ left, top }}
         onClick={() => select(d.nodeId)}
-        title={d.date.label}
-        aria-label={said(d.title, d.date.label, d.privateLabel)}
+        title={said(d.date.label, label)}
+        aria-label={said(d.title, d.date.label, label, d.privateLabel)}
       >
         <Icon name="flag" />
         <RowLock row={d} />
-        {d.title}
+        {said(d.title, label)}
       </button>
     );
   });
@@ -334,9 +335,10 @@ function Agenda({ data, actions }: { data: TimelineData; actions: TimelineAction
                   { row } = e;
                 return (
                   <button key={e.kind + e.nodeId} className={due ? 'ev dead' : 'ev entry'} onClick={() => (due && row ? visit(row) : select(e.nodeId))}>
-                    <Icon name={due ? 'deadline' : 'flag'} /> {e.date.label} · {due && 'Due · '}
+                    <Icon name={due ? 'deadline' : 'flag'} /> {due && row?.nextDue && 'Next due '}{e.date.label} · {due && !row?.nextDue && 'Due · '}
                     <RowLock row={e} />
                     {e.title}
+                    {e.yearly && ' · ' + yearlyLabel(row)}
                   </button>
                 );
               })}

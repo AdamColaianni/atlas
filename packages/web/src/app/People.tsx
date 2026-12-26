@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, filterPeople, usePeopleView, useNavigation } from '../index.js';
-import { Card, Empty, RowLock } from '../ui/controls.js';
+import { Card, Empty, RowLock, RowMarks } from '../ui/controls.js';
 import { ReadStatus } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Entries } from './Rows.js';
@@ -45,7 +45,7 @@ export default function People() {
               {people.map((p) => (
                 <Link data-cursor="" className="lineup entry" key={p.id} to={p.open}>
                   <div>
-                    <RowLock row={p} />
+                    <RowMarks row={p} />
                     {p.title}
                     <div className="meta">{p.homeLabel}</div>
                   </div>

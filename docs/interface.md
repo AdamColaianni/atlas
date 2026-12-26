@@ -42,8 +42,7 @@ Opens beside any view. Shows the type's fields, notes, window, deadline, links, 
 - The Do next limit.
 - The time zone, the theme, the devices, the server's address, and the device token.
 - In the Linux app, the agent tools and their local secret.
-
-Shorthand has no screen. It is added and removed through the server's HTTP API (`/aliases`).
+- In both apps, add, change, or delete shorthand entries in Settings.
 
 ## Density
 

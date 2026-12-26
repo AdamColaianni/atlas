@@ -24,6 +24,7 @@ import androidx.webkit.WebViewFeature
 import app.atlas.ui.Atlas
 import app.atlas.ui.AtlasApp
 import app.atlas.ui.AtlasTheme
+import app.atlas.ui.Notifications
 import app.atlas.ui.Timing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,8 @@ class MainActivity : TauriActivity() {
   private lateinit var drafts: DraftFile
   private lateinit var atlas: Atlas
   private var left = false
+  /** Made with the activity: Android gives the answer to its question only to one that said so before it started. */
+  private val daily = DailyPhone(this)
   private val appearance by lazy { getSharedPreferences(APPEARANCE, MODE_PRIVATE) }
   private val dark = mutableStateOf(false)
 
@@ -74,7 +77,7 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     applyAppearance(resources.configuration)
     drafts = DraftFile(this)
-    atlas = Atlas(link, drafts, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), last = last, timing = timing, elapsed = SystemClock::elapsedRealtime, forms = PrivateFile(this, "form-draft.json"))
+    atlas = Atlas(link, drafts, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), last = last, timing = timing, elapsed = SystemClock::elapsedRealtime, forms = PrivateFile(this, "form-draft.json"), notifications = Notifications(daily))
     link.hear = atlas.engine::hear
     link.step = timing::step
     // Before the first picture, so the field is there in it, with the words in it.

@@ -61,6 +61,22 @@ class TimelineAdapterTest {
     }
 
     @Test
+    fun `timeline privacy comes from each flag including birthdays and defaults to public`() {
+        val flags = json.decodeFromString<List<DateFlag>>("""
+            [
+              {"kind":"date","date":"2026-12-26","nodeId":"a","title":"Romy","itemType":"person","repeats":"yearly","private":true},
+              {"kind":"date","date":"2026-12-27","nodeId":"b","title":"Ride","itemType":"date","private":true},
+              {"kind":"deadline","date":"2026-12-27","nodeId":"c","title":"Pay dues","private":true},
+              {"kind":"date","date":"2026-12-28","nodeId":"d","title":"Concert"}
+            ]
+        """)
+        val lines = flags.map { it.line(Format("UTC", "2026-12-24")) }
+        assertEquals(listOf(true, true, true, false), lines.map { it.private })
+        assertTrue(lines.first().yearly)
+        assertEquals("Birthday · Yearly", yearlyLabel(lines.first().itemType))
+    }
+
+    @Test
     fun `a period keeps what was typed when it is refused or unanswered, and is made once`() = with { engine ->
         scope.launch { planning.periods.collect {} }
         until("the periods are read") { planning.periods.value is View.Ready }

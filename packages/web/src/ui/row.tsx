@@ -1,6 +1,6 @@
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
-import { useCommands, type NodeRow, type RoutineState, type WindowValue, type DeadlineValue } from '../index.js';
-import { RowLock } from './controls.js';
+import { useCommands, type NodeRow, type SlippedRow, type RoutineState, type WindowValue, type DeadlineValue, type NextDueValue } from '../index.js';
+import { RowLock, Yearly } from './controls.js';
 import { Icon } from './icons.js';
 
 export function PeriodBadge({
@@ -31,18 +31,21 @@ export function WindowBadge({ window, slipped = false }: { window: WindowValue; 
     </span>
   );
 }
-export function Deadline({ value }: { value: DeadlineValue }) {
+export function Deadline({ value }: { value: DeadlineValue | NextDueValue }) {
+  const routine = 'step' in value;
+  const date = routine ? value.date : value;
+  if (!date) return <span className="meta">No date set</span>;
   return (
     <span className={value.overdue ? 'due late' : 'due'}>
       <Icon name="deadline" />
-      {value.overdue ? 'Overdue · ' : 'Due '}
-      {value.label}
+      {value.overdue && 'Overdue · '}
+      {routine ? 'Next due ' : !value.overdue && 'Due '}
+      {date.label}
     </span>
   );
 }
 export function Row({
   row,
-  note,
   selected,
   open,
   finish,
@@ -54,8 +57,7 @@ export function Row({
   routine,
   listing,
 }: {
-  row: NodeRow;
-  note?: string | null;
+  row: NodeRow & Partial<Pick<SlippedRow, 'slips'>>;
   selected: boolean;
   open: () => void;
   finish?: () => void;
@@ -104,13 +106,13 @@ export function Row({
         <span className="tt">
           <RowLock row={row} />
           {row.title}
-          {note && <span className="entry-note">{note}</span>}
           {row.rhythm && (
-            <small>
+            <small className="routine-summary">
               {row.rhythm.label} · {routine?.lastDone ? 'Last done ' + routine.lastDone.day.label : 'Never done'}
             </small>
           )}
           {!local && <small>{row.homeLabel}</small>}
+          {row.slips?.ask && <span className="slip-question">Slipped {row.slips.times} times. Still worth doing?</span>}
           {when && row.doneAt && <small>Finished {row.doneAt.day.label}</small>}
         </span>
         <span className="bad">
@@ -134,7 +136,14 @@ export function Row({
           ) : (
             row.window && <WindowBadge window={row.window} slipped={flags.slipped} />
           )}
-          {row.deadline && <Deadline value={row.deadline} />}
+          <Yearly row={row} />
+          {row.nextDue ? (
+            <span className="routine-due">
+              <Deadline value={row.nextDue} />
+            </span>
+          ) : (
+            row.deadline && <Deadline value={row.deadline} />
+          )}
         </span>
       </button>
       <div className="actions">{children}</div>

@@ -136,6 +136,8 @@ Withdrawn. `addStep`, `resolveAsPart` as a step, and a `demoteTopic` or `demoteA
 | `addToDoNext` | `do_next.add` | node, optional `place` entry | none |
 | `removeFromDoNext` | `do_next.remove` | node | none |
 
+The `note` of `addListEntry` is withdrawn: a direct call with one is refused, for the user and for agents. As with steps, the sync path and a device running its own queue again still take it (`withdrawn` in `sync-replay.ts`), and what this document says of an entry's note holds there.
+
 ### Links, files, history, settings, shorthand, devices (12)
 
 | Function | `op` | Targets | Typed text |
@@ -182,8 +184,10 @@ The states down the left side are what happened on the other device first. "Self
 | Archived, self or parent | Succeeds; it stays archived. | R2: the edit applies, it stays archived. |
 | Trashed, self or parent | `is_trashed` for all of them. | R2 (U1): the edit applies, it stays trashed. |
 | Removed for good | `not_found`. | SD: typed text (a title, a body, `fields`, `waitingOn`) goes to the Inbox with a note naming the old address; the rest is dropped. |
-| Duplicate | `markDone` throws `already_done`; `reopen` throws `not_done`; `setWaiting` on a done node throws `already_done`. The others succeed and write nothing when nothing differs. `logRoutine` twice writes two log rows. | Already in that state: dropped. `logRoutine`: R6, both rows kept. |
+| Duplicate | `markDone` throws `already_done`; `reopen` throws `not_done`; `setWaiting` on a done node throws `already_done`. The others succeed and write nothing when nothing differs. `logRoutine` twice writes two log rows. | Already in that state: dropped. `logRoutine`: R6, both rows kept, and one deadline (below). |
 | Type changed (a task became a routine or a fact) | `markDone` throws `use_routine_log` or `not_doable`; `logRoutine` on a task throws `wrong_type`. | Dropped: no typed text. |
+
+**The date a routine is next due.** `logRoutine` also moves the routine's deadline: to today plus one step for a log of today, where today is the day the operation was made, and otherwise to one step after the newest day in its log, if that is later. The server works it out from its own rows and its own time zone setting, and a device sends no date. So two devices that logged the same routine while apart end on one date, counted from the newer of the two days, whichever reached the server first. A deadline set by hand and a log are two edits of one field: R1, the one that reaches the server later wins, except that a log for a day before the one it was made on, or before the newest one, never moves the date earlier. A log for a day after today, which only an app of an earlier version sends, is taken (`futureLog` in `sync-replay.ts`) and moves nothing. A device whose app does not move the date shows it unmoved until the server's answer, then takes the server's rows as it does for any operation whose effect differs there. Nothing is dropped or refused. A log undone after another log or an edit moved the date, or after another log that left it where this one had put it, is refused with `undo_conflict` (R9). An agent's log that would move the dates of something hidden from it is dropped with `private`, as its `setDeadline` would be.
 
 A relative window's anchor, named by `setWindow` with `kind: 'relative'`: anchor merged, the window counts back from the survivor; anchor trashed or without a date, `invalid_input`; anchor removed, `not_found`. The two refusals are dropped on the sync path, since a window carries no text. A period named by `setWindow` that was archived: succeeds, R2.
 
@@ -475,7 +479,7 @@ Every counter in the model, and how replaying the operation at the server adds u
 |---|---|---|
 | `nodes.repeat_count` | `resolveAsSame` (+1), `returnThoughtToInbox` of a `same` thought (−1, not below 0), `mergeNodes` (adds the loser's to the survivor's) | Each reads the count stored at the server and writes from it, so two repeats on two devices give +2. A device never sends a count. |
 | `nodes.slip_count` | `resolveSlip` (+1), `carryPeriod` (+1 for each slipped item it carries) | Read at the server. A second `resolveSlip` on the same slip is not counted (U7); a second carry finds nothing left to carry. One slip counts once. |
-| `routine_log` rows | `logRoutine` | Each call inserts a row. |
+| `routine_log` rows | `logRoutine` | Each call inserts a row. The deadline it moves is counted from the newest row, not from the number of them. |
 | "Done again" occurrences | `doAgain` | Each call creates an item linked to the finished one, and `getWarnings` counts them. Two devices doing the same finished thing again make two open copies; R6 keeps both. |
 | Do next entries | the Do next additions | See 4.1. |
 
@@ -526,7 +530,7 @@ Every other operation creates no row ids, only event ids.
 
 **Where time enters.**
 - `tx.now` (from `ctx.now`, else the wall clock): every `created_at` and `updated_at`, `archived_at`, `trashed_at`, `done_at` (unless `markDone` or `logRoutine` is given one), a step's `done_at` and `removed_at`, `captured_at` (unless given), a list entry's `added_at`, a batch's `started_at` and `undone_at`, and a period's and a list's `archived_at`.
-- `tx.today` (the date of `now` in the effective time zone): `resolveSlip` (whether the node has slipped, and the day window `do_now` sets), the "pulled forward" note on a Do next entry, and `carryPeriod` (which items have slipped).
+- `tx.today` (the date of `now` in the effective time zone): `resolveSlip` (whether the node has slipped, and the day window `do_now` sets), the "pulled forward" mark on a Do next entry, and `carryPeriod` (which items have slipped).
 - So the device sends its `now` with each operation, and the server runs it with that `now`, within the bounds in [sync-design.md](sync-design.md), "Ids and time". Event `at` then records the device's time, while `seq` records the server's order.
 - The time zone is the `timezone` setting, which syncs. While it is unset every copy uses the server's default zone, not its own machine's, so "today" is the same day everywhere.
 

@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- No other app's window lies over the dialog that asks about a server address (ConfirmPlugin.kt). -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- The one notification a day, when it is on (Daily.kt), and its alarm, which Android forgets when the phone is off. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Tauri adds this to debug builds for its dev server, which Atlas never uses. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:node="remove" />
 
@@ -33,6 +36,16 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/capture_widget" />
+        </receiver>
+        <!-- Tells of the day. In a process of its own, so that Android starting it does not start the engine. Off until the
+             notification is turned on: until then none of this starts anything. -->
+        <receiver android:name=".DailyReceiver" android:exported="false" android:enabled="false" android:process=":daily">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
         </receiver>
         <!-- An empty task affinity: another app cannot put a window of its own into Atlas's task. -->
         <!-- Every change of configuration is handled in place: a second activity would start a second Worker while the first still holds the copy. -->

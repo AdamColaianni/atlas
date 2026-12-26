@@ -233,7 +233,7 @@ internal fun Input(
     label: String, value: String, edit: (String) -> Unit, modifier: Modifier = Modifier,
     hint: String = "", keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false,
     enabled: Boolean = true, showLabel: Boolean = true, ime: ImeAction = ImeAction.Done, capture: Boolean = false,
-    submit: (() -> Unit)? = null, lead: @Composable () -> Unit = {}, end: @Composable () -> Unit = {},
+    minHeight: Dp = target, submit: (() -> Unit)? = null, lead: @Composable () -> Unit = {}, end: @Composable () -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
@@ -246,7 +246,7 @@ internal fun Input(
         val actions = KeyboardActions { focus.clearFocus(); submit?.invoke() }
         val decoration: @Composable (@Composable () -> Unit) -> Unit = { inner ->
             val shape = RoundedCornerShape(if (showLabel) 8.dp else 10.dp)
-            Line(Modifier.fillMaxWidth().heightIn(min = if (multiline) 96.dp else if (showLabel) target else 48.dp)
+            Line(Modifier.fillMaxWidth().heightIn(min = if (multiline) 96.dp else if (showLabel) minHeight else 48.dp)
                 .border(if (focused) 2.dp else 1.dp, if (focused) colors.acc else colors.edge, shape)
                 .padding(start = 11.dp, end = 3.dp, top = 2.dp, bottom = 2.dp), 6) {
                 lead()
@@ -287,9 +287,9 @@ internal fun Input(
 }
 
 @Composable
-internal fun SelectField(label: String, value: String, enabled: Boolean = true, icon: Mark = Mark.Down, private: Boolean = false, click: () -> Unit) {
+internal fun SelectField(label: String, value: String, enabled: Boolean = true, icon: Mark = Mark.Down, private: Boolean = false, minHeight: Dp = target, click: () -> Unit) {
     if (label.isNotEmpty()) { Words(label, 13, colors.mute); Space(5) }
-    Line(Modifier.fillMaxWidth().heightIn(min = target).clip(control).border(1.dp, colors.edge, control)
+    Line(Modifier.fillMaxWidth().heightIn(min = minHeight).clip(control).border(1.dp, colors.edge, control)
         .clickable(enabled, role = Role.Button, onClick = click).padding(horizontal = 12.dp, vertical = 7.dp)) {
         PrivacyMark(private)
         Words(value, 16, if (enabled) colors.ink else colors.mute, 500, Modifier.weight(1f))
@@ -378,13 +378,14 @@ private fun Modifier.sheetHeight(top: Dp?): Modifier {
 
 @Composable
 internal fun FormActions(
-    submit: String, cancel: () -> Unit, enabled: Boolean, canCancel: Boolean = true, apply: () -> Unit,
+    submit: String, cancel: () -> Unit, enabled: Boolean, canCancel: Boolean = true, minSize: Dp = target, apply: () -> Unit,
 ) {
     Rule()
     Box(Modifier.padding(horizontal = gutter, vertical = 10.dp)) {
         ActionRow {
-            Button("Cancel", enabled = canCancel, click = cancel)
-            Button(submit, filled = true, enabled = enabled, click = apply)
+            val button = Modifier.sizeIn(minWidth = minSize, minHeight = minSize)
+            Button("Cancel", button, enabled = canCancel, click = cancel)
+            Button(submit, button, filled = true, enabled = enabled, click = apply)
         }
     }
 }

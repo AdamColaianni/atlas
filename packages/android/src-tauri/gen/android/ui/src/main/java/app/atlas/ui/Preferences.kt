@@ -110,7 +110,7 @@ internal fun PreferencesScreen(
                         }
                         Sheet(::cancel, busy = state.saving, problem = state.error.takeIf { submitted }, top = 140.dp, footer = {
                             FormActions(if (host.tokenSet) "Replace token" else "Save token", ::cancel,
-                                !state.saving && secret.isNotBlank(), !state.saving, ::applyToken)
+                                !state.saving && secret.isNotBlank(), !state.saving, apply = ::applyToken)
                         }) {
                             Title(if (host.tokenSet) "Replace device token" else "Set device token", 21)
                             Space(12)

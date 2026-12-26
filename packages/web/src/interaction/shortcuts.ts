@@ -76,11 +76,8 @@ export type CommandId =
   | 'item.trash'
   | 'item.promote'
   | 'item.demote'
-  | 'item.add'
   | 'item.moveUp'
   | 'item.moveDown'
-  | 'item.moveToPreviousParent'
-  | 'item.moveToNextParent'
   // A fold: a settings section, the archived rows
   | 'fold.toggle'
   // In the tree's columns
@@ -90,8 +87,6 @@ export type CommandId =
   | 'timeline.earlier'
   | 'timeline.later'
   | 'timeline.today'
-  | 'timeline.shiftEarlier'
-  | 'timeline.shiftLater'
   // In the capture dialog
   | 'capture.same'
   | 'capture.nextMatch'
@@ -181,9 +176,6 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'item.trash', keys: ['d d'], label: 'Delete to the trash', group: 'Selected item' },
   { command: 'item.archive', keys: [], label: 'Archive', group: 'Selected item' },
   { command: 'item.doNext', keys: [], label: 'Add to or remove from Do next', group: 'Selected item' },
-  { command: 'item.add', keys: [], label: 'Add an item here', group: 'Selected item' },
-  { command: 'item.moveToPreviousParent', keys: [], label: 'Move to the topic or area before', group: 'Selected item' },
-  { command: 'item.moveToNextParent', keys: [], label: 'Move to the topic or area after', group: 'Selected item' },
 
   { command: 'tree.left', keys: ['h', 'ArrowLeft'], label: 'Tree column to the left', group: 'Tree', repeats: true },
   { command: 'tree.right', keys: ['l', 'ArrowRight'], label: 'Tree column to the right', group: 'Tree', repeats: true },
@@ -191,8 +183,6 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'timeline.earlier', keys: [], label: 'Show earlier', group: 'Timeline', repeats: true },
   { command: 'timeline.later', keys: [], label: 'Show later', group: 'Timeline', repeats: true },
   { command: 'timeline.today', keys: [], label: 'Back to today', group: 'Timeline' },
-  { command: 'timeline.shiftEarlier', keys: [], label: 'Move the window earlier', group: 'Timeline' },
-  { command: 'timeline.shiftLater', keys: [], label: 'Move the window later', group: 'Timeline' },
 
   { command: 'capture.same', keys: ['Enter'], label: 'Same as the highlighted match', group: 'Capture', whileTyping: 'single-line' },
   { command: 'capture.nextMatch', keys: ['Mod+j'], label: 'Highlight the next match', group: 'Capture', whileTyping: true, repeats: true },

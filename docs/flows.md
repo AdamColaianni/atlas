@@ -15,7 +15,7 @@ Runs while the user types. Several searches:
 1. **Normalized text:** case and punctuation are ignored.
 2. **Close spelling:** "tomatoe seedz" finds "tomato seeds".
 3. **Shared words:** "Maria" matches "Ask Maria about the concert folders".
-4. **Shorthand:** the user's own terms, added through the server's HTTP API ("mn" = marionette, "sw" = Sea Witch).
+4. **Shorthand** matches short words with what they stand for. Both apps let you add, change, and delete entries in Settings.
 5. **Finished and archived items too:** "you finished this on Dec 12".
 
 Matching by meaning ("write to the landlord" and "Report the broken boiler") comes from a connected agent, not from the app.

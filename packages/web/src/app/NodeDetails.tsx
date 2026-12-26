@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
+import { isRhythm, RHYTHM_LABELS } from '../index.js';
 import type { DetailActions, DetailData, LinkRow, LinkRows, ThoughtCard } from '../index.js';
-import { IconButton, Quiet } from '../ui/controls.js';
+import { IconButton, Quiet, Yearly } from '../ui/controls.js';
 import { useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { useVisit } from './Rows.js';
@@ -12,8 +13,8 @@ export function Notes({ body, fields }: NotesProps) {
     <>
       {fields.map((field) => (
         <Fragment key={field.name}>
-          <dt>{field.label}</dt>
-          <dd>{field.display}</dd>
+          <dt>{field.name === 'rhythm' ? 'Rhythm' : field.label}</dt>
+          <dd>{field.name === 'rhythm' && isRhythm(field.text) ? RHYTHM_LABELS[field.text] : field.display}</dd>
         </Fragment>
       ))}
       {body && (
@@ -41,6 +42,7 @@ function Linked({ link, incoming }: { link: LinkRow; incoming: boolean }) {
   if (node)
     return (
       <Quiet id={id} onClick={() => visit(node)}>
+        <Yearly row={node} />
         {link.label && link.label !== node.title ? node.title + ' · ' + link.label : text}
       </Quiet>
     );
@@ -100,7 +102,7 @@ export function Links({ links, owner, add, unlink }: LinkProps) {
 export function RoutineLog({ data }: { data: DetailData }) {
   const [open, set] = useState(false);
   const log = data.routineLog;
-  if (!log.length) return null;
+  if (!log.length) return data.routine ? <div className="routine-log meta">Never done</div> : null;
   return (
     <div className="routine-log">
       <Quiet id={'routine-log-' + data.row.id} aria-expanded={open} onClick={() => set(!open)}>
@@ -125,8 +127,9 @@ export function Merged({ data }: { data: DetailData }) {
   return (
     <div className="sub merged">
       <b>Merged into this {data.row.kind}</b>
-      {data.mergedFrom.map(({ row, body, fields, mergedAt, droppedEntries, droppedLinks }) => (
+      {data.mergedFrom.map(({ row, body, fields, mergedAt, droppedLinks }) => (
         <article key={row.id}>
+          <Yearly row={row} />
           <b>{row.title}</b> <span className="pill">{row.itemType ?? (row.isProject ? 'project' : row.kind)}</span>
           {mergedAt && <div className="meta">Merged {mergedAt.label}</div>}
           {(fields.length > 0 || body || row.window || row.deadline || row.rhythm || row.waitingOn) && (
@@ -155,31 +158,22 @@ export function Merged({ data }: { data: DetailData }) {
               )}
               {row.deadline && (
                 <>
-                  <dt>Deadline</dt>
+                  <dt>{row.nextDue ? 'Next due' : 'Deadline'}</dt>
                   <dd>{row.deadline.label}</dd>
                 </>
               )}
             </dl>
           )}
-          {(droppedEntries.length > 0 || droppedLinks.length > 0) && (
+          {droppedLinks.length > 0 && (
             <>
               <div className="meta">Not carried over</div>
               <dl className="node-notes">
-                {droppedEntries.map(({ listTitle, note }, index) => (
-                  <Fragment key={index}>
-                    <dt>List note</dt>
-                    <dd>
-                      <b>{listTitle}</b>
-                      {note && <span className="entry-note">{note}</span>}
-                    </dd>
-                  </Fragment>
-                ))}
                 {droppedLinks.map(({ other, label }, index) => (
                   <Fragment key={index}>
                     <dt>Link label</dt>
                     <dd>
                       {other && <b>{other.title}</b>}
-                      {label && <span className="entry-note">{label}</span>}
+                      {label && <span className="link-label">{label}</span>}
                     </dd>
                   </Fragment>
                 ))}

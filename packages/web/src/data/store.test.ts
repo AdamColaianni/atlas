@@ -93,6 +93,7 @@ describe('no read goes stale', () => {
       ['listOverdue', undefined],
       ['listRepeats', undefined],
       ['getTimeline', range],
+      ['getDueDays', undefined],
       ['timelineFlags', range],
       ['listPeriods', undefined],
       ['getList', { listId: ids.lists.errands }],

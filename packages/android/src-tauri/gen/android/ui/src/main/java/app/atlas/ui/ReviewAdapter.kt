@@ -169,8 +169,8 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
             // Core says which node was found and not by which text, so its own test for the words is made on the name.
             val title = WORD.findAll(node.title.lowercase()).map { it.value }.toList()
             val named = words.withIndex().all { (i, word) -> if (i == words.lastIndex) title.any { it.startsWith(word) } else word in title }
-            return if (named) EntryLine(node.id, node.title, "${ReviewWords.kinds[node.kind]}${node.itemType?.let { " · ${it.replace('_', ' ')}" } ?: ""} · ${ReviewWords.home(node)}", archived = seen.archived, private = node.effectivePrivacy == "none")
-            else EntryLine(node.id, hit.snippet.replace(Regex("\\[([^\\]]*)\\]"), "$1"), "Notes · ${node.address}", archived = seen.archived, private = node.effectivePrivacy == "none")
+            return if (named) EntryLine(node.id, node.title, "${ReviewWords.kinds[node.kind]}${node.itemType?.let { " · ${it.replace('_', ' ')}" } ?: ""} · ${ReviewWords.home(node)}", archived = seen.archived, private = node.effectivePrivacy == "none", yearlyLabel = node.yearlyLabel)
+            else EntryLine(node.id, hit.snippet.replace(Regex("\\[([^\\]]*)\\]"), "$1"), "Notes · ${node.address}", archived = seen.archived, private = node.effectivePrivacy == "none", yearlyLabel = node.yearlyLabel)
         }
         val thought = hit.thought ?: return null
         val words = if (thought.text == ERASED) "Scrubbed" else thought.text
@@ -245,7 +245,7 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
             withRows(rows, if (changes.data == null) changes else ReadState(changes.data), dropped) { context ->
                 val format = context.format
                 val week = changes.data!!
-                fun line(node: Node, date: String) = EntryLine(node.id, node.title, ReviewWords.home(node), format.date(date), private = node.effectivePrivacy == "none")
+                fun line(node: Node, date: String) = EntryLine(node.id, node.title, ReviewWords.home(node), format.date(date), private = node.effectivePrivacy == "none", yearlyLabel = node.yearlyLabel)
                 ReviewChanges(
                     ChangesState(
                         range = format.range(from, to),
@@ -314,7 +314,7 @@ internal class ReviewAdapter(private val atlas: Atlas, private val change: (Stri
             withRows(rows, trash, thoughts) { context ->
                 val nodes = trash.data!!.map { (node, _, _, at) ->
                     TrashEntry(TrashKind.Node, at, EntryLine(node.id, node.title, "${ReviewWords.kinds[node.kind]} · ${ReviewWords.home(node)}",
-                        at?.let(context.format::instant), private = node.effectivePrivacy == "none"))
+                        at?.let(context.format::instant), private = node.effectivePrivacy == "none", yearlyLabel = node.yearlyLabel))
                 }
                 val captures = thoughts.data!!.map {
                     TrashEntry(TrashKind.Thought, it.trashedAt, EntryLine(it.id, if (it.text == ERASED) "Scrubbed" else it.text,
@@ -481,7 +481,10 @@ internal fun ExtraSlot(review: ReviewAdapter) {
 }
 
 @Composable
-internal fun DevicesSlot(review: ReviewAdapter) {
+internal fun DevicesSlot(atlas: Atlas, review: ReviewAdapter) {
     val view by review.settings.collectAsStateWithLifecycle()
-    (view as? View.Ready)?.let { Devices(it.data.devices); Shorthand(it.data.aliases) }
+    val settings = (view as? View.Ready)?.data ?: return
+    atlas.notifications?.let { DailyNotification(it) }
+    Devices(settings.devices)
+    Shorthand(atlas, settings.aliases)
 }

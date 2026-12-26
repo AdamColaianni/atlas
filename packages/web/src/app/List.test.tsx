@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { asMadeBefore } from '@atlas/core/fixtures';
 import { asPhone } from '../test/phone.js';
 import { focus, noDialog, openShell, press, settle, type } from '../test/shell.js';
 import { createWorld, made, type World } from '../test/world.js';
@@ -19,6 +20,24 @@ const errands = () => ({ name: 'lists', listId: world.ids.lists.errands }) as co
 const list = async () => (await world.facade.read('listLists', { includeArchived: true })).find((one) => one.id === world.ids.lists.errands)!;
 const entries = async () => (await world.facade.read('getList', { listId: world.ids.lists.errands })).entries.map((one) => one.node.title);
 const submit = () => fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
+
+it('leaves old entry notes off the list, the item and its merged details', async () => {
+  const { engine, ids } = world;
+  const survivorId = ids.items.hoseSplitter;
+  const { id: loserId } = engine.run('createItem', { topicId: ids.topics.tools, title: 'Second tap' });
+  const { id: listId } = engine.run('createList', { title: 'Hardware store' });
+  for (const nodeId of [survivorId, loserId]) {
+    asMadeBefore(() => engine.run('addListEntry', { listId, nodeId, note: 'Old entry note' }));
+  }
+  engine.run('mergeNodes', { loserId, survivorId });
+  await openShell({ world, at: { name: 'lists', listId }, selected: survivorId });
+  await screen.findByText('Second tap', { selector: '.merged article > b' });
+  expect(screen.getByText('On lists').nextElementSibling?.textContent).toContain('Hardware store');
+  expect(screen.queryByText('Not carried over')).toBeNull();
+  expect(document.body.textContent).not.toContain('Old entry note');
+  click('List settings');
+  expect(screen.getByRole('group', { name: 'Buy a hose splitter' }).textContent).not.toContain('Old entry note');
+});
 
 it('removes a pointer without deleting its task after retry and reconnect', async () => {
   await enter(world, errands(), <Lists />);

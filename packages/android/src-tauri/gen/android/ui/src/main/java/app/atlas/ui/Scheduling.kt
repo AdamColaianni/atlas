@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.YearMonth
@@ -68,7 +69,7 @@ internal fun Chips(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Schedule(state: ScheduleState, change: (ScheduleChange) -> Unit) {
+internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, change: (ScheduleChange) -> Unit) {
     var relative by remember { mutableStateOf(false) }
     val selectedRelative = state.selected?.takeIf { it.kind == "relative" }
     Line(Modifier.fillMaxWidth(), 12) {
@@ -112,8 +113,10 @@ internal fun Schedule(state: ScheduleState, change: (ScheduleChange) -> Unit) {
     Space(if (compact) 8 else 20)
     Rule()
     DateLine("Or a single date", state.day, state.today, compact) { relative = false; change(ScheduleChange.Day(it)) }
-    Rule()
-    DateLine("Deadline", state.deadline, state.today, compact, deadline = true) { change(ScheduleChange.Deadline(it)) }
+    if (showDeadline) {
+        Rule()
+        DateLine("Deadline", state.deadline, state.today, compact, deadline = true) { change(ScheduleChange.Deadline(it)) }
+    }
     state.warning?.let { Problem(it) }
 }
 
@@ -163,28 +166,36 @@ private fun DateLine(label: String, date: LocalDate?, today: LocalDate, compact:
             }
             if (deadline && date != null) Link("Clear", size = 13) { change(null) }
         }
-        Column(Modifier.weight(.58f)) { DateField(label, date, today, false, change) }
+        Column(Modifier.weight(.58f)) { DateField(label, date, today, false, change = change) }
     }
 }
 
 @Composable
-internal fun DateField(label: String, date: LocalDate?, today: LocalDate, labelled: Boolean = true, change: (LocalDate) -> Unit) {
+internal fun DateField(
+    label: String, date: LocalDate?, today: LocalDate, labelled: Boolean = true,
+    placeholder: String = "mm/dd/yyyy", minHeight: Dp = target, latest: LocalDate = LocalDate.of(9999, 12, 31),
+    change: (LocalDate) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Column(Modifier.semantics { contentDescription = label }) {
-        SelectField(if (labelled) label else "", date?.format(DateTimeFormatter.ofPattern("MM/dd/uuuu", Locale.US)) ?: "mm/dd/yyyy",
-            icon = Mark.Date) { open = true }
+        SelectField(if (labelled) label else "", date?.format(DateTimeFormatter.ofPattern("MM/dd/uuuu", Locale.US)) ?: placeholder,
+            icon = Mark.Date, minHeight = minHeight) { open = true }
     }
-    if (open) CalendarSheet(label, date, today, { open = false }) {
+    if (open) CalendarSheet(label, date, today, { open = false }, latest) {
         open = false
         change(it)
     }
 }
 
 @Composable
-internal fun CalendarSheet(label: String, date: LocalDate?, today: LocalDate, close: () -> Unit, change: (LocalDate) -> Unit) {
+internal fun CalendarSheet(
+    label: String, date: LocalDate?, today: LocalDate, close: () -> Unit,
+    latest: LocalDate = LocalDate.of(9999, 12, 31), change: (LocalDate) -> Unit,
+) {
     Sheet(close) {
         SheetTitle(label, close)
-        var month by remember { mutableStateOf(YearMonth.from(date ?: today)) }
+        val lastMonth = YearMonth.from(latest)
+        var month by remember(lastMonth) { mutableStateOf(minOf(YearMonth.from(date ?: today), lastMonth)) }
         var years by remember { mutableStateOf(false) }
         Line {
             TapIcon(Mark.Left, "Previous month", enabled = month > YearMonth.of(0, 1)) {
@@ -197,7 +208,7 @@ internal fun CalendarSheet(label: String, date: LocalDate?, today: LocalDate, cl
                 Link(month.year.toString().padStart(4, '0'), if (years) Mark.Up else Mark.Down,
                     selected = true, size = 16) { years = !years }
             }
-            TapIcon(Mark.Right, "Next month", enabled = month < YearMonth.of(9999, 12)) {
+            TapIcon(Mark.Right, "Next month", enabled = month < lastMonth) {
                 month = month.plusMonths(1)
                 years = false
             }
@@ -205,20 +216,20 @@ internal fun CalendarSheet(label: String, date: LocalDate?, today: LocalDate, cl
         if (years) {
             Words("Choose a year", 13, colors.mute, 600, Modifier.padding(vertical = 8.dp))
             // Exactly the six week rows below, even in February. Only compose
-            // visible years, covering all four-digit dates accepted by core.
-            val rows = 9999 / 3 + 1
-            val scroll = rememberLazyListState((month.year / 3 - 2).coerceIn(0, rows - 6))
+            // visible years, up to the last selectable month.
+            val rows = latest.year / 3 + 1
+            val scroll = rememberLazyListState((month.year / 3 - 2).coerceIn(0, maxOf(0, rows - 6)))
             LazyColumn(Modifier.height(target * 6), state = scroll) {
                 items(rows) { row ->
                     Line(Modifier.fillMaxWidth(), 4) {
                         repeat(3) { column ->
                             val year = row * 3 + column
                             val active = year == month.year
-                            if (year > 9999) Spacer(Modifier.weight(1f))
+                            if (year > latest.year) Spacer(Modifier.weight(1f))
                             else Box(Modifier.weight(1f).height(target).clip(control)
                                 .background(if (active) colors.acc else Color.Transparent)
                                 .semantics { selected = active }.clickable(role = Role.Button) {
-                                    month = month.withYear(year)
+                                    month = minOf(month.withYear(year), lastMonth)
                                     years = false
                                 }, contentAlignment = Alignment.Center) {
                                 Words(year.toString().padStart(4, '0'), 15, if (active) colors.on else colors.ink, if (active) 650 else 500)
@@ -242,8 +253,13 @@ internal fun CalendarSheet(label: String, date: LocalDate?, today: LocalDate, cl
                             Box(Modifier.size(target).clip(CircleShape)
                                 .background(if (chosen) colors.acc else if (value == today) colors.tint else Color.Transparent)
                                 .semantics { selected = chosen; contentDescription = value.toString() }
-                                .clickable { change(value) }, contentAlignment = Alignment.Center) {
-                                Words("$n", 15, if (chosen) colors.on else if (value == today) colors.acc else colors.ink)
+                                .clickable(enabled = value <= latest) { change(value) }, contentAlignment = Alignment.Center) {
+                                Words("$n", 15, when {
+                                    value > latest -> colors.mute
+                                    chosen -> colors.on
+                                    value == today -> colors.acc
+                                    else -> colors.ink
+                                })
                             }
                         }
                     }

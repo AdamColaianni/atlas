@@ -62,21 +62,21 @@ The code is in `packages/mcp`; the details are in [its README](../packages/mcp/R
 | `tree` | One area's topics and their items. |
 | `get_node` | One node with its body, fields, thoughts, children, links both ways, lists, what was merged into it (`absorbed`), and recent history. |
 | `search` | Full-text search, filtered by level, type, status, or area. |
-| `timeline` | Periods, flags, planned and finished work, and deadlines between two dates. |
+| `timeline` | Periods, flags (deadlines, date items, and birthdays, on each day they fall), planned and finished work, and deadlines between two dates. |
 | `settings` | Reads the settings and sets the time zone. |
 | `inbox` | Unplaced thoughts, optionally with match candidates. |
 | `match` | Existing nodes a text may repeat; takes the agent's own same-meaning candidates. |
 | `capture` | Stores up to 100 thoughts, each optionally placed in the same call. |
 | `place` | Resolves up to 200 Inbox thoughts: same, part (its text is added to a node's notes), related, new, or trash; or sends a placed or trashed one back to the Inbox. |
 | `create` | Creates an area, topic, or item, optionally with child topics or items. |
-| `edit` | Changes a title, body, fields (only the keys sent; null deletes a key), item type, default type, project flag, or area kind or state (current or reference). |
+| `edit` | Changes a title, body, fields (only the keys sent; null deletes a key; `repeats: "yearly"` has a date item come round every year), item type, default type, project flag, or area kind or state (current or reference). |
 | `move` | Moves and reorders up to 200 nodes. |
 | `reshape` | Promotes, demotes, or merges. A topic promoted to an area puts all its items, unchanged, under one new topic named "General". A topic becomes an item only once its items are moved out. |
 | `archive` | Archives or restores nodes, areas included. A restored area keeps its state. |
 | `link` | Adds a link, links two nodes as related, or removes a link. |
-| `schedule` | Sets or clears the windows and deadlines of up to 100 nodes. Takes a week, a month, a single date, a period, someday, or a span such as "3 weeks before" a dated node. |
+| `schedule` | Sets or clears the windows and deadlines of up to 100 nodes. Takes a week, a month, a single date, a period, someday, or a span such as "3 weeks before" a dated node. A routine's deadline is the date it is next due. |
 | `slip` | Records the one decision a slipped node needs. |
-| `status` | Done, reopen, waiting, routine log, and do again. |
+| `status` | Done, reopen, waiting, routine log, and do again. Logging a routine moves its deadline on by its rhythm, when it has one. |
 | `do_next` | Adds to or removes from Do next. |
 | `periods` | Lists, creates, edits, carries forward, archives, or restores periods. |
 | `lists` | Every list, or one list's entries, including inherited period entries. |
@@ -91,4 +91,4 @@ The code is in `packages/mcp`; the details are in [its README](../packages/mcp/R
 4. Matching by meaning comes from the connected agent. Atlas has no built-in model; a local model connects through these same tools.
 5. Every agent change is labeled in history with which agent made it and, separately, the desktop it came through.
 6. No tool can scrub. Only the user can.
-7. No tool makes or changes a checklist step or an attachment. Both were withdrawn. `get_node` still returns the ones made before, and `tree` counts an item's old steps.
+7. No tool makes or changes a checklist step, an attachment, or a note on a list entry. All three were withdrawn. `get_node` still returns the ones made before, `lists` returns an entry's old note, and `tree` counts an item's old steps.

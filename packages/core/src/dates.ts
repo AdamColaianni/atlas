@@ -22,6 +22,15 @@ export function monthBounds(month: string): { start: string; end: string } {
   return { start, end };
 }
 
+/** The same day of the month, whole months later. A day that month does not have becomes its last day: January 31 plus one is February 28 or 29. */
+export function addMonths(date: string, months: number): string {
+  const [year, month] = date.split('-').map(Number) as [number, number];
+  const first = new Date(Date.UTC(year, month - 1 + months, 1)).toISOString().slice(0, 7);
+  const last = monthBounds(first).end;
+  const same = `${first}${date.slice(7)}`;
+  return same < last ? same : last;
+}
+
 /** One formatter per time zone: building one is slow, and `dateInTimeZone` runs often. */
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -40,6 +49,29 @@ export function dateInTimeZone(instant: Date, timeZone: string): string {
   const parts = dateFormatter(timeZone).formatToParts(instant);
   const pick = (type: string): string => parts.find((part) => part.type === type)?.value ?? '';
   return `${pick('year')}-${pick('month')}-${pick('day')}`;
+}
+
+const wallClocks = new Map<string, Intl.DateTimeFormat>();
+
+/** What the clocks of a time zone are ahead of UTC at an instant, in milliseconds. */
+function offsetAt(instant: number, timeZone: string): number {
+  let clock = wallClocks.get(timeZone);
+  if (clock === undefined) {
+    const two = '2-digit';
+    clock = new Intl.DateTimeFormat('en-CA', { timeZone, hourCycle: 'h23', year: 'numeric', month: two, day: two, hour: two, minute: two, second: two });
+    wallClocks.set(timeZone, clock);
+  }
+  const parts = clock.formatToParts(new Date(instant));
+  const pick = (type: string): string => parts.find((part) => part.type === type)?.value ?? '';
+  return Date.parse(`${pick('year').padStart(4, '0')}-${pick('month')}-${pick('day')}T${pick('hour')}:${pick('minute')}:${pick('second')}.000Z`) - instant;
+}
+
+/** Noon of a calendar date in a time zone, as an ISO 8601 UTC time: the time stored for a day given without one. */
+export function noonInTimeZone(date: string, timeZone: string): string {
+  const noon = Date.parse(`${date}T12:00:00.000Z`);
+  // The first offset is of a moment some hours away, on the other side of a clock change at worst. The second is of that noon.
+  const near = noon - offsetAt(noon, timeZone);
+  return new Date(noon - offsetAt(near, timeZone)).toISOString();
 }
 
 /**

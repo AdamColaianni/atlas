@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import { FOCUSABLE, useCommand, useOverlays, type CommandId, type NodeRow } from '../index.js';
+import { FOCUSABLE, useCommandWhen, useOverlays, type CommandId, type NodeRow } from '../index.js';
 
 /**
  * The keyboard cursor is focus, and nothing else: the row that holds focus
@@ -9,14 +9,7 @@ import { FOCUSABLE, useCommand, useOverlays, type CommandId, type NodeRow } from
 
 /** A command that acts only while focus is inside `container`. It is asked at the press: an element that is removed while it has focus reports no blur. */
 export function useCommandWithin(container: RefObject<Element | null>, command: CommandId, run: () => void, enabled = true) {
-  useCommand(
-    command,
-    () => {
-      if (!container.current?.contains(document.activeElement)) return false;
-      run();
-    },
-    enabled,
-  );
+  useCommandWhen(command, () => run(), () => enabled && !!container.current?.contains(document.activeElement));
 }
 
 /**

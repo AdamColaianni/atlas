@@ -26,6 +26,7 @@ import { Boundary, Broken, Loaded, code, warm } from '../ui/boundary.js';
 import { CopyStatus, ReadStatus } from '../ui/feedback.js';
 import { SidePanel, useModal } from '../ui/overlay.js';
 import { Capture } from './Capture.js';
+import { Commands } from './Commands.js';
 import { RequestItem, type ItemRequest } from './item-request.js';
 import { useKeptFocus } from './row-focus.js';
 import { Undo } from './Undo.js';
@@ -368,6 +369,7 @@ export function Shell() {
           </div>
         </main>
       </div>
+      <Commands />
       <Capture
         placed={(id) => {
           placed.current = id;

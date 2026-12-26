@@ -1,6 +1,6 @@
 import type { Attachment, ItemType, LinkKind, NodeDetail, NodeLinks, NodeView, Period, WindowInput } from '@atlas/core/browser';
 import { useMemo, useRef } from 'react';
-import { ITEM_TYPES } from '../core-values.js';
+import { ITEM_TYPES, RHYTHMS, YEARLY, type Rhythm } from '../core-values.js';
 import { useDeviceIdSet } from '../data/device.js';
 import { SKIP, useRead, useRun } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
@@ -12,7 +12,6 @@ import {
   DEFAULT_RHYTHM,
   LEVEL_FIELDS,
   RHYTHM_LABELS,
-  RHYTHMS,
   historyOf,
   privacyOf,
   rowOf,
@@ -21,9 +20,9 @@ import {
   type DeadlineValue,
   type Destination,
   type HistoryEntry,
+  type NextDueValue,
   type NodeRow,
   type PrivacyValue,
-  type Rhythm,
   type RhythmValue,
   type RowContext,
   type ThoughtCard,
@@ -201,8 +200,9 @@ export const TYPE_FIELDS: Readonly<Partial<Record<ItemType, readonly FieldDefini
   ],
 };
 
-/** Fields with a control of their own, left out of the plain list. */
-const OWN_CONTROL: ReadonlySet<string> = new Set(['rhythm']);
+/** Whether a field has a control of its own, and is left out of the plain list: a rhythm, and the yearly repeat of a date item. */
+const hasOwnControl = (name: string, node: Pick<NodeView, 'itemType' | 'fields'>): boolean =>
+  (name === 'rhythm' && node.itemType !== null) || (name === 'repeats' && node.itemType === 'date' && node.fields[name] === YEARLY);
 
 export interface FieldRow extends FieldDefinition {
   /** The value as stored. */
@@ -238,8 +238,6 @@ export interface MergedRow {
   readonly fields: readonly FieldRow[];
   /** Null when the log does not say. */
   readonly mergedAt: InstantValue | null;
-  /** Its notes on lists the survivor was also on: the merge kept the survivor's entry and dropped these. */
-  readonly droppedEntries: readonly { readonly listTitle: string; readonly note: string | null }[];
   /** Its links to nodes the survivor also linked to: the merge kept the survivor's link and dropped these. `other` is null when that node is gone or hidden. */
   readonly droppedLinks: readonly { readonly label: string | null; readonly other: NodeRow | null }[];
 }
@@ -256,9 +254,11 @@ export interface DetailData {
    */
   readonly fields: readonly FieldRow[];
   /**
-   * What "Edit details" edits together: the name, the notes, and every field
-   * of the type, set or not (`actions.editDetails`). An area or a topic has
-   * the name alone ("Rename…").
+   * What "Edit details" edits together: the name, the notes, and the fields
+   * (`actions.editDetails`). An item offers every field of its type, set or
+   * not. A topic or an area has no type, so it offers the fields it kept from
+   * when it was an item, under the labels that type gives them; one that is
+   * cleared (sent as null) is gone.
    */
   readonly editable: { readonly title: string; readonly notes: string; readonly fields: readonly FieldRow[] };
   /** "Waiting · the shop", "Done Wed, Mar 10", "Slipped", "Scheduled", "Not scheduled", "Open" (a routine), "Kept". */
@@ -280,12 +280,15 @@ export interface DetailData {
   readonly scheduling: SchedulingData | null;
   /** It can go on Do next from here: a task that is open, not waiting, and not archived. */
   readonly canDoNext: boolean;
-  /** For a routine: its rhythm, when it was last done, and whether that was today. */
+  /** For a routine: its rhythm, when it was last done, whether that was today, and when it is next due (`actions.setDeadline` sets and clears that). */
   readonly routine: {
     readonly rhythm: RhythmValue;
     readonly rhythmChoices: readonly { readonly value: Rhythm; readonly label: string; readonly current: boolean }[];
     readonly lastDone: InstantValue | null;
     readonly doneToday: boolean;
+    /** The latest day `actions.logRoutine` takes, today, as `YYYY-MM-DD`: the end of the field for when it was last done. */
+    readonly latestLogDay: string;
+    readonly nextDue: NextDueValue;
   } | null;
   /**
    * "Done three times. Make it a routine?" Core offers it once something was
@@ -297,7 +300,7 @@ export interface DetailData {
   readonly children: readonly NodeRow[];
   readonly links: LinkRows;
   /** Lists it is on, Do next among them. */
-  readonly lists: readonly { readonly id: string; readonly title: string; readonly isDoNext: boolean; readonly note: string | null; readonly to: Route }[];
+  readonly lists: readonly { readonly id: string; readonly title: string; readonly isDoNext: boolean; readonly to: Route }[];
   /** For a relative window: the node it counts back from, when it can be seen. */
   readonly anchor: NodeRow | null;
   /** Every time it was done as a routine, newest first. Kept, and here, when the item is no longer a routine. */
@@ -347,6 +350,8 @@ export interface DetailActions extends NodeActions {
   unlink(linkId: string): Promise<ActionResult>;
   /** Sets a routine's rhythm. */
   setRhythm(itemId: string, rhythm: Rhythm): Promise<RunOutcome<'editNode'>>;
+  /** Has a date item come round every year (`row.dated.yearly`), or only on its one date. */
+  setYearly(itemId: string, yearly: boolean): Promise<RunOutcome<'editNode'>>;
   /**
    * Accepts the routine offer: the item becomes a weekly routine, and when it
    * was finished, that finish is its first log entry. One batch.
@@ -376,7 +381,7 @@ export function fieldRows(node: Pick<NodeView, 'itemType' | 'fields'>, context: 
   const defined = typeof type === 'string' && Object.hasOwn(TYPE_FIELDS, type) ? (TYPE_FIELDS[type as ItemType] ?? []) : [];
   const names = new Set(defined.map((one) => one.name));
   const extra = Object.keys(node.fields)
-    .filter((name) => !names.has(name) && !INTERNAL_FIELDS.has(name) && !OWN_CONTROL.has(name))
+    .filter((name) => !names.has(name) && !INTERNAL_FIELDS.has(name) && !hasOwnControl(name, node))
     .map((name): FieldDefinition => ({ name, label: name, input: 'text' }));
   return [...defined, ...extra].map((definition) => fieldRow(definition, node.fields[definition.name], context)).filter((row) => all || row.text !== '');
 }
@@ -465,6 +470,7 @@ export function useDetailView(nodeId: string | null): DetailView {
         );
       },
       setRhythm: (itemId, rhythm) => run('editNode', { nodeId: itemId, fields: { rhythm } }),
+      setYearly: (itemId, yearly) => run('editNode', { nodeId: itemId, fields: { repeats: yearly ? YEARLY : null } }),
       makeRoutine: async (itemId) => {
         const doneAt = latest.current?.id === itemId ? latest.current.doneAt : null;
         const change = { name: 'changeItemType', input: { itemId, itemType: 'routine', fields: { rhythm: DEFAULT_RHYTHM } } } as const;
@@ -491,16 +497,15 @@ export function useDetailView(nodeId: string | null): DetailView {
         const archivedAbove = above.filter((one) => one.archivedAt !== null);
         const archivedBy = row.flags.archived && !row.flags.archivedItself ? (archivedAbove.find((one) => one.kind === 'topic') ?? archivedAbove[0]) : undefined;
         const scheduling = row.done ? null : schedulingOf(view.node, context);
-        const rhythm = row.rhythm;
-        const lastDone = view.routineLog[0];
-        const lastDoneAt = lastDone === undefined ? null : format.instant(lastDone.doneAt);
+        const { rhythm, nextDue } = row;
+        const lastDoneAt = view.node.lastDoneAt === null ? null : format.instant(view.node.lastDoneAt);
         const candidate = warnings.data?.routineCandidates.find((entry) => entry.node.id === view.node.id);
         return {
           row,
           redirectedFrom: view.redirectedFrom,
           body: view.node.body,
           fields: fieldRows(view.node, context, false),
-          editable: { title: view.node.title, notes: view.node.body ?? '', fields: view.node.kind === 'item' ? fieldRows(view.node, context, true) : [] },
+          editable: { title: view.node.title, notes: view.node.body ?? '', fields: fieldRows(view.node, context, view.node.kind === 'item') },
           stateLabel: stateLabel(row),
           waiting: {
             isWaiting: view.node.status === 'waiting',
@@ -513,33 +518,33 @@ export function useDetailView(nodeId: string | null): DetailView {
           scheduling,
           canDoNext: view.node.itemType === 'task' && view.node.status === 'open' && !view.node.isArchived,
           routine:
-            rhythm === null
+            rhythm === null || nextDue === null
               ? null
               : {
                   rhythm,
                   rhythmChoices: RHYTHMS.map((value) => ({ value, label: RHYTHM_LABELS[value], current: rhythm.value === value })),
                   lastDone: lastDoneAt,
                   doneToday: lastDoneAt?.day.date === format.today,
+                  latestLogDay: format.today,
+                  nextDue,
                 },
           routineOffer: candidate === undefined || declined.ids.has(view.node.id) || view.node.itemType === 'routine' ? null : { times: candidate.timesDoneAgain },
           children: view.children.map((child) => rowOf(child, context)),
           links: linkRows(view.links, context),
-          lists: view.lists.map(({ list, entry }) => ({
+          lists: view.lists.map(({ list }) => ({
             id: list.id,
             title: list.title,
             isDoNext: list.kind === 'system',
-            note: entry.note,
             to: list.kind === 'system' ? { name: 'next' } : { name: 'lists', listId: list.id },
           })),
           anchor: view.anchor === null ? null : rowOf(view.anchor, context),
           routineLog: view.routineLog.map((entry) => format.instant(entry.doneAt)),
           attachments: view.attachments,
-          mergedFrom: view.mergedFrom.map(({ node: gone, mergedAt, droppedEntries, droppedLinks }) => ({
+          mergedFrom: view.mergedFrom.map(({ node: gone, mergedAt, droppedLinks }) => ({
             row: rowOf(gone, context),
             body: gone.body,
             fields: fieldRows(gone, context, false),
             mergedAt: mergedAt === null ? null : format.instant(mergedAt),
-            droppedEntries: droppedEntries.map(({ list, entry }) => ({ listTitle: list.title, note: entry.note })),
             droppedLinks: droppedLinks.map(({ link, other }) => ({ label: link.label, other: other === null ? null : rowOf(other, context) })),
           })),
           thoughts: cards,

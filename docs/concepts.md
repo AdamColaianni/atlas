@@ -71,11 +71,11 @@ The unit that lives in an area. Each item has a **type**, and the type decides i
 | Type | What it is | Fields beyond the title |
 |---|---|---|
 | Task | One thing to do | state, window, deadline |
-| Routine | Something that recurs, such as watering the plants | rhythm, last done |
+| Routine | Something that recurs, such as watering the plants | rhythm, last done, next due (its deadline, which moves on each time it is done) |
 | Fact | Reference information | value, source |
 | Link | A URL worth keeping | what it is for |
-| Person | Someone the user knows | birthday, contact pointer, how the user knows them |
-| Date | A fixed date | one date, with no repeat setting |
+| Person | Someone the user knows | birthday (which comes round every year), contact pointer, how the user knows them |
+| Date | A fixed date | one date, and whether it comes round every year |
 | Idea | Something to maybe do | none required; can be turned into a task or promoted to a project |
 | Keepsake | A quote, memory, joke | who said it, when |
 | File | A document or image | what it is |

@@ -113,6 +113,7 @@ internal fun CaptureSheet(state: CaptureState, matches: Matches, place: Place, a
                 Column(Modifier.padding(12.dp)) {
                     Wrap {
                         Pill(match.why, colors.acc, colors.tint)
+                        if (row.yearly) YearlyMark(yearlyLabel(row.kind))
                         row.window?.let { Words(it, 13, colors.mute) }
                         if (row.repeats > 0) Words("Repeated ×${row.repeats}", 13, colors.mute)
                     }

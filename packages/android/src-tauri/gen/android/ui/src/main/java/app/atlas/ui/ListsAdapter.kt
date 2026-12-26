@@ -24,7 +24,7 @@ internal object ListReads {
 
     /** `bucket`: `left`, `finished`, or `archived`. */
     @Serializable
-    data class Entry(@SerialName("node") val thing: Finishable, val bucket: String, val progress: TopicProgress? = null, val note: String? = null) {
+    data class Entry(@SerialName("node") val thing: Finishable, val bucket: String, val progress: TopicProgress? = null) {
         val node get() = thing.node
     }
 
@@ -195,7 +195,7 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
     private fun page(contents: ListReads.Contents, context: RowContext, areas: Map<String, String>): ListPageData {
         val list = contents.list
         val period = list.kind == "period"
-        val rows = contents.entries.map { it.bucket to (if (it.bucket == "finished") context.finished(it.node, it.thing.doneAt) else context.row(it.node)).copy(progress = it.progress?.words, entryNote = it.note) }
+        val rows = contents.entries.map { it.bucket to (if (it.bucket == "finished") context.finished(it.node, it.thing.doneAt) else context.row(it.node)).copy(progress = it.progress?.words) }
         fun of(bucket: String) = rows.filter { it.first == bucket }.map { it.second }
         // In a period, what is no thing to do is no work left either (`periods.ts`).
         val (kept, left) = of("left").partition { period && !it.doable }

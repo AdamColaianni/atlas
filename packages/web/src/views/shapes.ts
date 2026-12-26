@@ -1,5 +1,5 @@
-import type { AtlasEvent, DeviceRef, ItemType, NodeKind, NodeView, Period, Thought, WindowKind } from '@atlas/core/browser';
-import { PULLED_FORWARD, SCRUBBED_MARK } from '../core-values.js';
+import type { AtlasEvent, DeviceRef, ItemType, NodeKind, NodeView, Period, RhythmStep, Thought, WindowKind } from '@atlas/core/browser';
+import { PULLED_FORWARD, SCRUBBED_MARK, isRhythm, type Rhythm } from '../core-values.js';
 import type { ReadSnapshot } from '../data/store.js';
 import { facadeError, type FacadeError } from '../facade/client.js';
 import type { DateValue, Formatter, InstantValue } from '../format/dates.js';
@@ -148,8 +148,8 @@ export type NodeState = 'done' | 'waiting' | 'slipped' | 'someday' | 'scheduled'
 export interface RowContext {
   readonly format: Formatter;
   readonly periods: ReadonlyMap<string, Period>;
-  /** Node ids on Do next, with the entry's note. */
-  readonly doNext: ReadonlyMap<string, string | null>;
+  /** Node ids on Do next, each with its pulled-forward mark, or null. */
+  readonly doNext: ReadonlyMap<string, typeof PULLED_FORWARD | null>;
   /** Areas hidden from agents, for naming what a row is private through. Null until they are read. */
   readonly privateAreas: ReadonlySet<string> | null;
 }
@@ -270,6 +270,10 @@ export interface NodeRow {
   readonly privateLabel: string | null;
   /** For a routine: how often it comes round. Null for anything else. */
   readonly rhythm: RhythmValue | null;
+  /** For a routine: when it is next due. Null for anything else. */
+  readonly nextDue: NextDueValue | null;
+  /** For a date item with a date, and a person with a birthday. Null for anything else. */
+  readonly dated: DatedValue | null;
   /** The node as core returned it, for anything not lifted out above. */
   readonly node: NodeView;
 }
@@ -277,14 +281,10 @@ export interface NodeRow {
 // --------------------------------------------------------------- routine
 
 /**
- * How often a routine comes round, kept in the item's `fields.rhythm`. Core
- * has no field or list of values for it, so these
- * four are the screens' own; a value stored by anything else
- * is shown as it is.
+ * How often a routine comes round, kept in the item's `fields.rhythm`. The
+ * four values are core's (`RHYTHMS`), and the words are the screens' own; a
+ * value stored by anything else is shown as it is.
  */
-export const RHYTHMS = ['daily', 'weekly', 'every-two-weeks', 'monthly'] as const;
-export type Rhythm = (typeof RHYTHMS)[number];
-
 export const RHYTHM_LABELS: Readonly<Record<Rhythm, string>> = {
   daily: 'Daily',
   weekly: 'Weekly',
@@ -306,8 +306,40 @@ export function rhythmOf(node: Pick<NodeView, 'itemType' | 'fields'>): RhythmVal
   if (node.itemType !== 'routine') return null;
   const stored = node.fields['rhythm'];
   if (typeof stored !== 'string' || stored === '') return { value: null, label: 'No rhythm set' };
-  const known = (RHYTHMS as readonly string[]).includes(stored) ? (stored as Rhythm) : null;
-  return { value: known, label: known === null ? stored : RHYTHM_LABELS[known] };
+  return isRhythm(stored) ? { value: stored, label: RHYTHM_LABELS[stored] } : { value: null, label: stored };
+}
+
+/** When a routine is next due: its deadline, which logging it moves on. `actions.setDeadline` sets it and clears it. */
+export interface NextDueValue {
+  /** Null when none is set. Logging the routine then sets none. */
+  readonly date: DateValue | null;
+  /** The date is before today. */
+  readonly overdue: boolean;
+  /** How far logging it moves the date. Null when its rhythm is unset or not one of `RHYTHMS`: the date then stays. */
+  readonly step: RhythmStep | null;
+}
+
+export function nextDueOf(node: Pick<NodeView, 'itemType' | 'deadline' | 'overdue' | 'rhythmStep'>, context: Pick<RowContext, 'format'>): NextDueValue | null {
+  if (node.itemType !== 'routine') return null;
+  return { date: node.deadline === null ? null : context.format.date(node.deadline), overdue: node.overdue, step: node.rhythmStep };
+}
+
+// ----------------------------------------------------------------- dates
+
+/** The date of a date item, or a person's birthday. Reading never changes the one stored. */
+export interface DatedValue {
+  /** As stored: a birthday with the year it was given. */
+  readonly stored: DateValue;
+  /** It falls on its month and day every year. Always true of a birthday; a date item's is set with `actions.setYearly`. */
+  readonly yearly: boolean;
+  /** The first day it falls on, today included. Null for a single date that has passed. */
+  readonly next: DateValue | null;
+}
+
+export function datedOf(node: Pick<NodeView, 'dated'>, context: Pick<RowContext, 'format'>): DatedValue | null {
+  const { dated } = node;
+  if (dated === null) return null;
+  return { stored: context.format.date(dated.date), yearly: dated.repeats === 'yearly', next: dated.next === null ? null : context.format.date(dated.next) };
 }
 
 // --------------------------------------------------------------- privacy
@@ -393,6 +425,8 @@ export function rowOf(node: NodeView, context: RowContext): NodeRow {
     },
     privateLabel: privateLabel(node, context.privateAreas),
     rhythm: rhythmOf(node),
+    nextDue: nextDueOf(node, context),
+    dated: datedOf(node, context),
     node,
   };
 }
@@ -561,7 +595,7 @@ export interface WordingChange {
   readonly entity: string;
   readonly entityId: string;
   /** What it is the text of. For `field`, `field` names which. */
-  readonly what: 'title' | 'notes' | 'field' | 'thought' | 'link' | 'entryNote';
+  readonly what: 'title' | 'notes' | 'field' | 'thought' | 'link';
   /** The key in the node's fields (`url`, `birthday`), for `what: 'field'`. Else null. */
   readonly field: string | null;
   /** Null when there was no text, or there is none now. */
@@ -611,7 +645,6 @@ const TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, WordingChang
   lists: { title: 'title' },
   periods: { title: 'title' },
   links: { label: 'link' },
-  list_entries: { note: 'entryNote' },
 };
 
 /** What core keeps in `fields` for itself when a node changes level: ids and old states, never something written. */

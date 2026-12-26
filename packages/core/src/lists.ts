@@ -16,7 +16,7 @@ import {
 import { requireList as requireVisibleList } from './privacy.js';
 import { followMergedAnchor, hiddenNodeTest, loadNode, positionFor, requireNode, requireRow, resolveNodeId, toList, toListEntry } from './rows.js';
 import { getSetting } from './settings.js';
-import { replayAllows } from './sync-replay.js';
+import { refuseWithdrawn, replayAllows } from './sync-replay.js';
 import {
   idSchema,
   listRuleSchema,
@@ -35,7 +35,11 @@ import {
  * one system list and has a size limit.
  */
 
-/** The note put on a Do next entry whose window has not opened yet. */
+/**
+ * The mark on a Do next entry whose window has not opened yet, kept in the
+ * entry's `note` column. Only `addListEntryIn` writes it. The column also
+ * holds notes typed on entries before that feature was withdrawn.
+ */
 export const PULLED_FORWARD = 'pulled forward';
 
 const noteSchema = z.string().trim().min(1).max(500);
@@ -313,6 +317,7 @@ export function restoreList(db: AtlasDb, ctx: OperationContext, input: ListIdInp
 export const addListEntryInputSchema = z.object({
   listId: idSchema,
   nodeId: idSchema,
+  /** Withdrawn: refused, except in a replay of an operation made before that. */
   note: noteSchema.optional(),
   place: placementSchema.default('end'),
 });
@@ -321,6 +326,7 @@ export type AddListEntryInput = z.input<typeof addListEntryInputSchema>;
 /** Adds a pointer to a node. Adding to Do next goes through its limit. */
 export function addListEntry(db: AtlasDb, ctx: OperationContext, input: AddListEntryInput): ListEntry {
   const parsed = parseInput(addListEntryInputSchema, input);
+  if (parsed.note !== undefined) refuseWithdrawn('entryNote');
   return mutate(db, ctx, 'list.entry.add', (tx) => addListEntryIn(tx, parsed));
 }
 
@@ -369,7 +375,7 @@ export type AddToDoNextInput = z.input<typeof addToDoNextInputSchema>;
  * Puts a node on Do next. Refused when the list is at its limit (the
  * `do_next_limit` setting, default 5), except when sync replays an addition
  * a device already made, which is kept over the limit. A node whose window has not opened is
- * allowed and noted as pulled forward.
+ * allowed and marked as pulled forward.
  */
 export function addToDoNext(db: AtlasDb, ctx: OperationContext, input: AddToDoNextInput): ListEntry {
   const parsed = parseInput(addToDoNextInputSchema, input);

@@ -1494,3 +1494,95 @@ button.band.p span {
     display: none;
   }
 }
+
+/* Keyboard reference and command list */
+.dlg:has(#shortcuts) {
+  width: min(1020px, 100%);
+}
+#shortcuts,
+#commandList {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+#shortcuts {
+  max-height: calc(94dvh - 146px);
+  min-height: 100px;
+  margin-top: 14px;
+  padding: 4px;
+  border-radius: 8px;
+}
+.shortcut-groups {
+  columns: 390px 2;
+  column-gap: 32px;
+}
+.shortcut-groups section {
+  break-inside: avoid;
+  padding-bottom: 16px;
+}
+.shortcut-groups h4 {
+  color: var(--acc);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 5px;
+  margin-bottom: 4px;
+}
+.command-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding-block: 4px;
+}
+.command-row > :first-child {
+  margin-right: auto;
+}
+.command-keys,
+.unavailable {
+  color: var(--mute);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.command-keys kbd {
+  display: inline-block;
+  white-space: pre;
+  word-spacing: 3px;
+}
+#commands {
+  display: flex;
+  flex-direction: column;
+  margin-top: 18px;
+  height: min(510px, calc(94dvh - 120px));
+  min-height: 160px;
+}
+#commandFilter {
+  font-size: 16px;
+}
+#commandHelp {
+  margin: 12px 0;
+}
+#commandList .command-row {
+  padding: 7px 10px;
+  min-height: max(38px, var(--hit));
+  border-radius: 8px;
+}
+#commandList [aria-disabled='false'] {
+  cursor: pointer;
+}
+#commandList [aria-disabled='false']:hover {
+  background: var(--soft);
+}
+#commandList [aria-selected='true'].command-row {
+  background: var(--tint);
+  box-shadow: inset 3px 0 var(--acc);
+}
+@media (max-width: 540px) {
+  #commandList .command-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    row-gap: 0;
+  }
+  #commandList .command-keys {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+}

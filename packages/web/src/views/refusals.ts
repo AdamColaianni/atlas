@@ -60,6 +60,7 @@ const BY_ACTION = {
     already_undone: 'This batch was already undone.',
   },
   schedule: { invalid_input: 'That date has already passed. Choose a later one.' },
+  logRoutine: { invalid_input: 'That day hasn’t come yet. Choose today or an earlier one.' },
   doNextLimit: { invalid_input: 'Choose a whole number from 1 to 50.' },
 } as const satisfies Readonly<Record<string, Partial<Record<KnownCode, string>>>>;
 export type ExplainedAction = keyof typeof BY_ACTION;
@@ -88,6 +89,7 @@ const AN_ID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/i;
 /** What to show for a failure. */
 export function refusalText(error: Pick<FacadeError, 'code' | 'message' | 'details'>): string {
   if (error.details[PLAIN] === true) return error.message;
+  if (error.details['loggedSince'] === true) return 'This routine was logged again after that. Undo the later one first.';
   const known = (REFUSALS as Partial<Record<string, string>>)[error.code];
   if (known !== undefined) return known;
   return AN_ID.test(error.message) ? 'That couldn’t be done.' : error.message;

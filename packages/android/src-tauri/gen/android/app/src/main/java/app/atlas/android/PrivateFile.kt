@@ -7,8 +7,9 @@ import app.atlas.ui.PrivateStore
 import app.atlas.ui.removeOrEmpty
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
-/** One file (mode 0600) in the app's directory for files that are in no backup: the last screen, or what is typed in a form. A write that was cut short leaves the old file or none that can be read, which is the same as none. */
+/** One file (mode 0600) in the app's directory for files that are in no backup: the last screen, what is typed in a form, or what the daily notification needs. A write that was cut short leaves the old file or none that can be read, which is the same as none. */
 class PrivateFile(context: Context, name: String) : PrivateStore {
   private val file by lazy { File(context.noBackupFilesDir, name) }
   private val next by lazy { File(file.path + ".tmp") }
@@ -18,7 +19,8 @@ class PrivateFile(context: Context, name: String) : PrivateStore {
   override fun write(text: String) {
     next.delete()
     FileOutputStream(Os.open(next.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL, OsConstants.S_IRUSR or OsConstants.S_IWUSR)).use { it.write(text.toByteArray()) }
-    Os.rename(next.path, file.path)
+    // The new one takes the place of the old in one step, for whoever reads it, in another process too.
+    if (!next.renameTo(file)) throw IOException("The file was not put in its place.")
   }
 
   override fun remove() {

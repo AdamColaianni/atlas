@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { serveFacade } from '@atlas/sync';
 import { act, cleanup, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DO_NEXT_LIST_ID } from '../core-values.js';
 import { AtlasRuntime } from '../data/runtime.js';
 import { createFacadeClient } from '../facade/client.js';
@@ -342,6 +342,7 @@ describe('Do next', () => {
     expect(view.data.slots).toEqual([true, true, false, false, false]);
     expect(titles(view.data.entries)).toEqual(['Build the raised bed', 'Replace the rear tire']);
     expect(titles(view.data.candidates.slipped)).toEqual(['Buy a hose splitter']);
+    expect(view.data.candidates.slipped[0]?.slips).toEqual({ times: 1, ask: false });
     expect(titles(view.data.candidates.oftenRepeated)).toEqual(['Sharpen the mower blade']);
     expect(view.data.entries[1]?.deadline).toMatchObject({ date: '2027-03-16', overdue: false, fromToday: 6 });
     expect(view.data.today.date).toBe(TODAY);
@@ -365,6 +366,24 @@ describe('Do next', () => {
     expect(slip.ok && slip.value!.addedToDoNext).toBe(true);
     expect(view.data.candidates.slipped).toEqual([]);
     expect(view.data.order).toContain(ids.items.hoseSplitter);
+  });
+
+  it('marks an entry whose window has not opened as pulled forward', async () => {
+    const { ids, runtime } = world;
+    const view = await renderView(runtime, () => useDoNextView());
+    await view.act(() => runtime.run('setWindow', { nodeId: ids.items.mowerBlade, window: { kind: 'day', date: '2027-06-01' } }));
+    await view.act((actions) => actions.addToDoNext(ids.items.mowerBlade));
+    expect(view.data.entries.map((row) => row.flags.pulledForward)).toEqual([false, false, true]);
+  });
+
+  it('asks about something from its third slip on, the open one counted', async () => {
+    const { ids, runtime } = world;
+    const view = await renderView(runtime, () => useDoNextView());
+    for (const [decided, times, ask] of [[1, 2, false], [2, 3, true]] as const) {
+      world.db.prepare('UPDATE nodes SET slip_count = :decided WHERE id = :id').run({ decided, id: ids.items.hoseSplitter });
+      await view.act(async () => runtime.reads.refreshAll());
+      expect(view.data.candidates.slipped.map((row) => row.slips)).toEqual([{ times, ask }]);
+    }
   });
 
   it('says when the list is over its limit, and blocks nothing', async () => {
@@ -469,8 +488,8 @@ describe('lists', () => {
     if (chosen === null) throw new Error('no list');
     await view.act((actions) => actions.step(chosen, ids.items.rearTire, 'up'));
     expect(view.data.chosen?.order).toEqual([ids.items.rearTire, ids.items.hoseSplitter]);
-    await view.act((actions) => actions.addEntry(ids.lists.errands, ids.items.maria, 'ask about the folders'));
-    expect(view.data.chosen?.left.find((row) => row.id === ids.items.maria)).toMatchObject({ note: 'ask about the folders', bucket: 'left', doable: false });
+    await view.act((actions) => actions.addEntry(ids.lists.errands, ids.items.maria));
+    expect(view.data.chosen?.left.find((row) => row.id === ids.items.maria)).toMatchObject({ bucket: 'left', doable: false });
     await view.act((actions) => actions.removeEntry(ids.lists.errands, ids.items.maria));
     expect(view.data.chosen?.order).toEqual([ids.items.rearTire, ids.items.hoseSplitter]);
 
@@ -695,6 +714,51 @@ describe('settings', () => {
     expect(view.data.devices[0]).toMatchObject({ kind: 'desktop', thisDevice: true, revoked: false, revokedAt: null });
     expect(view.data.devices[0]?.addedAt.day.date).toBe(TODAY);
     expect(JSON.stringify(view.data.devices)).not.toMatch(/atlas_|token/i);
+  });
+
+  it('changes a shorthand entry as one change to undo, and leaves it when the change is refused', async () => {
+    const { runtime } = world;
+    const view = await renderView(runtime, () => useSettingsView());
+    const lbs = { term: 'lbs', expansion: 'local bike shop' };
+    expect(await view.act((actions) => actions.addShorthand('GC', 'Garden club'))).toEqual({ ok: true, batchId: null });
+    const both = [{ term: 'gc', expansion: 'garden club' }, lbs];
+    expect(view.data.shorthand).toEqual(both);
+
+    const refusals = [
+      ['', 'x', 'Enter the shorthand.'],
+      ['x', ' ', 'Enter what the shorthand stands for.'],
+      ['two words', 'x', 'Shorthand is one word of letters and digits.'],
+      ['x', 'y'.repeat(201), 'What it stands for can be at most 200 characters.'],
+      ['Gc', 'garden centre', '“gc” already stands for “garden club”.'],
+    ] as const;
+    for (const [term, expansion, message] of refusals) {
+      expect(await view.act((actions) => actions.changeShorthand(lbs, term, expansion))).toMatchObject({ ok: false, error: { message } });
+      expect(await view.act((actions) => actions.addShorthand(term, expansion))).toMatchObject({ ok: false, error: { message } });
+    }
+    expect(view.data.shorthand).toEqual(both);
+
+    // Both parts at once, then one Undo.
+    expect(await view.act((actions) => actions.changeShorthand(lbs, 'bw', 'Bike workshop'))).toMatchObject({ ok: true });
+    expect(view.data.shorthand).toEqual([{ term: 'bw', expansion: 'bike workshop' }, both[0]]);
+    await view.act(() => runtime.undoLast());
+    expect(view.data.shorthand).toEqual(both);
+    // Its term kept, only what it stands for changes.
+    expect(await view.act((actions) => actions.changeShorthand(lbs, 'lbs', 'local bakery'))).toMatchObject({ ok: true });
+    expect(view.data.shorthand).toEqual([both[0], { term: 'lbs', expansion: 'local bakery' }]);
+    // One that went meanwhile is not made again.
+    expect(await view.act((actions) => actions.changeShorthand(lbs, 'zz', 'zebra'))).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(view.data.shorthand).toHaveLength(2);
+  });
+
+  it('leaves the old shorthand entry when core refuses the new one', async () => {
+    const { runtime } = world;
+    const view = await renderView(runtime, () => useSettingsView());
+    const lbs = { term: 'lbs', expansion: 'local bike shop' };
+    await view.act((actions) => actions.addShorthand('gc', 'garden club'));
+    // The entry came between the check and the change: the check reads the entries as they were.
+    vi.spyOn(runtime.reads, 'load').mockResolvedValueOnce([lbs] as never);
+    expect(await view.act((actions) => actions.changeShorthand(lbs, 'gc', 'garden club'))).toMatchObject({ ok: false, error: { code: 'duplicate' } });
+    expect(view.data.shorthand).toEqual([{ term: 'gc', expansion: 'garden club' }, lbs]);
   });
 
   it('sets a setting, lets core refuse a bad value, and puts one back to its default', async () => {

@@ -76,6 +76,31 @@ it('adds, removes, finishes and undoes changes to today’s rows', async () => {
   await today.findByText('Build the raised bed');
 });
 
+it('keeps the Pulled forward mark on a future task picked for today', async () => {
+  const { engine, ids } = world;
+  const nodeId = ids.items.mowerBlade;
+  engine.run('setWindow', { nodeId, window: { kind: 'day', date: '2027-06-01' } });
+  engine.run('addToDoNext', { nodeId });
+  await show();
+  const today = within(screen.getByRole('region', { name: 'Today' }));
+  expect(today.getByText('Pulled forward').closest('.it')?.textContent).toContain('Sharpen the mower blade');
+});
+
+it.each([2, 3])('asks whether the task is still worth doing from the third slip on (%i slips)', async (times) => {
+  const { engine, ids } = world;
+  const nodeId = ids.items.hoseSplitter;
+  for (let i = 1; i < times; i++) {
+    engine.run('resolveSlip', { nodeId, decision: { kind: 'someday' } });
+    engine.run('setWindow', { nodeId, window: { kind: 'day', date: '2027-03-09' } });
+  }
+  await show();
+  const slipped = within(screen.getByRole('region', { name: 'Slipped' }));
+  const line = slipped.getByText('Buy a hose splitter').closest<HTMLElement>('.it')!;
+  if (times === 3) expect(within(line).getByText('Slipped 3 times. Still worth doing?')).toBeTruthy();
+  else expect(line.textContent).not.toContain('Still worth doing?');
+  expect(within(line).getByText('Do now')).toBeTruthy();
+});
+
 it.each(['Do now', 'Someday', 'Archive', 'New window'])('makes the %s slip decision', async (label) => {
   await show();
   click(label);

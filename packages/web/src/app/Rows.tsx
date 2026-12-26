@@ -3,6 +3,7 @@ import { useContext, useRef, useState, type ReactNode, type RefObject } from 're
 import {
   useNavigation,
   useCommand,
+  useCommandWhen,
   useDetailView,
   useRoutineState,
   type NodeRow,
@@ -14,7 +15,7 @@ import {
   type DetailActions,
   type DetailData,
 } from '../index.js';
-import { Button, Card, Empty, RowLock } from '../ui/controls.js';
+import { Button, Card, Empty, RowMarks } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Row } from '../ui/row.js';
 import { focusedRow, rowsInView, useCommandWithin, useDeleteKey } from './row-focus.js';
@@ -31,14 +32,10 @@ export function useRowKeys(enabled = true, search = false) {
   useCommand('list.last', () => move(Infinity), enabled);
   useCommand('search.next', () => move(1), search);
   useCommand('search.previous', () => move(-1), search);
-  useCommand(
+  useCommandWhen(
     'list.open',
-    () => {
-      const row = focusedRow();
-      if (!row) return false;
-      row.click();
-    },
-    enabled,
+    () => focusedRow()?.click(),
+    () => enabled && !!focusedRow(),
   );
 }
 export function useVisit() {
@@ -112,15 +109,15 @@ export function useRowCommands(
 }
 export function RoutineDone({ routine, log, busy }: { routine: RoutineState | null | undefined; log?: () => void; busy: boolean }) {
   return routine?.doneToday ? (
-    <span className="pill next">Done today</span>
+    <span className="pill next routine-done">Done today</span>
   ) : (
-    <Button onClick={log} disabled={busy || !log}>
+    <Button className="routine-done" onClick={log} disabled={busy || !log}>
       Done
     </Button>
   );
 }
 export type Listing = { actions: NodeActions; selection?: Selection; local?: boolean; when?: boolean };
-type EntryProps = { row: NodeRow & Partial<Pick<ItemRow, 'routine'>> & Partial<Pick<ListEntryRow, 'progress' | 'note'>>; children?: ReactNode } & Listing;
+type EntryProps = { row: NodeRow & Partial<Pick<ItemRow, 'routine'>> & Partial<Pick<ListEntryRow, 'progress'>>; children?: ReactNode } & Listing;
 function RoutineEntry(props: EntryProps) {
   const view = useRoutineState(props.row.node);
   return (
@@ -147,9 +144,8 @@ function EntryBody({ row, actions, selection, local, when, children }: EntryProp
       <label className="choice">
         <input data-cursor="" data-i={row.id} type="checkbox" checked={selection.isSelected(row.id)} onChange={() => selection.toggle(row.id)} />
         <span>
-          <RowLock row={row} />
+          <RowMarks row={row} />
           {row.title}
-          {row.note && <span className="entry-note">{row.note}</span>}
           <span className="meta">{row.homeLabel}</span>
         </span>
       </label>
@@ -158,7 +154,6 @@ function EntryBody({ row, actions, selection, local, when, children }: EntryProp
     <>
       <Row
         row={row}
-        note={row.note}
         selected={selected === row.id}
         open={() => visit(row)}
         ref={cursor}

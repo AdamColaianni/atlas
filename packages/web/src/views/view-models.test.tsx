@@ -20,6 +20,7 @@ import { useListsView } from './lists.js';
 import { usePeopleView } from './people.js';
 import { periodFormProblem, usePeriodPage, usePeriodsView } from './periods.js';
 import { filterPicks, levelDestinations, linkCandidates, listCandidates, mergeCandidates, moveDestinations, useNodePicker } from './pickers.js';
+import { refusalText } from './refusals.js';
 import { useSearchView } from './search.js';
 import { useSettingsView } from './settings.js';
 import { maskSecret, useInboxView, usePanelKind, useScrubView, useThoughtView } from './thoughts.js';
@@ -323,6 +324,29 @@ describe('item settings', () => {
     expect(runtime.undoable.get()).toMatchObject({ kind: 'operation', name: 'editNode' });
     // A refusal comes back as one.
     expect(await view.act((actions) => actions.editDetails({ nodeId: ids.items.maria, title: '   ' }))).toMatchObject({ ok: false, uncertain: false });
+  });
+
+  it('offers a topic\'s and an area\'s kept fields for editing, and saves and clears them', async () => {
+    const { ids, runtime } = world;
+    const link = made(await runtime.run('createItem', { topicId: ids.topics.planting, title: 'Seed catalog', itemType: 'link', fields: { url: 'https://example.com/seeds', purpose: 'ordering' } }));
+    made(await runtime.run('promoteItem', { itemId: link.id }));
+    const view = await renderView(runtime, () => useDetailView(link.id));
+    const url = { name: 'url', label: 'URL', input: 'url', text: 'https://example.com/seeds' };
+    expect(view.data.row.kind).toBe('topic');
+    expect(view.data.editable.fields).toMatchObject([url, { name: 'purpose', label: 'What it’s for', input: 'text', text: 'ordering' }]);
+
+    expect(await view.act((actions) => actions.editDetails({ nodeId: link.id, fields: { url: 'https://example.com/new', purpose: null } }))).toMatchObject({ ok: true });
+    expect(view.data.editable.fields).toMatchObject([{ ...url, text: 'https://example.com/new' }]);
+    expect(view.data.fields).toEqual(view.data.editable.fields);
+
+    made(await runtime.run('promoteTopic', { topicId: link.id }));
+    await view.until((data) => data.row.kind === 'area');
+    expect(view.data.editable.fields).toMatchObject([{ ...url, text: 'https://example.com/new' }]);
+    // The last one cleared: nothing is left to edit, and the rest of the page stands.
+    expect(await view.act((actions) => actions.editDetails({ nodeId: link.id, fields: { url: null } }))).toMatchObject({ ok: true });
+    expect(view.data).toMatchObject({ fields: [], editable: { title: 'Seed catalog', fields: [] } });
+    // What core keeps to put it back where it was is untouched.
+    expect(view.data.row.node.fields).toMatchObject({ promotedFromType: 'link' });
   });
 
   it('marks waiting with whom or what, offers the people by name, and clears it', async () => {
@@ -1039,6 +1063,29 @@ describe('the timeline', () => {
     expect(titles(data.finishedRecently)).toEqual(expect.arrayContaining(['Order compost', 'Patch the inner tube']));
   });
 
+  it('marks a birthday and a yearly date on the day they fall on, with the date stored and the next one', async () => {
+    const { ids, runtime } = world;
+    await runtime.run('editNode', { nodeId: ids.items.maria, fields: { birthday: '1990-04-02' } });
+    await runtime.run('editNode', { nodeId: ids.items.charityRide, fields: { date: '2024-03-01' } });
+    const view = await renderView(runtime, () => useDetailView(ids.items.charityRide));
+    expect(view.data.row.dated).toMatchObject({ stored: { date: '2024-03-01' }, yearly: false, next: null });
+    await view.act((actions) => actions.setYearly(ids.items.charityRide, true));
+    expect(view.data.row.dated).toMatchObject({ stored: { date: '2024-03-01' }, yearly: true, next: { date: '2028-03-01' } });
+    // It has its own control, and is not among the plain fields.
+    expect(view.data.fields.map((field) => field.name)).toEqual(['date']);
+
+    await runtime.run('editNode', { nodeId: ids.items.maria, privacy: 'none' });
+    const timeline = await renderView(runtime, () => useTimelineView(rangeAround(TODAY)));
+    expect(timeline.data.datedItems.map((flag) => flag.privateLabel !== null)).toEqual([false, true, false]);
+    expect(timeline.data.datedItems.map((flag) => [flag.nodeId, flag.date.date, flag.yearly, flag.row?.itemType])).toEqual([
+      [ids.items.charityRide, '2027-03-01', true, 'date'],
+      [ids.items.maria, '2027-04-02', true, 'person'],
+      [ids.items.concert, addDays(TODAY, 45), false, 'date'],
+    ]);
+    await view.act((actions) => actions.setYearly(ids.items.charityRide, false));
+    expect(view.data.row.dated).toMatchObject({ yearly: false, next: null });
+  });
+
   it('counts what is slipped and names the first to jump to', async () => {
     const view = await renderView(world.runtime, () => useTimelineView(rangeAround(TODAY)));
     expect(view.data.slippedJump).toMatchObject({ count: 1, first: { id: world.ids.items.hoseSplitter } });
@@ -1169,7 +1216,9 @@ describe('routines, deadlines, and overdue', () => {
     expect(view.data.fields).toEqual([]);
 
     await view.act((actions) => actions.logRoutine(logged.id, '2027-03-03'));
-    expect(view.data.routine).toMatchObject({ doneToday: false, lastDone: { day: { date: '2027-03-03' } } });
+    expect(view.data.routine).toMatchObject({ doneToday: false, lastDone: { day: { date: '2027-03-03' } }, latestLogDay: TODAY });
+    const early = await view.act((actions) => actions.logRoutine(logged.id, addDays(TODAY, 1)));
+    expect(early.ok ? '' : refusalText(early.error)).toBe('That day hasn’t come yet. Choose today or an earlier one.');
     await view.act((actions) => actions.logRoutine(logged.id));
     expect(view.data.routine).toMatchObject({ doneToday: true, lastDone: { day: { date: TODAY } } });
     // It stays open: a routine is never finished.
@@ -1183,6 +1232,26 @@ describe('routines, deadlines, and overdue', () => {
         ['Oil the chain', 'No rhythm set', true],
       ]),
     );
+  });
+
+  it('says when a routine is next due, moves it on when it is logged, and marks it on the timeline', async () => {
+    const { ids, runtime } = world;
+    const view = await renderView(runtime, () => useDetailView(ids.items.oilChain));
+    expect(view.data.routine?.nextDue).toEqual({ date: null, overdue: false, step: null });
+    await view.act((actions) => actions.setRhythm(ids.items.oilChain, 'weekly'));
+    await view.act((actions) => actions.setDeadline(ids.items.oilChain, '2027-03-05'));
+    expect(view.data.routine?.nextDue).toMatchObject({ date: { date: '2027-03-05' }, overdue: true, step: { unit: 'day', count: 7 } });
+    const timeline = await renderView(runtime, () => useTimelineView(rangeAround(TODAY)));
+    const bike = timeline.data.groups.find((group) => group.area.id === ids.areas.bike);
+    expect(bike?.deadlines.map((mark) => [mark.row.id, mark.date.date, mark.overdue])).toContainEqual([ids.items.oilChain, '2027-03-05', true]);
+    await view.act((actions) => actions.logRoutine(ids.items.oilChain));
+    await view.until((data) => data.routine?.nextDue.overdue === false);
+    expect(view.data.routine?.nextDue.date?.date).toBe(addDays(TODAY, 7));
+    expect(view.data.row.nextDue).toEqual(view.data.routine?.nextDue);
+    await view.act((actions) => actions.setDeadline(ids.items.oilChain, null));
+    expect(view.data.row.nextDue).toMatchObject({ date: null, overdue: false });
+    // Nothing else has one.
+    expect((await renderView(runtime, () => useDetailView(ids.items.brake))).data.row.nextDue).toBeNull();
   });
 
   it('offers a routine once something was done again three times, and makes it one or keeps the task', async () => {

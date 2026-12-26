@@ -15,6 +15,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.add
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,7 +78,407 @@ class ScreensTest {
         }
     }
 
-    private fun pictures(size: String) {
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun dates() = pictures("390x860", datesOnly = true)
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun settingsWaitsForPreferencesBeforeShowingNotifications() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        SampleEngine().use { engine ->
+            val app = Atlas(engine, MemoryDrafts(), scope, notifications = Notifications(NotificationsTest.Phone()))
+            val review = ReviewAdapter(app) { _, _ -> }
+            try {
+                compose.setContent {
+                    AtlasTheme {
+                        PreferencesScreen(PreferencesState(View.Ready(HostConnection(null, false)), connectionOf("offline"), true),
+                            {}, {}, {}, {}, { LimitSlot(app, review) }, { ExtraSlot(review) }, { DevicesSlot(app, review) })
+                    }
+                }
+                compose.onNodeWithText("Preferences").assertIsDisplayed()
+                compose.onNodeWithText("Daily notification").assertDoesNotExist()
+                compose.runOnIdle { engine.connect(app.engine) }
+                compose.waitUntil(6000) {
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    review.settings.value is View.Ready
+                }
+                compose.onNodeWithText("Open timeline").assertExists()
+                compose.onNodeWithText("Time zone").assertExists()
+                compose.onNodeWithText("Daily notification").assertExists()
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    private fun settingsScreens(
+        app: Atlas, engine: SampleEngine, phone: NotificationsTest.Phone,
+        waitFor: (() -> Boolean) -> Unit, shot: (String) -> Unit, keyboard: (Int) -> Unit,
+    ) {
+        fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        fun text(label: String) = compose.onNodeWithText(label)
+        fun tap(label: String) = text(label).performScrollTo().performClick()
+        fun field(label: String) = compose.onNode(hasContentDescription(label) and hasSetTextAction())
+        fun press(label: String) = compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+        fun run(work: suspend () -> Unit) {
+            val job = app.scope.async { work() }
+            waitFor { job.isCompleted }
+            check(!job.isCancelled)
+        }
+        fun scrollBy(amount: Float) {
+            compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("Shorthand")))
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, amount) }
+        }
+        fun checkKeyboard() {
+            for (node in listOf(field("Short word"), field("What it stands for"), text("Add"))) {
+                val seen = node.assertIsDisplayed().fetchSemanticsNode()
+                check(seen.boundsInWindow.height == seen.size.height.toFloat() && seen.size.height >= 48 &&
+                    seen.boundsInWindow.bottom <= 470) { "Clipped at ${seen.boundsInWindow}" }
+            }
+        }
+
+        // Run the actual changes from the edit sheet on a promoted link.
+        lateinit var topicId: String
+        run {
+            val link = app.reads.answerOf(ReviewReads.ofType("link")).single { it.title == "No-knead loaf" }
+            check(app.run("promoteItem", buildJsonObject { put("itemId", link.id) }, quiet = true) is Outcome.Applied)
+            topicId = link.id
+            app.show(Opened.Item(link.id))
+        }
+        waitFor { shows("https://example.com/no-knead-loaf") }
+        val settings = compose.onNodeWithContentDescription("Topic settings for No-knead loaf")
+        if (settings.fetchSemanticsNode().config[SemanticsProperties.Selected] != true) settings.performClick()
+        tap("Edit details")
+        waitFor { shows("Edit topic") }
+        field("URL").assertTextEquals("https://example.com/no-knead-loaf")
+        text("What it’s for").assertDoesNotExist()
+        shot("topic-kept-url")
+        val changed = "https://example.org/bread"
+        field("URL").performTextReplacement(changed)
+        text("Save changes").performClick()
+        waitFor { !shows("Edit topic") && shows(changed) }
+        tap("Edit details")
+        waitFor { shows("Edit topic") }
+        field("URL").assertTextEquals(changed).performTextClearance()
+        text("Save changes").performClick()
+        waitFor { !shows("Edit topic") && !shows(changed) }
+        text("URL").assertDoesNotExist()
+        tap("Edit details")
+        waitFor { shows("Edit topic") }
+        field("URL").assertDoesNotExist()
+        text("Cancel").performClick()
+
+        // A legacy rhythm on a place has the same four choices as a routine.
+        run {
+            check(app.run("editNode", buildJsonObject {
+                put("nodeId", topicId)
+                putJsonObject("fields") { put("rhythm", "every-two-weeks") }
+            }, quiet = true) is Outcome.Applied)
+        }
+        waitFor { shows("Every two weeks") }
+        tap("Edit details")
+        waitFor { shows("Edit topic") }
+        field("Rhythm").assertDoesNotExist()
+        fun rhythm(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("sheet")))
+        for (name in listOf("Daily", "Weekly", "Every two weeks", "Monthly")) {
+            check(rhythm(name).fetchSemanticsNode().size.let { it.width >= 48 && it.height >= 48 })
+        }
+        rhythm("Every two weeks").assertIsSelected()
+        shot("topic-kept-rhythm")
+        rhythm("Monthly").performClick().assertIsSelected()
+        text("Save changes").performClick()
+        waitFor { !shows("Edit topic") && shows("Monthly") }
+        run { check(textOf(app.reads.answerOf(ItemQueries.detail(topicId)).node.node.fields["rhythm"]) == "monthly") }
+
+        compose.onNodeWithContentDescription("Navigation").performClick()
+        text("Settings").performClick()
+        waitFor { shows("Shorthand") }
+        text("local bike shop").performScrollTo()
+        tap("Add…")
+        keyboard(390)
+        val before = engine.runs.size
+        text("Add").performClick()
+        text("Enter the shorthand.").assertIsDisplayed()
+        field("Short word").performTextReplacement("gh")
+        text("Enter the shorthand.").assertDoesNotExist()
+        text("Add").performClick()
+        text("Enter what the shorthand stands for.").assertIsDisplayed()
+        field("What it stands for").performTextReplacement("GitHub")
+        checkKeyboard()
+        shot("shorthand-add")
+        field("Short word").performTextReplacement(" LBS ")
+        text("Add").performClick()
+        text("“lbs” already stands for “local bike shop”.").assertIsDisplayed()
+        checkKeyboard()
+        check(engine.runs.size == before)
+        shot("shorthand-problem")
+        field("Short word").performTextReplacement("gh")
+        keyboard(0)
+        text("Add").performClick()
+        waitFor { shows("github") && !shows("Add shorthand") }
+        text("local bike shop").performScrollTo()
+        scrollBy(120f)
+        shot("shorthand-list")
+        press("Change gh")
+        field("Short word").performTextReplacement("repo")
+        field("What it stands for").performTextReplacement("repository")
+        text("Save").performClick()
+        waitFor { shows("repository") && !shows("github") && !shows("Change shorthand") }
+        text("Undo").performClick()
+        waitFor { shows("github") && !shows("repository") }
+        check(engine.runs.last().contains("undoBatch"))
+        press("Delete gh")
+        waitFor { !shows("github") && app.undoable.value != null }
+        text("Undo").performClick()
+        waitFor { shows("github") && !app.undoing.busy }
+
+        run {
+            check(app.run("addAlias", buildJsonObject {
+                put("term", "gh"); put("expansion", "greenhouse")
+            }, quiet = true) is Outcome.Applied)
+        }
+        waitFor { shows("greenhouse") }
+        compose.onAllNodesWithContentDescription("Change gh").onFirst().performScrollTo().performClick()
+        field("What it stands for").assertTextEquals("github").performTextClearance()
+        text("Save").performClick()
+        text("Enter what the shorthand stands for.").assertIsDisplayed()
+        field("What it stands for").performTextReplacement("garden hose")
+        text("Enter what the shorthand stands for.").assertDoesNotExist()
+        shot("shorthand-change")
+        text("Save").performClick()
+        waitFor { shows("garden hose") && shows("greenhouse") && !shows("github") && !shows("Change shorthand") }
+
+        val daily = text("Daily notification").performScrollTo().assertIsOff()
+        text("Deadlines today").assertDoesNotExist()
+        shot("daily-off")
+        val at = daily.fetchSemanticsNode().positionInWindow
+        daily.performClick().assertIsOn()
+        check(at == daily.fetchSemanticsNode().positionInWindow)
+        text("Today: 3 things").assertExists()
+        text("1 deadline, 1 routine due, 1 birthday").assertExists()
+        val time = field("Time of day").performScrollTo()
+        time.performTextReplacement("0730")
+        time.performImeAction()
+        waitFor { notificationSettingsIn(phone.settings.kept).time == java.time.LocalTime.of(7, 30) }
+        text("Counts only").performScrollTo()
+        scrollBy(136f)
+        shot("daily-on")
+        text("Preview").performScrollTo()
+        val preview = text("Preview").fetchSemanticsNode().positionInWindow
+        val after = compose.onNodeWithText("Based on this phone’s last sync", substring = true)
+        val below = after.fetchSemanticsNode().positionInWindow
+        text("Titles").performClick()
+        compose.onNodeWithText("Return books · deadline", substring = true).assertExists()
+        compose.onNodeWithText("1 private thing", substring = true).assertExists()
+        check(text("Preview").fetchSemanticsNode().positionInWindow == preview && after.fetchSemanticsNode().positionInWindow == below)
+        after.performScrollTo()
+        scrollBy(36f)
+        shot("daily-preview")
+        for (label in listOf("Deadlines today", "Dates and birthdays today", "Routines due today")) tap(label)
+        text("No notification today.").assertExists()
+        tap("Stay silent when nothing is due")
+        text("Nothing due today").assertExists()
+        for (label in listOf("Windows ending today", "Windows starting today", "Add overdue and slipped things")) tap(label)
+        text("Today: 2 things · 2 from before").assertExists()
+        val expected = NotificationSettings(true, 7, 30, deadlines = false, dates = false, routines = false,
+            windowsEnding = true, windowsStarting = true, late = true, titles = true, silent = false)
+        waitFor { notificationSettingsIn(phone.settings.kept) == expected }
+        fun permission(value: NotificationPermission) = compose.runOnIdle {
+            phone.allowed = value
+            app.notifications!!.refresh()
+        }
+        daily.performScrollTo()
+        val switchAt = daily.fetchSemanticsNode().positionInWindow
+        fun checkPermission(action: String) {
+            check(daily.fetchSemanticsNode().positionInWindow == switchAt)
+            val message = text("Android hasn’t allowed Atlas to send notifications.").assertIsDisplayed()
+            val button = text(action).assertIsDisplayed().fetchSemanticsNode()
+            check(button.boundsInWindow.height == button.size.height.toFloat() && button.size.height >= 48)
+            check(message.fetchSemanticsNode().boundsInWindow.top >= daily.fetchSemanticsNode().boundsInWindow.bottom)
+            check(button.boundsInWindow.bottom <= time.fetchSemanticsNode().boundsInWindow.top)
+        }
+        permission(NotificationPermission.DENIED)
+        checkPermission("Allow notifications")
+        shot("daily-refused")
+        tap("Allow notifications")
+        check(phone.asked == 1)
+        permission(NotificationPermission.BLOCKED)
+        text("Allow notifications").assertDoesNotExist()
+        checkPermission("Open Android settings")
+        shot("daily-blocked")
+        tap("Open Android settings")
+        check(phone.opened)
+        tap("Daily notification")
+        waitFor { !notificationSettingsIn(phone.settings.kept).on }
+        text("Open Android settings").assertDoesNotExist()
+
+        compose.onNode(hasText("Do next") and hasAnyAncestor(hasTestTag("dock"))).performClick()
+        val next = app.reads.held(Queries.doNext).data!!
+        val slipped = next.candidates.slipped.first()
+        val limit = next.slipsBeforeAsking
+        fun again() = run {
+            check(app.run("resolveSlip", buildJsonObject {
+                put("nodeId", slipped.id)
+                putJsonObject("decision") { put("kind", "someday") }
+            }, quiet = true) is Outcome.Applied)
+            check(app.run("setWindow", buildJsonObject {
+                put("nodeId", slipped.id)
+                putJsonObject("window") { put("kind", "day"); put("date", "2026-12-23") }
+            }, quiet = true) is Outcome.Applied)
+        }
+        repeat(limit - 2) { again() }
+        waitFor { app.reads.held(Queries.doNext).data?.candidates?.slipped?.firstOrNull()?.slipCount == limit - 2 }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("New window"))
+        compose.onNodeWithText("Still worth doing?", substring = true).assertDoesNotExist()
+        again()
+        waitFor { (app.doNext.value as? View.Ready)?.data?.slips?.get(slipped.id) == limit }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Archive"))
+        text("Slipped $limit times. Still worth doing?").assertIsDisplayed()
+        text("Split into steps…").assertDoesNotExist()
+        shot("slipped")
+    }
+
+    private fun dateDetails(app: Atlas, waitFor: (() -> Boolean) -> Unit, shot: (String) -> Unit) {
+        val sheet = hasAnyAncestor(hasTestTag("sheet"))
+        fun field(text: String) = compose.onNode(hasText(text) and sheet)
+        fun shown(text: String) = compose.onAllNodes(hasText(text) and sheet).fetchSemanticsNodes().isNotEmpty()
+        fun open(type: String, name: String, key: String, value: String) {
+            val made = app.scope.async {
+                val topic = app.reads.answerOf(ReviewReads.ofType("date")).single { it.title == "Charity ride" }.topicId!!
+                check(app.run("createItem", buildJsonObject {
+                    put("topicId", topic)
+                    put("itemType", type)
+                    put("title", name)
+                    if (type == "person") put("privacy", "none")
+                    putJsonObject("fields") { put(key, value) }
+                }, quiet = true) is Outcome.Applied)
+                val node = app.reads.answerOf(ReviewReads.ofType(type)).single { it.title == name }
+                if (type == "routine") {
+                    check(node.rhythmStep == RhythmStep("day", 7))
+                    check(app.run("addToDoNext", buildJsonObject { put("nodeId", node.id) }, quiet = true) is Outcome.Applied)
+                    check(app.run("createList", buildJsonObject {
+                        put("title", "Upkeep")
+                        putJsonArray("nodeIds") { add(node.id) }
+                    }, quiet = true) is Outcome.Applied)
+                }
+                app.show(Opened.Item(node.id))
+            }
+            waitFor { made.isCompleted }
+            check(!made.isCancelled)
+            waitFor { shown(name) }
+        }
+        fun choose(from: String, day: String) {
+            val button = field(from).assertIsDisplayed()
+            check(button.fetchSemanticsNode().size.height >= 48)
+            button.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithContentDescription("2026-12-$day").performClick()
+            waitFor { shown("12/$day/2026") }
+        }
+
+        // Logging removes the Do next entry. By type keeps its row and receives the new due date.
+        var routineRow: Row? = null
+        val byType = app.scope.launch {
+            app.reads.watch(ReviewReads.ofType("routine")).collect { read ->
+                val node = read.data?.singleOrNull { it.title == "Check tire pressure" }
+                if (node != null) routineRow = (app.rows.value as View.Ready).data.row(node)
+            }
+        }
+        open("routine", "Check tire pressure", "rhythm", "weekly")
+        field("Deadline").assertDoesNotExist()
+        field("No date set").assertIsDisplayed()
+        field("Never done").assertIsDisplayed()
+        check(shown("Do next, Upkeep") || shown("Upkeep, Do next"))
+        shot("routine-unset")
+        compose.onNode(hasText("mm/dd/yyyy") and hasAnyAncestor(hasContentDescription("Last done"))).performClick()
+        compose.onNodeWithContentDescription("Next month").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("2026-12-25").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("2026-12-24").assertIsEnabled()
+        compose.onNodeWithText("2026").performClick()
+        compose.onNodeWithText("2027").assertDoesNotExist()
+        compose.onAllNodesWithText("2026").onLast().performClick()
+        compose.onAllNodesWithContentDescription("Close").onLast().performClick()
+        fun positions() = listOf("Next due", "When will you get to it?").map { field(it).fetchSemanticsNode().positionInWindow }
+        val before = positions()
+        choose("No date set", "22")
+        field("Overdue").assertIsDisplayed()
+        waitFor { routineRow?.overdue == true }
+        shot("routine-overdue")
+        choose("12/22/2026", "24")
+        field("Overdue").assertDoesNotExist()
+        field("Done today").performClick()
+        waitFor { shown("12/31/2026") && routineRow?.deadline == "Thu, Dec 31" }
+        field("12/31/2026").assertIsDisplayed()
+        check(before == positions()) { "Routine moved from $before to ${positions()}" }
+        field("Upkeep").assertExists()
+        shot("routine-set")
+        compose.runOnIdle { app.show(null) }
+        compose.onNodeWithContentDescription("Navigation").performClick()
+        compose.onNodeWithText("By type").performClick()
+        waitFor { compose.onAllNodesWithText("routine 2").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("routine 2").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithText("Weekly · Last done Thu, Dec 24").assertIsDisplayed()
+        compose.onNodeWithText("Next due Thu, Dec 31").assertIsDisplayed()
+        compose.onNodeWithText("No date set").assertIsDisplayed()
+        for (summary in listOf("No rhythm set", "Weekly")) {
+            val line = compose.onNodeWithText("$summary · Last done Thu, Dec 24", useUnmergedTree = true)
+            check(line.fetchSemanticsNode().size.height <= 20) { "$summary wrapped" }
+        }
+        shot("routine-rows")
+        compose.onNodeWithText("Check tire pressure").performClick()
+        waitFor { shown("12/31/2026") }
+        val clear = compose.onNodeWithContentDescription("Clear next due date").assertIsDisplayed()
+        check(clear.fetchSemanticsNode().size.let { it.height >= 48 && it.width >= 48 })
+        clear.performClick()
+        waitFor { shown("No date set") && routineRow?.deadline == null }
+        byType.cancel()
+
+        open("date", "First club ride", "date", "2025-03-15")
+        val switch = field("Repeats every year")
+        check(switch.assertIsOff().fetchSemanticsNode().size.height >= 48)
+        field("One-time date").assertExists()
+        switch.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitFor { shown("Next · Mon, Mar 15, 2027") }
+        switch.assertIsOn()
+        field("Sat, Mar 15, 2025").assertIsDisplayed()
+        shot("date-yearly")
+        switch.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitFor { !shown("Next · Mon, Mar 15, 2027") }
+        switch.assertIsOff()
+
+        open("person", "Romy Green", "birthday", "1992-05-08")
+        switch.assertDoesNotExist()
+        field("Fri, May 8, 1992").assertIsDisplayed()
+        field("Sat, May 8, 2027").assertIsDisplayed()
+        field("Next").assertExists()
+        field("Yearly").assertExists()
+        shot("person-birthday")
+        compose.runOnIdle { app.show(null) }
+        compose.onNode(hasText("Timeline") and hasAnyAncestor(hasTestTag("dock"))).performClick()
+        waitFor { compose.onAllNodesWithText("Manage periods").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Romy Green"))
+        compose.onNode(hasText("Romy Green") and hasText("Birthday · Yearly") and hasContentDescription("Private"))
+            .assertIsDisplayed()
+        shot("timeline-birthday")
+    }
+
+    @Test fun onlyThePulledForwardMarkAppearsOnDoNext() {
+        val marks = json.decodeFromString<List<DoNextMark>>("""
+            [{"nodeId":"a","note":"Legacy words"},{"nodeId":"b","note":"pulled forward"}]
+        """)
+        val context = RowContext(Format("UTC", "2026-12-24"), emptyMap(), marks.associate { it.nodeId to it.pulledForward }, emptySet())
+        val rows = marks.map { context.row(Node(it.nodeId, "item", "Task ${it.nodeId}", "g", "Garden")) }
+        check(!rows.first().pulledForward && rows.last().pulledForward)
+        check("Legacy words" !in json.encodeToString(marks))
+        compose.setContent {
+            AtlasTheme { androidx.compose.foundation.layout.Column { rows.forEach { TaskRow(it, today = true) } } }
+        }
+        compose.onNodeWithText("Legacy words", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Pulled forward").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun settings() = pictures("390x860", settingsOnly = true)
+
+    private fun pictures(size: String, datesOnly: Boolean = false, settingsOnly: Boolean = false) {
         val width = size.substringBefore("x").toInt()
         val height = size.substringAfter("x").toInt()
         val phone = width == 390
@@ -84,7 +487,8 @@ class ScreensTest {
         val gesture = if (phone) 30 else 0
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         SampleEngine().use { engine ->
-            val app = Atlas(engine, MemoryDrafts(), scope)
+            val device = if (settingsOnly) NotificationsTest.Phone() else null
+            val app = Atlas(engine, MemoryDrafts(), scope, notifications = device?.let(::Notifications))
             var dark by mutableStateOf(true)
             var scene by mutableStateOf<(@Composable () -> Unit)?>(null)
             compose.setContent {
@@ -120,6 +524,7 @@ class ScreensTest {
             bars()
             fun shot(name: String) {
                 bars()
+                if (settingsOnly) compose.mainClock.advanceTimeBy(600)
                 for (night in listOf(true, false)) {
                     compose.runOnIdle { dark = night }
                     compose.waitForIdle()
@@ -177,6 +582,10 @@ class ScreensTest {
                             buttons.zipWithNext().all { (a, b) -> a.right < b.left }) { "$name $size action order or wrap: $buttons" }
                     }
                     when {
+                        name == "area-routines" || name == "area-routines-done" -> {
+                            fixed("log", hasText("Water the seedlings"))
+                            fixed("log", hasText("Spring planting"))
+                        }
                         name.startsWith("late-") && name.endsWith("-loaded") -> {
                             val group = name.removeSuffix("-loaded")
                             fixed(group, hasText("Open in tree"))
@@ -268,7 +677,13 @@ class ScreensTest {
                         name in listOf("relative-many", "relative-filter") -> sheet("relative", "Set window")
                     }
                     val theme = if (night) "dark" else "light"
-                    val file = File(System.getProperty("atlas.screens"), "$name-$size-$theme.png")
+                    val screens = File(System.getProperty("atlas.screens"))
+                    val folder = when {
+                        datesOnly -> screens.resolveSibling("pictures-dates")
+                        settingsOnly -> screens.resolveSibling("pictures-settings")
+                        else -> screens
+                    }.apply { mkdirs() }
+                    val file = File(folder, "$name-$size-$theme.png")
                     captureScreenRoboImage(file.path)
                     val sheets = compose.onAllNodesWithTag("sheet").fetchSemanticsNodes()
                     // Roborazzi sometimes paints the parent dialog over its child.
@@ -329,6 +744,19 @@ class ScreensTest {
                 waitFor { app.engine.state.value == EngineState(mark, trouble) }
             }
             try {
+                if (device != null) {
+                    compose.runOnIdle { engine.connect(app.engine) }
+                    waitFor { app.doNext.value is View.Ready }
+                    say("connected")
+                    settingsScreens(app, engine, device, ::waitFor, ::shot, { keyboard(it) })
+                    return
+                }
+                if (datesOnly) {
+                    compose.runOnIdle { engine.connect(app.engine) }
+                    waitFor { app.doNext.value is View.Ready }
+                    dateDetails(app, ::waitFor, ::shot)
+                    return
+                }
                 shot("loading")
                 compose.runOnIdle { engine.connect(app.engine) }
                 waitFor { app.doNext.value is View.Ready && app.inboxCount.value > 0 }
@@ -619,8 +1047,7 @@ class ScreensTest {
                             compose.onNodeWithText("History").performScrollTo()
                             compose.onNodeWithText("Merged into this").assertIsDisplayed()
                             compose.onNodeWithText("Brass fittings").assertIsDisplayed()
-                            compose.onNodeWithText("Weekend errands").assertIsDisplayed()
-                            compose.onNodeWithText("Bring the old fitting.").assertIsDisplayed()
+                            compose.onNodeWithText("Not carried over").assertIsDisplayed()
                             compose.onNodeWithText("Outdoor tap").assertIsDisplayed()
                             compose.onNodeWithText("Check the thread size.").assertIsDisplayed()
                             shot("merge-dropped")
@@ -639,8 +1066,7 @@ class ScreensTest {
                             compose.onNodeWithText("Merged into this").assertIsDisplayed()
                             compose.onNodeWithText("Fri, Dec 18").assertIsDisplayed()
                         }
-                        "field-history" -> compose.onNodeWithText("Bring the old fitting.").performScrollTo().assertIsDisplayed()
-                        "item-list-note" -> compose.onNodeWithText("Weekend errands · Bring the old fitting.", substring = true).assertIsDisplayed()
+                        "field-history" -> compose.onNodeWithText("https://example.org/taps", substring = true).performScrollTo().assertIsDisplayed()
                         "waiting-fields" -> {
                             compose.onNodeWithText("Waiting on").assertDoesNotExist()
                             compose.onNodeWithText("Thu, Mar 4, 2027").assertIsDisplayed()
@@ -653,7 +1079,6 @@ class ScreensTest {
                         "kept-links" -> compose.onNodeWithText("Edit wording…").performScrollTo()
                         "kept-batch" -> compose.onNodeWithText("Laptop · Dec 18, 8:36 pm").performScrollTo()
                         "kept-merge" -> compose.onNodeWithText("Fri, Dec 18").performScrollTo()
-                        "kept-shorthand" -> compose.onNodeWithText("raised bed").performScrollTo()
                         "kept-log" -> compose.onNodeWithText("Routine log · 365").performScrollTo().performClick()
                         "kept-history" -> compose.onNodeWithText("Show full text").performScrollTo()
                         "dates" -> {
@@ -680,8 +1105,7 @@ class ScreensTest {
                         "finish-project" -> compose.onNodeWithText("0 open · 3 done", substring = true).assertIsDisplayed()
                         "capture-picker" -> tap("Garden")
                         "routine-offer" -> compose.onNodeWithText("Make routine").assertIsDisplayed()
-                        "third-slip" -> compose.onNodeWithText("Split into steps…").assertIsDisplayed()
-                        "third-slip-routine" -> {
+                        "third-slip", "third-slip-routine" -> {
                             compose.onNodeWithText("Slipped 3 times. Still worth doing?").assertIsDisplayed()
                             compose.onNodeWithText("Split", substring = true).assertDoesNotExist()
                         }

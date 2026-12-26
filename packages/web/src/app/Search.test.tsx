@@ -5,6 +5,21 @@ import { createWorld } from '../test/world.js';
 import { enter } from './screen-fixture.js';
 import Search from './Search.js';
 
+it('spells out yearly dates and birthdays beside compact search results', async () => {
+  const world = createWorld();
+  try {
+    const { engine, ids } = world;
+    engine.run('createItem', { topicId: ids.topics.schedule, title: 'Summer outing', itemType: 'date', fields: { date: '2027-07-01', repeats: 'yearly' } });
+    engine.run('createItem', { topicId: ids.topics.schedule, title: 'Summer neighbour', itemType: 'person', fields: { birthday: '1993-06-01' } });
+    await enter(world, { name: 'search', query: 'Summer' }, <Search />);
+    expect(screen.getByText('Yearly').closest('button')?.textContent).toContain('Summer outing');
+    expect(screen.getByText('Birthday · Yearly').closest('button')?.textContent).toContain('Summer neighbour');
+  } finally {
+    cleanup();
+    world.close();
+  }
+});
+
 it('marks original thoughts with the archive status of their item', async () => {
   const world = createWorld();
   try {

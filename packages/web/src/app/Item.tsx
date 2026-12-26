@@ -1,7 +1,7 @@
 import { Offer } from './Rows.js';
 import { usePanelCommand, type ItemRequest } from './item-request.js';
 import { Fragment, useState, useEffect } from 'react';
-import { Link, useDetailView, useLevelChange, useNavigation, PULLED_FORWARD, type ThoughtCard } from '../index.js';
+import { Link, useDetailView, useLevelChange, useNavigation, YEARLY, type ThoughtCard } from '../index.js';
 import { Button, Lock, RowLock, Quiet, Settings, Switch } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
@@ -104,9 +104,56 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
   );
 }
 
+function ItemDate({ data, actions }: ItemProps) {
+  const action = useAction();
+  const { row, fields } = data;
+  const { dated } = row;
+  const birthday = row.itemType === 'person';
+  // A date item can already be set to repeat before its first date is entered.
+  const yearly = dated?.yearly ?? row.node.fields['repeats'] === YEARLY;
+  return (
+    <>
+      <dt>{birthday ? 'Birthday' : 'Date'}</dt>
+      <dd>
+        {dated ? (
+          <time dateTime={dated.stored.date}>{dated.stored.label}</time>
+        ) : (
+          <span className="note">{fields.find((field) => field.name === 'date')?.display ?? 'Set a date in Edit details'}</span>
+        )}
+        {!birthday && (
+          <>
+            <div className="access">
+              <label htmlFor="yearly">Repeats every year</label>
+              <Switch
+                id="yearly"
+                label="Repeats every year"
+                checked={yearly}
+                disabled={action.busy}
+                onClick={() => action.run(() => actions.setYearly(row.id, !yearly))}
+              />
+            </div>
+            <span className="meta occurrence" aria-live="polite">
+              {!yearly ? 'One-time date' : dated?.next && <time dateTime={dated.next.date}>Next · {dated.next.label}</time>}
+            </span>
+          </>
+        )}
+        {action.problem}
+      </dd>
+      {birthday && dated?.next && (
+        <>
+          <dt>Next</dt>
+          <dd>
+            <time dateTime={dated.next.date}>{dated.next.label}</time> <span className="pill">Yearly</span>
+          </dd>
+        </>
+      )}
+    </>
+  );
+}
+
 function Facts({ data, actions, edit }: SectionProps) {
   const { row, waiting, cameBack } = data;
-  const lists = data.lists.map(({ id, title, isDoNext, note }) => ({ id, title, note: isDoNext && note === PULLED_FORWARD ? null : note }));
+  const dateField = row.itemType === 'date' ? 'date' : row.itemType === 'person' && row.dated ? 'birthday' : null;
   const action = useAction();
   return (
     <dl>
@@ -142,7 +189,7 @@ function Facts({ data, actions, edit }: SectionProps) {
           </dd>
         </>
       )}
-      {row.deadline && (
+      {!data.routine && row.deadline && (
         <>
           <dt>Deadline</dt>
           <dd>
@@ -150,20 +197,12 @@ function Facts({ data, actions, edit }: SectionProps) {
           </dd>
         </>
       )}
-      <Notes body={data.body} fields={data.fields} />
+      {dateField && <ItemDate data={data} actions={actions} />}
+      <Notes body={data.body} fields={data.fields.filter((field) => field.name !== dateField)} />
       <dt>Lives in</dt>
       <dd>{row.homeLabel}</dd>
       <dt>On lists</dt>
-      <dd>
-        {lists.some((list) => list.note)
-          ? lists.map((list) => (
-              <div key={list.id}>
-                {list.title}
-                {list.note && <span className="entry-note">{list.note}</span>}
-              </div>
-            ))
-          : lists.map((list) => list.title).join(', ') || 'None'}
-      </dd>
+      <dd>{data.lists.map((list) => list.title).join(', ') || 'None'}</dd>
     </dl>
   );
 }
@@ -188,9 +227,12 @@ export function ThoughtBlock({ thought, edit }: { thought: ThoughtCard; edit: ()
 
 function Rhythm({ data, actions }: ItemProps) {
   const action = useAction(),
+    due = useAction(),
     { routine, row } = data;
   if (!routine) return null;
+  const { date, overdue } = routine.nextDue;
   const log = (day?: string) => action.run(() => actions.logRoutine(row.id, day));
+  const setDue = (value: string) => due.run(() => actions.setDeadline(row.id, value || null));
   return (
     <div className="dateform sub">
       <b>Rhythm</b>
@@ -202,8 +244,8 @@ function Rhythm({ data, actions }: ItemProps) {
         ))}
       </div>
       <label htmlFor="lastDone">Last done</label>
-      <div className="split">
-        <DayInput id="lastDone" required date={routine.lastDone?.day.date ?? null} commit={log} />
+      <div className="split routine-date">
+        <DayInput id="lastDone" required max={routine.latestLogDay} date={routine.lastDone?.day.date ?? null} commit={log} />
         {routine.doneToday ? (
           <span className="pill next">Done today</span>
         ) : (
@@ -213,6 +255,28 @@ function Rhythm({ data, actions }: ItemProps) {
         )}
       </div>
       {action.problem}
+      <div className="due-heading">
+        <label htmlFor="deadline">Next due</label>
+        <span id="next-due-status" aria-live="polite">
+          {!date ? (
+            <span className="meta">No date set</span>
+          ) : overdue ? (
+            <span className="due late">
+              <Icon name="deadline" />
+              Overdue
+            </span>
+          ) : null}
+        </span>
+      </div>
+      <div className="split routine-date">
+        <DayInput id="deadline" describedBy="next-due-status" date={date?.date ?? null} commit={setDue} />
+        {date && (
+          <Quiet id="clear-next-due" aria-label="Clear next due" disabled={due.busy} onClick={() => setDue('')}>
+            Clear
+          </Quiet>
+        )}
+      </div>
+      {due.problem}
     </div>
   );
 }

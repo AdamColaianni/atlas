@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
-import { useSettingsView, type SettingsActions, type SettingsData } from '../index.js';
-import { Button, Card } from '../ui/controls.js';
+import { useEffect, useRef, useState } from 'react';
+import { shorthandProblem, useSettingsView, type SettingsActions, type SettingsData } from '../index.js';
+import { Button, Card, Quiet } from '../ui/controls.js';
 import { useDraft } from '../ui/draft.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
@@ -178,6 +178,145 @@ function ReplaceToken({ actions, close }: { actions: SettingsActions; close: () 
   );
 }
 
+type Shorthand = SettingsData['shorthand'][number];
+
+function ShorthandTable({ data, actions, refreshing }: FieldProps & { refreshing: boolean }) {
+  // Show the replacement in the same row through both writes and their final read.
+  // Keep the original key so a refusal can return to the draft with its message.
+  const [held, setHeld] = useState<{ entries: readonly Shorthand[]; original: Shorthand; replacement: Shorthand } | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!saving && !refreshing) setHeld(null);
+  }, [saving, refreshing]);
+  const change: SettingsActions['changeShorthand'] = async (entry, term, expansion) => {
+    setHeld({ entries: data.shorthand, original: entry, replacement: { term: term.trim().toLowerCase(), expansion: expansion.trim().toLowerCase() } });
+    setSaving(true);
+    try {
+      const result = await actions.changeShorthand(entry, term, expansion);
+      if (!result.ok) setHeld(null);
+      return result;
+    } finally {
+      setSaving(false);
+    }
+  };
+  const pending = saving || refreshing ? held : null;
+  const entries = pending?.entries ?? data.shorthand;
+  const row = { entries, actions, change, saving: pending !== null };
+  return (
+    <Card className="shorthand-table" label="Shorthand" header="Shorthand">
+      <ShorthandRow {...row} />
+      {entries.map((entry) => (
+        <ShorthandRow
+          key={JSON.stringify([entry.term, entry.expansion])}
+          entry={entry}
+          replacement={entry === pending?.original ? pending.replacement : undefined}
+          {...row}
+        />
+      ))}
+    </Card>
+  );
+}
+
+type ShorthandProps = {
+  entry?: Shorthand;
+  replacement?: Shorthand | undefined;
+  entries: readonly Shorthand[];
+  actions: SettingsActions;
+  change: SettingsActions['changeShorthand'];
+  saving: boolean;
+};
+
+function ShorthandRow({ entry, replacement, entries, actions, change, saving }: ShorthandProps) {
+  const action = useAction();
+  const [editing, setEditing] = useState(!entry);
+  const [term, setTerm] = useState(entry?.term ?? '');
+  const [expansion, setExpansion] = useState(entry?.expansion ?? '');
+  const [problem, setProblem] = useState<string | null>(null);
+  const shown = replacement ?? entry;
+  const showEditor = editing && !replacement;
+  // A term can have more than one expansion in an existing table.
+  const id = entry ? 'shorthand-' + entry.term + ':' + encodeURIComponent(entry.expansion) : 'shorthand-new';
+  function reset() {
+    setEditing(!entry);
+    setTerm(entry?.term ?? '');
+    setExpansion(entry?.expansion ?? '');
+    setProblem(null);
+    action.clear();
+  }
+  return (
+    <form
+      className="lineup shorthand"
+      aria-label={shown ? shown.term + ' · ' + shown.expansion : 'New shorthand'}
+      onChange={() => {
+        action.clear();
+        setProblem(null);
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!editing || saving || action.busy) return;
+        const message = shorthandProblem(term, expansion, entries, entry);
+        if (message) return setProblem(message);
+        void action.run(
+          () => (entry ? change(entry, term, expansion) : actions.addShorthand(term, expansion)),
+          reset,
+        );
+      }}
+    >
+      {shown && (
+        <>
+          <b className="short-word" aria-hidden={showEditor}>{shown.term}</b>
+          <span className="expansion" aria-hidden={showEditor}>{shown.expansion}</span>
+        </>
+      )}
+      {showEditor ? (
+        <>
+          <label className="short-word">
+            {!entry && <span>Short word</span>}
+            <input
+              id={id + '-term'}
+              className="control"
+              aria-label="Short word"
+              aria-describedby={id + '-problem'}
+              autoFocus={!!entry}
+              value={term}
+              readOnly={action.busy}
+              onChange={(e) => setTerm(e.target.value)}
+            />
+          </label>
+          <label className="expansion">
+            {!entry && <span>What it stands for</span>}
+            <input
+              id={id + '-expansion'}
+              className="control"
+              aria-label="What it stands for"
+              aria-describedby={id + '-problem'}
+              value={expansion}
+              readOnly={action.busy}
+              onChange={(e) => setExpansion(e.target.value)}
+            />
+          </label>
+          <div className="actions">
+            {entry && <Quiet id={id + '-cancel'} disabled={action.busy} onClick={reset}>Cancel</Quiet>}
+            <Button id={id + (entry ? '-save' : '-add')} type="submit" className="pri" disabled={saving || action.busy}>
+              {entry ? 'Save' : 'Add'}
+            </Button>
+          </div>
+        </>
+      ) : entry && (
+        <div className="actions">
+          <Button id={id + '-change'} disabled={saving || action.busy} onClick={() => setEditing(true)}>Change</Button>
+          <Quiet id={id + '-delete'} disabled={saving || action.busy} onClick={() => action.run(() => actions.removeShorthand(entry.term, entry.expansion))}>
+            Delete
+          </Quiet>
+        </div>
+      )}
+      <div id={id + '-problem'} className="shorthand-problem" aria-live="polite">
+        {action.problem ?? problem}
+      </div>
+    </form>
+  );
+}
+
 export default function Settings({ phone }: { phone: boolean }) {
   const view = useSettingsView(),
     { data, actions } = view,
@@ -299,16 +438,7 @@ export default function Settings({ phone }: { phone: boolean }) {
                 </div>
               ))}
             </Card>
-            {!!data.shorthand.length && (
-              <Card label="Shorthand" header="Shorthand">
-                {data.shorthand.map(({ term, expansion }) => (
-                  <div className="lineup shorthand" key={JSON.stringify([term, expansion])}>
-                    <b>{term}</b>
-                    <span>{expansion}</span>
-                  </div>
-                ))}
-              </Card>
-            )}
+            <ShorthandTable data={data} actions={actions} refreshing={view.refreshing} />
           </div>
         </div>
       )}

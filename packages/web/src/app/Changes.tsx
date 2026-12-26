@@ -1,5 +1,5 @@
 import { useChangesWeek, useWhatChangedView, type ChangesSection } from '../index.js';
-import { Button, Card, IconButton, RowLock, Empty } from '../ui/controls.js';
+import { Button, Card, IconButton, RowMarks, Empty } from '../ui/controls.js';
 import { usePaging } from './paging.js';
 import { Icon } from '../ui/icons.js';
 import { Batch } from './History.js';
@@ -28,7 +28,7 @@ export default function Changes() {
           {rows.map((entry) => (
             <button className="entry lineup" data-cursor="" key={entry.row.id} onClick={() => visit(entry.row)}>
               <span>
-                <RowLock row={entry.row} />
+                <RowMarks row={entry.row} />
                 {entry.row.title}
                 <span className="meta">{entry.row.homeLabel}</span>
               </span>

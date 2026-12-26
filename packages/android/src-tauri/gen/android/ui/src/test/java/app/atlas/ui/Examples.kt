@@ -72,7 +72,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         PeriodEditor(PeriodEditorState(today, forItem = "Build the raised bed"), {}, {}, { _, _, _ -> })
     }
     val carry = CarryState(Choice("fall", "Fall 2026"), 3, windows)
-    val data = DoNextData(timeline.today, 5, 0, emptyList(), emptyList(), listOf(task), work.take(2), emptyList())
+    val data = DoNextData(timeline.today, 5, 0, emptyList(), emptyList(), listOf(task), work.take(2), emptyList(), slipsBeforeAsking = 3)
     val waitingForHome = Place(loading = true)
     val home = Place(listOf(garden), garden, listOf(planting, buy), planting)
     val found = Matches(listOf(MatchRow(work.first(), "Shares words", false)))
@@ -128,13 +128,11 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
             })
     }
     screen("third-slip", Destination.Next) {
-        DoNextScreen(View.Ready(data.copy(today = "Thu, Dec 24")), rememberLazyListState(), {}, { _, _ -> },
-            slipCounts = mapOf(task.id to 3), split = {})
+        DoNextScreen(View.Ready(data.copy(today = "Thu, Dec 24", slips = mapOf(task.id to 3))), rememberLazyListState(), {}, { _, _ -> })
     }
     screen("third-slip-routine", Destination.Next) {
         val slipped = routine.copy(slipped = true, window = "Tue, Dec 22")
-        DoNextScreen(View.Ready(data.copy(today = "Thu, Dec 24", slipped = listOf(slipped))), rememberLazyListState(), {}, { _, _ -> },
-            slipCounts = mapOf(routine.id to 3), split = {})
+        DoNextScreen(View.Ready(data.copy(today = "Thu, Dec 24", slipped = listOf(slipped), slips = mapOf(routine.id to 3))), rememberLazyListState(), {}, { _, _ -> })
     }
     screen("carry-all", Destination.Next) {
         DoNextScreen(View.Ready(data), rememberLazyListState(), {}, { _, _ -> }, carry = {})
@@ -195,7 +193,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     val original = Original("o", "Buy a hose splitter", "Dec 17, 8:12 am")
     val pin = EntryLine("errands", "Weekend errands", "Pinned to Garden · By hand · 3 entries")
     val water = routine.copy(title = "Water the seedlings", home = "Garden › Spring planting")
-    val areaRoutine = area.copy(pinned = listOf(pin), topics = listOf(project.copy(rows = work + water)))
+    val areaRoutine = area.copy(pinned = listOf(pin), topics = listOf(project.copy(rows = work + water.copy(deadline = "Tue, Dec 22", overdue = true, onNext = true))))
     val old = area.topics.last().copy(archived = true, title = "Last year")
     val offer = work.last().copy(routineOffer = {})
     val originals = listOf(original.copy(words = "What should I grow this spring?", private = true))
@@ -224,7 +222,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     for ((name, state) in mapOf(
         "area-routines" to areaRoutine,
         "area-routines-done" to areaRoutine.copy(topics = listOf(project.copy(rows = listOf(
-            water.copy(routine = water.routine!!.copy(doneToday = true, lastDone = "Today")))))),
+            water.copy(deadline = "Thu, Dec 31", routine = water.routine!!.copy(doneToday = true, lastDone = "Thu, Dec 24")))))),
         "area-routines-order" to areaRoutine.copy(reordering = true),
         "area-routines-select" to areaRoutine.copy(selection = setOf(water.id)),
         "area-originals" to area.copy(expanded = true, originals = originals, history = past),
@@ -283,12 +281,8 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
             loadingSources = !loaded, history = if (loaded) history else emptyList())
         AreaPage(area.copy(topics = listOf(topic)), pageActions, rememberLazyListState(1, 125))
     }
-    sheet("item-list-note") {
-        ItemSheet(item.copy(lists = listOf("Do next", "Weekend errands · Bring the old fitting.")), itemActions)
-    }
     sheet("field-history") {
-        val edits = listOf(WordingEdit("URL", "https://example.org/hose", "https://example.org/taps"),
-            WordingEdit("Entry note", null, "Bring the old fitting."))
+        val edits = listOf(WordingEdit("URL", "https://example.org/hose", "https://example.org/taps"))
         ItemSheet(item.copy(history = listOf(history.first().copy(title = "Edited", edits = edits))), itemActions)
     }
     screen("kept-placement", Destination.Inbox) {
@@ -321,9 +315,6 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         SearchScreen(SearchState("hose", listOf(
             EntryLine("hose", original.words, "Thought · Inbox", note = keptThought.note),
             EntryLine("tap", "Check the hose fitting", "Original thought · Garden › To buy › Outdoor tap", archived = true))), {})
-    }
-    screen("kept-next", Destination.Next) {
-        DoNextScreen(View.Ready(data.copy(entries = listOf(task.copy(entryNote = "Bring the old fitting.")), slipped = emptyList())), rememberLazyListState(), {}, { _, _ -> })
     }
     screen("kept-period", Destination.Timeline) {
         PeriodsScreen(PeriodsState(mapOf("Archived" to periods.groups.getValue("Archived"))), {}, {}, {}, {}, {})
@@ -398,7 +389,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         "history-expanded" to item.copy(historyOpen = true, history = history.map { it.copy(expanded = true) }))) {
         sheet(name) { ItemSheet(state, itemActions) }
     }
-    sheet("calendar") { CalendarSheet("Or a single date", schedule.day, today, {}, {}) }
+    sheet("calendar") { CalendarSheet("Or a single date", schedule.day, today, {}) {} }
     val thought = ThoughtState(original.copy(private = true), Privacy(false), history)
     sheet("thought-trashed") { ThoughtSheet(thought.copy(trashed = true), detail) }
     sheet("thought-refused") { ThoughtSheet(thought.copy(problem = "Couldn’t change who can read this thought."), detail) }
@@ -457,10 +448,6 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     val listActions = ListActions({}, {}, {}, {}, {}, { _, _ -> }, selection)
     val list = ListState("errands", "Weekend errands", listOf(ListGroup("Left to do", work.take(2), "Nothing left to do."),
         ListGroup("Finished", work.takeLast(1), "Nothing finished yet.")), manual = true)
-    screen("kept-list", Destination.Lists) {
-        ListPage(list.copy(groups = listOf(ListGroup("Left to do", listOf(task.copy(entryNote = "Bring the old fitting.")), ""),
-            ListGroup("Finished", listOf(work.last().copy(entryNote = "Two bags for the new bed.")), ""))), listActions, {})
-    }
     screen("person-choose", Destination.Lists) {
         ListsScreen(ListsState(emptyList()), listActions)
         ChooseSheet(ChooseState("Open work with…", "Show open work", listOf(EntryLine("riley", "Romy", "Garden › Volunteers"))), {}, {})
@@ -517,13 +504,6 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     }
     val settings = SettingsState(5, true, "UTC", listOf("UTC", "Pacific/Auckland"),
         listOf(DeviceLine("Laptop", "Desktop", "Today, 9:36 am"), DeviceLine("Phone", "Phone", "Now", true)))
-    screen("kept-shorthand", Destination.Settings) {
-        PreferencesScreen(PreferencesState(View.Ready(HostConnection("https://atlas.example.org", true)), connectionOf("connected"), colors == Night),
-            {}, {}, {}, {}, { LimitPreference(settings, {}) }, { OtherPreferences(settings, {}, {}) }, {
-                Devices(settings.devices)
-                Shorthand(listOf(Alias("gc", "garden club"), Alias("gc", "garden centre"), Alias("rb", "raised bed")))
-            })
-    }
     for (stage in listOf("loading", "host", "ready")) screen("preferences-$stage", Destination.Settings) {
         val host = if (stage == "loading") View.Loading else View.Ready(HostConnection("https://atlas.example.org", true))
         PreferencesScreen(PreferencesState(host, connectionOf("connected"), colors == Night), {}, {}, {}, {},

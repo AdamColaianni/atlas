@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
 import {
   filterPicks,
+  isRhythm,
+  RHYTHMS,
+  RHYTHM_LABELS,
   linkAddressProblem,
   linkCandidates,
   mergeCandidates,
@@ -17,7 +20,7 @@ import {
   type ThoughtCard,
   type ScrubPlace,
 } from '../index.js';
-import { Button, DateField, Empty, RowLock } from '../ui/controls.js';
+import { Button, DateField, Empty, RowMarks } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Dialog, Editor, UNCHANGED } from '../ui/overlay.js';
 import { ServerNote } from './NodeDetails.js';
@@ -168,7 +171,7 @@ function Picker({ data, actions, close, kind }: Props & { kind: 'move' | 'merge'
                 <label key={item.id} className="choice">
                   <input type="radio" name="target" value={item.id} checked={target === item.id} onChange={() => setTarget(item.id)} />
                   <span>
-                    <RowLock row={item.row} />
+                    <RowMarks row={item.row} />
                     {item.title}
                     <span className="meta">
                       {item.kindLabel} · {item.address}
@@ -294,6 +297,23 @@ function EditDetails({ data, actions, close }: Props) {
   const { row } = data;
   // What it opened with. The fields keep showing this, and only what was changed from it is saved.
   const [editable] = useState(data.editable);
+  const inputs = editable.fields.map((f) => {
+    const props = { id: 'field-' + row.id + '-' + f.name, name: 'field-' + f.name, className: 'control', defaultValue: f.text };
+    return f.name === 'rhythm' ? (
+      <label key={f.name}>
+        Rhythm
+        <select {...props}>
+          {!isRhythm(f.text) && <option value={f.text}>{f.text}</option>}
+          {RHYTHMS.map((value) => <option key={value} value={value}>{RHYTHM_LABELS[value]}</option>)}
+        </select>
+      </label>
+    ) : (
+      <label key={f.name}>
+        {f.label}
+        <input {...props} type={f.input} />
+      </label>
+    );
+  });
   return (
     <Editor
       title={'Edit ' + (row.itemType ?? row.kind)}
@@ -313,16 +333,12 @@ function EditDetails({ data, actions, close }: Props) {
         Name
         <input name="title" required className="control" defaultValue={editable.title} />
       </label>
-      {editable.fields.map((f) => (
-        <label key={f.name}>
-          {f.label}
-          <input name={'field-' + f.name} type={f.input} className="control" defaultValue={f.text} />
-        </label>
-      ))}
+      {row.kind === 'item' && inputs}
       <label>
         Notes
         <textarea id={'notes-' + row.id} rows={3} name="notes" className="control" defaultValue={editable.notes} />
       </label>
+      {row.kind !== 'item' && inputs}
     </Editor>
   );
 }

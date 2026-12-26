@@ -223,7 +223,7 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 | `PUT /items/:id/type` | `changeItemType` | Change an item's type. |
 | `POST /items/:id/promote` | `promoteItem` | Turn an item into a topic; any steps it was given before become items. |
 | `POST /items/:id/again` | `doAgain` | Do a finished item again: a new open occurrence linked to it. |
-| `POST /items/:id/routine-log` | `logRoutine` | Record that a routine was done once. |
+| `POST /items/:id/routine-log` | `logRoutine` | Record that a routine was done once, and move the date it is next due on by its rhythm. |
 
 ### Nodes
 
@@ -330,7 +330,7 @@ Besides the routes below, the server itself answers `GET /health` (no token), `G
 | `PUT /lists/:id/pin` | `pinList` | Pin a list inside an area, or make it global with a null area. A new title sent with it is saved only if the pin is. |
 | `POST /lists/:id/archive` | `archiveList` | Archive a list. |
 | `POST /lists/:id/restore` | `restoreList` | Bring back an archived list. The list of an archived period brings the period back too. |
-| `POST /lists/:id/entries` | `addListEntry` | Add a node to a list. |
+| `POST /lists/:id/entries` | `addListEntry` | Add a node to a list. A `note` is refused (`invalid_input`). |
 | `DELETE /lists/:id/entries/:nodeId` | `removeListEntry` | Take a node off a list. |
 | `POST /lists/:id/entries/:nodeId/reorder` | `reorderListEntry` | Move an entry within its list. |
 

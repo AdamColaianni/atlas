@@ -17,7 +17,7 @@ data class NewNode(val title: String, val areaId: String?, val kind: String?, va
 data class EditorState(
     val title: String, val submit: String, val fields: Map<String, String>, val today: LocalDate,
     val dates: Set<String> = emptySet(), val longText: Set<String> = emptySet(), val hint: String? = null,
-    val problem: String? = null, val onDraft: (Map<String, String>) -> Unit = {},
+    val rhythm: String? = null, val kept: Boolean = false, val problem: String? = null, val onDraft: (Map<String, String>) -> Unit = {},
 )
 data class ChooseState(
     val title: String, val submit: String, val options: List<EntryLine>, val hint: String? = null,
@@ -68,12 +68,26 @@ internal fun CreateSheet(state: CreateState, close: () -> Unit, save: (NewNode) 
     }
 }
 
+@Composable
+internal fun RhythmChoices(current: String, choose: (String) -> Unit) {
+    Title("Rhythm", 15)
+    Space(10)
+    Chips {
+        RHYTHMS.keys.forEach { label ->
+            val active = current == label
+            Button(label, Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { selected = active },
+                filled = active, compact = true) { choose(label) }
+        }
+    }
+}
+
 /** The builder supplies labelled values for this type only, including its date fields. */
 @Composable
 internal fun EditSheet(state: EditorState, close: () -> Unit, save: (Map<String, String>) -> Unit, cancel: () -> Unit = close) {
     var fields by remember { mutableStateOf(state.fields) }
+    val height = if (state.kept) 48.dp else target
     Sheet(close, problem = state.problem, top = if (fields.size == 1 && state.longText.isEmpty()) 180.dp else 64.dp, footer = {
-        FormActions(state.submit, cancel, true) { save(fields) }
+        FormActions(state.submit, cancel, true, minSize = height) { save(fields) }
     }) {
         Title(state.title, 21)
         fields.forEach { (name, value) ->
@@ -82,16 +96,18 @@ internal fun EditSheet(state: EditorState, close: () -> Unit, save: (Map<String,
                 fields = fields + (name to text)
                 state.onDraft(fields)
             }
-            if (name in state.dates) {
+            if (name == state.rhythm) {
+                RhythmChoices(rhythmLabel(value)) { change(RHYTHMS.getValue(it)) }
+            } else if (name in state.dates) {
                 val date = value.takeIf { it.isNotEmpty() }?.let(LocalDate::parse)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Bottom) {
-                    Column(Modifier.weight(1f)) { DateField(name, date, state.today) { change(it.toString()) } }
+                    Column(Modifier.weight(1f)) { DateField(name, date, state.today, minHeight = height) { change(it.toString()) } }
                     if (date != null) {
                         Space(10)
-                        Link("Clear", modifier = Modifier.semantics { contentDescription = "Clear $name" }) { change("") }
+                        Link("Clear", modifier = Modifier.sizeIn(minWidth = height, minHeight = height).semantics { contentDescription = "Clear $name" }) { change("") }
                     }
                 }
-            } else Input(name, value, ::change, multiline = name in state.longText)
+            } else Input(name, value, ::change, multiline = name in state.longText, minHeight = height)
         }
         state.hint?.let { Space(10); Words(it, 13, colors.mute) }
     }

@@ -59,7 +59,6 @@ const STATE_LABELS: Readonly<Record<Status, string>> = { open: 'Open', waiting: 
 export interface ListEntryRow extends NodeRow {
   /** Left to do, finished, or archived (kept as the list's history). */
   readonly bucket: 'left' | 'finished' | 'archived';
-  readonly note: string | null;
   readonly addedAt: InstantValue | null;
   /** In a period list: an item that takes the period from its project topic. */
   readonly inherited: boolean;
@@ -103,7 +102,7 @@ export interface ListsActions extends NodeActions {
   archiveList(listId: string): Promise<RunOutcome<'archiveList'>>;
   /** Brings an archived list back. A period's list brings its archived period back too. */
   restoreList(listId: string): Promise<RunOutcome<'restoreList'>>;
-  addEntry(listId: string, nodeId: string, note?: string): Promise<RunOutcome<'addListEntry'>>;
+  addEntry(listId: string, nodeId: string): Promise<RunOutcome<'addListEntry'>>;
   /** "Add entries…": several at once, one batch. */
   addEntries(listId: string, nodeIds: readonly string[]): Promise<ActionResult>;
   /** Pins a list that exists to an area, or makes it global (`null`). */
@@ -162,7 +161,6 @@ export function listEntryRows(entries: readonly ListViewEntry[], context: RowCon
     (entry): ListEntryRow => ({
       ...rowOf(entry.node, context),
       bucket: entry.bucket,
-      note: entry.note,
       addedAt: entry.addedAt === null ? null : context.format.instant(entry.addedAt),
       inherited: entry.inherited,
       inheritedFrom: entry.inheritedFrom,
@@ -200,7 +198,7 @@ function useListActions(orders?: RefObject<Orders>): ListsActions {
       renameList: (id, title) => run('renameList', { listId: id, title }),
       archiveList: (id) => run('archiveList', { listId: id }),
       restoreList: (id) => run('restoreList', { listId: id }),
-      addEntry: (id, nodeId, note) => run('addListEntry', { listId: id, nodeId, ...(note !== undefined && note !== '' ? { note } : {}) }),
+      addEntry: (id, nodeId) => run('addListEntry', { listId: id, nodeId }),
       addEntries: async (id, nodeIds) => {
         const [only] = nodeIds;
         if (only === undefined) return { ok: true, batchId: null };

@@ -72,6 +72,11 @@ export function useOverlays(): OverlayStack {
  * command to whatever else handles it.
  */
 export function useCommand(command: CommandId, run: (press: KeyPress | null) => boolean | void, enabled = true): void {
+  useCommandWhen(command, run, () => enabled);
+}
+
+/** Focus can change without a render. Check the same condition when listing a command and when running it. */
+export function useCommandWhen(command: CommandId, run: CommandHandler['run'], enabled: () => boolean): void {
   const { commands } = useInteraction();
   const scope = useContext(ScopeContext);
   const latest = useRef({ run, enabled });
@@ -79,7 +84,7 @@ export function useCommand(command: CommandId, run: (press: KeyPress | null) => 
   useEffect(() => {
     const handler: CommandHandler = {
       run: (press) => latest.current.run(press),
-      enabled: () => latest.current.enabled,
+      enabled: () => latest.current.enabled(),
     };
     return commands.register(command, handler, scope);
   }, [commands, command, scope]);

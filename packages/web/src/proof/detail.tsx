@@ -110,10 +110,7 @@ export function DetailPanel({ nodeId }: { readonly nodeId: string }): ReactNode 
               <h3>On lists</h3>
               <ul>
                 {data.lists.map((list) => (
-                  <li key={list.id}>
-                    {list.title}
-                    {list.note === null ? '' : `: ${list.note}`}
-                  </li>
+                  <li key={list.id}>{list.title}</li>
                 ))}
               </ul>
 

@@ -236,7 +236,7 @@ internal fun ListSheets(lists: ListsAdapter) {
 
 /** "Item · Garden › To buy". */
 private fun pick(node: Node) = entry(node).let { it.copy(meta = "${ReviewWords.kinds[node.kind]} · ${it.meta}") }
-private fun entry(node: Node) = EntryLine(node.id, node.title, ReviewWords.home(node), private = node.effectivePrivacy == "none")
+private fun entry(node: Node) = EntryLine(node.id, node.title, ReviewWords.home(node), private = node.effectivePrivacy == "none", yearlyLabel = node.yearlyLabel)
 
 private fun optionsOf(from: ListChoices, context: RowContext) = linkedMapOf(
     BY_HAND to (from.areas + from.topics + from.items).map(::pick),

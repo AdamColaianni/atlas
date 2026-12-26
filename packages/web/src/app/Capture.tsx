@@ -9,7 +9,7 @@ import {
   type PlaceArea,
   type PlaceChoice,
 } from '../index.js';
-import { Button, RowLock } from '../ui/controls.js';
+import { Button, RowMarks } from '../ui/controls.js';
 import { Problem, ReadStatus, Toast } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Dialog, Editor } from '../ui/overlay.js';
@@ -211,7 +211,7 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
             </div>
             <div>
               <b>
-                <RowLock row={row} />
+                <RowMarks row={row} />
                 {row.title}
               </b>
               <p className="note">{row.homeLabel}</p>

@@ -50,15 +50,33 @@ class DetailReadsTest {
               "before":{"fields":"{\"url\":\"old\",\"waitingOn\":\"the plumber\",\"knownFrom\":\"School\",\"value\":1,\"wasTopic\":true}"},
               "after":{"fields":"{\"url\":\"new\",\"knownFrom\":\"School\",\"value\":2,\"birthday\":\"2027-03-04\"}"}},
              {"seq":2,"at":"2026-12-24T12:00:00Z","opId":"edit","actor":"user","op":"node.edit","entity":"links","entityId":"b",
-              "before":{"label":"Pump"},"after":{"label":"Valve"}},
-             {"seq":3,"at":"2026-12-24T12:00:00Z","opId":"edit","actor":"user","op":"node.edit","entity":"list_entries","entityId":"c",
-              "before":{"note":"Bring hose"},"after":{"note":null}}]
+              "before":{"label":"Pump"},"after":{"label":"Valve"}}]
         """)
         val edits = historyOf(events, emptyMap(), format).single().edits
-        assertEquals(listOf(WordingEdit("Entry note", "Bring hose", null), WordingEdit("Link", "Pump", "Valve"),
+        assertEquals(listOf(WordingEdit("Link", "Pump", "Valve"),
             WordingEdit("URL", "old", "new"), WordingEdit("Waiting on", "the plumber", null), WordingEdit("Value", "1", "2"),
             WordingEdit("Birthday", null, "2027-03-04")), edits)
         assertTrue(wordingEdits(events.last().copy(entity = "thoughts")).isEmpty())
+    }
+
+    @Test fun `an area or topic offers only populated fields in the former type's order`() {
+        val fields = buildJsonObject {
+            put("promotedFromType", "person")
+            put("wasTopic", true)
+            put("wasArea", true)
+            put("waitingOn", "rain")
+            put("promotedFromTopic", "garden")
+            put("knownFrom", "Seed exchange")
+            put("contact", "")
+            put("birthday", "1992-05-08")
+            put("other", "Spare key")
+        }
+        for (kind in listOf("topic", "area")) {
+            val node = Node("a", kind, "Romy", "g", "Garden", fields = fields)
+            assertEquals(listOf(ItemField("birthday", "Birthday", true, "1992-05-08"),
+                ItemField("knownFrom", "How you know them", false, "Seed exchange"),
+                ItemField("other", "other", false, "Spare key")), fieldsOf(node))
+        }
     }
 
     @Test fun `topic sources and retained fields use local days and the rhythm label without repeating the waiting summary`() {
@@ -70,11 +88,10 @@ class DetailReadsTest {
         assertEquals(listOf("Birthday" to "Thu, Mar 4, 2027", "Rhythm" to "Every two weeks"), format.keptFields(fields, topic = true))
     }
 
-    @Test fun `merge detail keeps the former title on its own events and pairs every dropped note and label with its source`() {
+    @Test fun `merge detail keeps the former title on its own events and pairs each dropped link label with its source`() {
         val state = mergeRecord()
         assertEquals(listOf("Merged", "Scheduled", "Created\nBefore merge · “Two-way tap”"), state.history.map { it.title })
         val old = state.merged.single()
-        assertEquals(listOf("Weekend errands" to "Bring the old fitting."), old.droppedEntries.map { it.list.title to it.entry.note })
         assertEquals(listOf("Link to", "Link from", "Link to"), old.droppedLinks.map { it.direction })
         assertEquals(listOf("Outdoor tap" to "Check the thread size.", "Tool shed" to "Spare washers",
             "https://example.org/taps" to "Brass fittings"), old.droppedLinks.map { (it.target?.title ?: it.ref) to it.label })
@@ -95,7 +112,7 @@ class DetailReadsTest {
         assertEquals("Archived: “Splitter”", line.changes.last().title)
     }
 
-    @Test fun `a former routine keeps each local day, list notes and every merged field`() {
+    @Test fun `a former routine keeps each local day, list names and every merged field`() {
         val detail = json.decodeFromString<ItemDetail>("""
             {"node":{"id":"a","title":"Water","kind":"item","areaId":"g","areaTitle":"Garden","itemType":"task"},
              "links":{},"history":[],"thoughts":[],
@@ -109,7 +126,7 @@ class DetailReadsTest {
         val context = RowContext(format, emptyMap(), emptyMap(), emptySet())
         val state = (itemOf(detail, emptyList(), emptyMap(), context, null) as ItemShown.Item).state
         assertEquals(listOf("Wed, Dec 23", "Wed, Dec 23"), state.routineLog)
-        assertEquals(listOf("Errands · Take the hose", "Do next"), state.lists)
+        assertEquals(listOf("Errands", "Do next"), state.lists)
         assertEquals(MergedLine("Hose", "link", null, listOf("URL" to "https://example.org", "custom" to "extra"),
             "Ask first", "Someday", "Thu, Dec 24"), state.merged.single())
     }
@@ -128,7 +145,6 @@ internal fun mergeRecord(): ItemState {
           {"seq":3,"at":"2026-12-18T18:00:00Z","actor":"user","opId":"merge","op":"node.merge","entity":"nodes","entityId":"a"}],
          "mergedFrom":[{"node":{"id":"b","kind":"item","title":"Two-way tap","areaId":"g","areaTitle":"Garden","itemType":"task"},
           "mergedAt":"2026-12-18T18:00:00Z",
-          "droppedEntries":[{"list":{"title":"Weekend errands"},"entry":{"nodeId":"b","note":"Bring the old fitting."}}],
           "droppedLinks":[
            {"link":{"id":"out","fromNode":"b","toKind":"node","toRef":"tap","label":"Check the thread size."},
             "other":{"id":"tap","kind":"item","title":"Outdoor tap","areaId":"g","areaTitle":"Garden"}},

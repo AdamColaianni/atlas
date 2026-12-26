@@ -160,9 +160,12 @@ export interface TimelineGroup {
 }
 
 export interface TimelineFlagValue {
-  /** `deadline`: the node is due that day. `date`: a date item's own date. */
+  /** `deadline`: the node is due that day. `date`: a date item falls on it, or a person's birthday does (`row.itemType` is `person`). */
   readonly kind: 'deadline' | 'date';
+  /** The day it falls on. The date stored is in `row.dated`. */
   readonly date: DateValue;
+  /** It falls on this day every year: one node then has a mark for each year in the range. */
+  readonly yearly: boolean;
   readonly nodeId: string;
   readonly title: string;
   readonly address: string;
@@ -199,9 +202,9 @@ export interface TimelineData {
     readonly to: Route;
   }[];
   readonly managePeriods: Route;
-  /** The dated-items lane: every date item's date in the range, earliest first. Each opens its item. */
+  /** The dated-items lane: every day in the range that a date item or a birthday falls on, earliest first. Each opens its item. */
   readonly datedItems: readonly TimelineFlagValue[];
-  /** Dated marks: deadlines, and date items' dates. */
+  /** Dated marks: deadlines, date items' dates, and birthdays. */
   readonly flags: readonly TimelineFlagValue[];
   /** One group per area that has something in the range, in the sidebar's order. */
   readonly groups: readonly TimelineGroup[];
@@ -284,6 +287,7 @@ export function useTimelineView(range: TimelineRange | null, { periodCounts = fa
   const overdue = useRead('listOverdue');
   // Core's dated marks carry a title and an address and nothing of the item itself, so the items are read for their locks.
   const dateItems = useRead('listByType', { itemType: 'date' });
+  const people = useRead('listByType', { itemType: 'person' });
   const cards = usePeriodCards(periodCounts);
   const nodeActions = useNodeActions();
   const { run } = useDropRunner();
@@ -310,9 +314,9 @@ export function useTimelineView(range: TimelineRange | null, { periodCounts = fa
 
   return useMemo(
     () =>
-      viewModel([...reads, timeline, areas, slipped, openTasks, overdue, dateItems, ...cards.reads], actions, (): TimelineData | null => {
+      viewModel([...reads, timeline, areas, slipped, openTasks, overdue, dateItems, people, ...cards.reads], actions, (): TimelineData | null => {
         if (context === null || range === null || timeline.data === undefined || areas.data === undefined) return null;
-        if (slipped.data === undefined || openTasks.data === undefined || overdue.data === undefined || dateItems.data === undefined) return null;
+        if (slipped.data === undefined || openTasks.data === undefined || overdue.data === undefined || dateItems.data === undefined || people.data === undefined) return null;
         if (periodCounts && cards.cards === null) return null;
         const { format } = context;
         const view = timeline.data;
@@ -333,7 +337,8 @@ export function useTimelineView(range: TimelineRange | null, { periodCounts = fa
           }
           return found;
         };
-        // Routines stay off the timeline. Core's `getTimeline` has no such rule, so they are left out here.
+        // A routine's window stays off the timeline. Core's `getTimeline` has no such rule, so it is left out here.
+        // The date it is next due is a deadline, and is marked with the others below.
         const planned = view.planned.filter((node) => node.itemType !== 'routine');
         for (const node of planned) {
           const span = spanOf(node, row(node));
@@ -401,13 +406,14 @@ export function useTimelineView(range: TimelineRange | null, { periodCounts = fa
           };
         });
 
-        const marked = new Map([...view.deadlines, ...dateItems.data].map((node) => [node.id, node]));
+        const marked = new Map([...view.deadlines, ...dateItems.data, ...people.data].map((node) => [node.id, node]));
         const flags = view.flags.map((flag): TimelineFlagValue => {
           const node = marked.get(flag.nodeId);
           const of = node === undefined ? null : row(node);
           return {
             kind: flag.kind,
             date: format.date(flag.date),
+            yearly: flag.repeats === 'yearly',
             nodeId: flag.nodeId,
             title: flag.title,
             address: flag.address,
@@ -493,6 +499,6 @@ export function useTimelineView(range: TimelineRange | null, { periodCounts = fa
             .map(row),
         };
       }),
-    [reads, context, range, timeline, areas, slipped, openTasks, overdue, dateItems, cards, periodCounts, actions],
+    [reads, context, range, timeline, areas, slipped, openTasks, overdue, dateItems, people, cards, periodCounts, actions],
   );
 }

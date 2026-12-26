@@ -53,6 +53,26 @@ it('groups each area’s marks under its name, each with its dates and its lock'
     expect((mark.getAttribute('title') ?? '') + mark.getAttribute('aria-label')).not.toMatch(/\d{4}-\d\d-\d\d/);
 });
 
+it('marks yearly dates and birthdays in the chart and the month list', async () => {
+  const { items } = world.ids;
+  await run('editNode', { nodeId: items.maria, fields: { birthday: '1990-04-02' } });
+  await run('editNode', { nodeId: items.charityRide, fields: { repeats: 'yearly' } });
+  await openShell({ world, at: { name: 'timeline' } });
+  const marks = within(screen.getByRole('group', { name: 'Dated items' }));
+  expect(marks.getByRole('button', { name: /Maria.*Apr 2 · Birthday · Yearly/ }).textContent).toContain('Birthday · Yearly');
+  expect(marks.getByRole('button', { name: /Charity ride.*Apr 9 · Yearly/ }).textContent).toContain('Yearly');
+  expect(marks.getByRole('button', { name: /Spring concert/ }).textContent).not.toContain('Yearly');
+  cleanup();
+  const phone = asPhone();
+  try {
+    await openShell({ world, at: { name: 'timeline' } });
+    expect(screen.getByRole('button', { name: /Apr 2.*Maria.*Birthday · Yearly/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Apr 9.*Charity ride · Yearly/ })).toBeTruthy();
+  } finally {
+    phone.restore();
+  }
+});
+
 it('asks for nothing per dated mark', async () => {
   for (let one = 0; one < 5; one++)
     await run('createItem', { topicId: world.ids.topics.schedule, title: 'Rehearsal ' + one, itemType: 'date', fields: { date: '2027-04-0' + (one + 1) } });

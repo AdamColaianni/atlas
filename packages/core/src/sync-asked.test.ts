@@ -8,8 +8,8 @@ import { buildFixture, FIXTURE_TODAY, UNKNOWN_ID, type Fixture } from './fixture
 import { ulid } from './ids.js';
 import { promoteTopic } from './levels.js';
 import { addLink, linkRelated, removeLink } from './links.js';
-import { addListEntry, addToDoNext, archiveList, createList } from './lists.js';
-import { addStep, demoteArea, demoteTopic } from './made-before.js';
+import { addToDoNext, archiveList, createList } from './lists.js';
+import { addListEntry, addStep, demoteArea, demoteTopic } from './made-before.js';
 import { operationNames, operations, type OperationInput, type OperationName } from './operations.js';
 import { setSetting } from './settings.js';
 import { editStep, removeStep, tickStep } from './steps.js';

@@ -8,6 +8,7 @@ import { addStep } from './made-before.js';
 import {
   getAreaTree,
   getDoNext,
+  getDueDays,
   getNode,
   getNodes,
   getTimeline,
@@ -161,7 +162,7 @@ describe('timeline', () => {
     expect(july.today).toBe('2025-07-19');
     expect(july.periods.map((period) => period.title)).toEqual(['Summer tour 2025']);
     expect(july.flags).toEqual([
-      { kind: 'deadline', date: '2025-07-30', nodeId: f.items.plumber, title: 'Book the plumber', address: 'House › Around the house › Book the plumber' },
+      { kind: 'deadline', date: '2025-07-30', repeats: null, itemType: 'task', nodeId: f.items.plumber, title: 'Book the plumber', address: 'House › Around the house › Book the plumber', private: false },
     ]);
     expect(july.planned.map((node) => node.title)).toEqual(['Varnish refresh']);
     expect(july.finished.map((node) => node.title)).toEqual(['Fender ropes']);
@@ -170,7 +171,7 @@ describe('timeline', () => {
     const september = getTimeline(f.db, { from: '2025-09-01', to: '2025-09-30' }, NOW);
     expect(september.planned.map((node) => node.title)).toEqual(['Mend the marionette for Lampfest']);
     expect(september.flags).toEqual([
-      { kind: 'date', date: '2025-09-20', nodeId: f.items.lampfest, title: 'Lampfest', address: 'Puppet theater › Performances › Lampfest' },
+      { kind: 'date', date: '2025-09-20', repeats: null, itemType: 'date', nodeId: f.items.lampfest, title: 'Lampfest', address: 'Puppet theater › Performances › Lampfest', private: false },
     ]);
     expect(september.periods.map((period) => period.title)).toEqual(['Autumn 2025']);
     expect(ruleCode(() => getTimeline(f.db, { from: '2025-09-01', to: '2025-08-01' }))).toBe('invalid_input');
@@ -206,6 +207,56 @@ describe('timeline flags', () => {
     archiveNode(f.db, f.ctx, { nodeId: f.topics.stageBuild });
     trashNode(f.db, f.ctx, { nodeId: f.items.lampfest });
     expect(getTimeline(f.db, range, NOW).flags).toEqual([]);
+  });
+});
+
+describe('due by day', () => {
+  test('each way a thing falls on a day, and nothing done, archived, or trashed', () => {
+    const f = buildFixture();
+    const { items } = f;
+    const today = '2025-07-19';
+    setDeadline(f.db, f.ctx, { nodeId: items.plumber, deadline: today });
+    setDeadline(f.db, f.ctx, { nodeId: items.watering, deadline: today });
+    setDeadline(f.db, f.ctx, { nodeId: f.topics.stageBuild, deadline: '2025-08-18' });
+    setDeadline(f.db, f.ctx, { nodeId: items.lampfest, deadline: today }); // nothing to do: only its own date counts
+    createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Matinee', itemType: 'date', fields: { date: today } });
+    createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Some day', itemType: 'date', fields: { date: 'soon' } });
+    setWindow(f.db, f.ctx, { nodeId: items.refreshVarnish, window: { kind: 'week', start: '2025-07-13' } });
+    setWindow(f.db, f.ctx, { nodeId: items.hangCurtain, window: { kind: 'week', start: '2025-07-20' } });
+    setDeadline(f.db, f.ctx, { nodeId: items.fenderRopes, deadline: '2025-07-10' });
+    setWindow(f.db, f.ctx, { nodeId: items.readCues, window: { kind: 'day', date: '2025-07-01' } });
+    editNode(f.db, f.ctx, { nodeId: f.areas.boat, privacy: 'none' });
+    for (const [end, title] of [[markDone, 'Done'], [archiveNode, 'Archived'], [trashNode, 'Trashed']] as const) {
+      const { id } = createItem(f.db, f.ctx, { topicId: f.topics.houseJobs, title });
+      setDeadline(f.db, f.ctx, { nodeId: id, deadline: today });
+      setWindow(f.db, f.ctx, { nodeId: id, window: { kind: 'day', date: today } });
+      end(f.db, f.ctx, { nodeId: id });
+    }
+
+    const due = getDueDays(f.db, {}, NOW);
+    expect(due).toMatchObject({ timeZone: 'UTC', today, from: '2025-07-18', to: '2025-08-18' });
+    const said = (entries: readonly { kind: string; title: string; private: boolean }[]) => entries.map((one) => [one.kind, one.title, one.private]);
+    expect(due.days.map((day) => [day.date, said(day.entries)])).toEqual([
+      [today, [['deadline', 'Book the plumber', false], ['routine', 'Watering', false], ['date', 'Matinee', false], ['window_end', 'Varnish refresh', true]]],
+      ['2025-07-20', [['window_start', 'Hang the new curtain', false]]],
+      ['2025-07-26', [['window_end', 'Hang the new curtain', false]]],
+      ['2025-08-18', [['deadline', 'Folding stage build', false]]],
+    ]);
+    expect(due.days[0]?.entries[0]).toEqual({ id: items.plumber, kind: 'deadline', itemType: 'task', title: 'Book the plumber', private: false, status: 'open' });
+    expect(said(due.overdue)).toEqual([['overdue', 'Fender ropes', true]]);
+    expect(said(due.slipped)).toEqual([['slipped', 'Read the Sea Witch cue list', false]]);
+    // A birthday is a date of a person.
+    createItem(f.db, f.ctx, { topicId: f.topics.houseJobs, title: 'Pim', itemType: 'person', fields: { birthday: '1990-07-19' } });
+    const dates = getDueDays(f.db, {}, NOW).days[0]?.entries.filter((one) => one.kind === 'date');
+    expect(dates?.map((one) => [one.title, one.itemType])).toEqual([['Matinee', 'date'], ['Pim', 'person']]);
+    // An agent is told of none that is hidden from it.
+    expect(JSON.stringify(getDueDays(f.db, {}, { ...NOW, viewer: 'agent' }))).not.toMatch(/Varnish|Fender/);
+
+    // The days are counted in the zone of the setting: here it is the 20th already.
+    setSetting(f.db, f.ctx, { key: 'timezone', value: 'Pacific/Kiritimati' });
+    const east = getDueDays(f.db, { days: 1 }, NOW);
+    expect(east).toMatchObject({ timeZone: 'Pacific/Kiritimati', today: '2025-07-20', from: today, to: '2025-07-21' });
+    expect(east.days[0]?.date).toBe(today);
   });
 });
 

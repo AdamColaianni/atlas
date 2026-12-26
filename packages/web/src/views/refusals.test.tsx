@@ -17,6 +17,7 @@ describe('what a refusal says', () => {
     expect(refusalText(facadeError('not_found', `No node with id ${ID}.`))).toBe('It isn’t here any more. It may have been deleted.');
     expect(refusalText(facadeError('invalid_input', '✖ Too small: expected number to be >=1'))).toBe('Atlas can’t save that. Check what you entered.');
     expect(refusalText(facadeError('undo_conflict', `Cannot undo: nodes ${ID} had "title" changed since "node.rename".`))).toBe('Can’t undo this. Something in it changed again.');
+    expect(refusalText(facadeError('undo_conflict', 'Cannot undo.', { loggedSince: true }))).toBe('This routine was logged again after that. Undo the later one first.');
   });
 
   it('is core’s message for a code it does not know, unless that holds an id', () => {

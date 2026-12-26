@@ -19,14 +19,12 @@ it('shows both the label and the address of a repository or thread', async () =>
   }
 });
 
-it('keeps the former item’s list note and link labels with their destinations after a merge', async () => {
+it('keeps the former item’s link labels with their destinations after a merge', async () => {
   const world = createWorld();
   try {
     const { engine, ids } = world;
     const survivorId = ids.items.hoseSplitter;
     const { id: loserId } = engine.run('createItem', { topicId: ids.topics.tools, title: 'Second tap' });
-    const { id: listId } = engine.run('createList', { title: 'Hardware store', nodeIds: [survivorId] });
-    engine.run('addListEntry', { listId, nodeId: loserId, note: 'Take a washer\nCheck the size' });
     const { id: other } = engine.run('createItem', { topicId: ids.topics.tools, title: 'Garden hose' });
     for (const id of [survivorId, loserId]) {
       engine.run('addLink', { fromNode: id, toKind: 'node', toRef: other, label: id === loserId ? 'Fits this hose' : 'Hose' });
@@ -37,7 +35,7 @@ it('keeps the former item’s list note and link labels with their destinations 
     await openShell({ world, selected: survivorId });
     const title = await screen.findByText('Second tap', { selector: '.merged article > b' });
     const former = within(title.closest('article')!);
-    expect(former.getByText('Hardware store').parentElement?.textContent).toContain('Take a washer\nCheck the size');
+    expect(former.getByText('Not carried over')).toBeTruthy();
     expect(former.getByText('Size guide').parentElement?.textContent).toBe('Size guide');
     expect(former.getByText('Fits this hose').parentElement?.textContent).toContain('Garden hose');
     expect(former.getByText('Use this tap').parentElement?.textContent).toContain('Garden hose');

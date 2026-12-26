@@ -63,19 +63,17 @@ class Format(zone: String, val today: String) {
     }
 }
 
+internal val RHYTHMS = mapOf("Daily" to "daily", "Weekly" to "weekly", "Every two weeks" to "every-two-weeks", "Monthly" to "monthly")
+
 internal fun rhythmLabel(stored: String?): String = when (stored) {
     null, "" -> "No rhythm set"
-    "daily" -> "Daily"
-    "weekly" -> "Weekly"
-    "every-two-weeks" -> "Every two weeks"
-    "monthly" -> "Monthly"
-    else -> stored
+    else -> RHYTHMS.entries.find { it.value == stored }?.key ?: stored
 }
 
 /** What a row needs besides its node. */
-class RowContext(val format: Format, val periods: Map<String, Period>, private val notes: Map<String, String?>, private val privateAreas: Set<String>, private val offers: Map<String, (Boolean) -> Unit> = emptyMap()) {
+class RowContext(val format: Format, val periods: Map<String, Period>, private val forward: Map<String, Boolean>, private val privateAreas: Set<String>, private val offers: Map<String, (Boolean) -> Unit> = emptyMap()) {
     /** What is on Do next. */
-    internal val next: Set<String> get() = notes.keys
+    internal val next: Set<String> get() = forward.keys
 
     /**
      * The windows always on offer (`windowChoices` in `packages/web/src/views/detail.ts`). A period whose name another
@@ -92,11 +90,12 @@ class RowContext(val format: Format, val periods: Map<String, Period>, private v
     /** One node as one row, as `rowOf` in `packages/web/src/views/shapes.ts` makes it: core's own states and flags, with labels. */
     fun row(node: Node): Row {
         val routine = node.itemType == "routine"
+        val lastDone = node.lastDoneAt?.let(format::dayOf)
         return Row(
             id = node.id,
             kind = node.itemType ?: node.kind,
             periodId = node.periodId,
-            onNext = node.id in notes,
+            onNext = node.id in forward,
             title = node.title,
             home = when (node.kind) {
                 "item" -> listOfNotNull(node.areaTitle, node.topicTitle).joinToString(" › ")
@@ -105,14 +104,18 @@ class RowContext(val format: Format, val periods: Map<String, Period>, private v
             },
             doable = node.status != null,
             done = node.status == "done",
-            routine = if (!routine) null else Routine(rhythmLabel((node.fields["rhythm"] as? JsonPrimitive)?.takeIf { it.isString }?.content), node.lastDoneAt?.let { format.date(format.dayOf(it)) }, node.lastDoneAt?.let { format.dayOf(it) } == format.today),
+            routine = if (!routine) null else Routine(
+                rhythmLabel((node.fields["rhythm"] as? JsonPrimitive)?.takeIf { it.isString }?.content),
+                lastDone?.let(format::date), lastDone == format.today,
+            ),
             waiting = if (node.status == "waiting") "Waiting" + ((node.fields["waitingOn"] as? JsonPrimitive)?.takeIf { it.isString }?.let { " · ${it.content}" } ?: "") else null,
             window = window(node),
             slipped = node.slipped,
-            deadline = node.deadline?.let { format.date(it) },
+            deadline = node.deadline?.let(format::date),
             overdue = node.overdue,
             repeats = node.repeatCount,
-            pulledForward = notes[node.id] == PULLED_FORWARD,
+            yearly = node.yearly,
+            pulledForward = forward[node.id] == true,
             locked = locked(node),
             routineOffer = if (node.status == "done") offers[node.id] else null,
         )
@@ -171,5 +174,12 @@ data class Row(
     val routineOffer: ((Boolean) -> Unit)? = null,
     /** Topic progress on a list, or the number open under By type. */
     val progress: String? = null,
-    val entryNote: String? = null,
+    val yearly: Boolean = false,
 )
+
+// A date can be set to repeat before its first date has been entered.
+internal val Node.yearly get() = dated?.repeats == "yearly" ||
+    (itemType == "date" && dated == null && fields["repeats"] == JsonPrimitive("yearly"))
+
+internal fun yearlyLabel(type: String?) = if (type == "person") "Birthday · Yearly" else "Yearly"
+internal val Node.yearlyLabel get() = if (yearly) yearlyLabel(itemType) else null

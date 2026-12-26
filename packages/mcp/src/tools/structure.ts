@@ -79,7 +79,7 @@ const create = defineTool({
 const edit = defineTool({
   name: 'edit',
   description:
-    "Changes a node: title, body, fields (only the keys sent change; null deletes a key), an item's type (a new type drops the old fields; send the ones to keep), a topic's default type or project flag, an area's kind or state (current or reference). To archive an area, use archive.",
+    "Changes a node: title, body, fields (only the keys sent change; null deletes a key), an item's type (a new type drops the old fields; send the ones to keep), a topic's default type or project flag, an area's kind or state (current or reference). fields.repeats \"yearly\" has a date item come round every year (null: once). To archive an area, use archive.",
   kind: 'write',
   input: z.object({
     nodeId: id,

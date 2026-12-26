@@ -68,8 +68,15 @@ internal fun Atlas.anchors(): Flow<List<EntryLine>?> = rows.map { (it as? View.R
 /** Core counts back from the deadline of a thing that has one, and not from the date of a date item then (`anchorDateOf`). */
 private fun anchorOf(flag: DateFlag, node: Node, format: Format): EntryLine? {
     val deadline = flag.kind == "deadline"
-    if (!deadline && node.deadline != null) return null
-    return EntryLine(node.id, node.title, "${if (deadline) "Deadline " else ""}${format.date(flag.date)} · ${ReviewWords.home(node)}", private = node.effectivePrivacy == "none")
+    if (!deadline && (flag.itemType == "person" || node.deadline != null)) return null
+    if (flag.repeats != null && flag.date != node.dated?.date) return null
+    val label = when {
+        !deadline -> ""
+        flag.itemType == "routine" -> "Next due "
+        else -> "Deadline "
+    }
+    return EntryLine(node.id, node.title, "$label${format.date(flag.date)} · ${ReviewWords.home(node)}",
+        private = flag.private, yearlyLabel = if (flag.repeats == "yearly") yearlyLabel(flag.itemType) else null)
 }
 
 /** The window a thing has now, when it is such a one. `anchor` is null while it is not read. */

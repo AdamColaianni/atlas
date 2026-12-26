@@ -1,4 +1,4 @@
-import { knownSettings, type Alias, type DeviceKind, type KnownSettingKey, type KnownSettings, type TimeZoneSource } from '@atlas/core/browser';
+import { aliasInputSchema, knownSettings, type Alias, type DeviceKind, type KnownSettingKey, type KnownSettings, type TimeZoneSource } from '@atlas/core/browser';
 import type { HostAgentTools, HostConnection } from '@atlas/sync/client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TIMELINE_OPENS } from '../core-values.js';
@@ -6,11 +6,11 @@ import { THEMES, useThemePreference, type Theme } from '../data/device.js';
 import { useAtlas, useRead, useRun, useSyncMark } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
 import type { DateValue, InstantValue } from '../format/dates.js';
-import { facadeError, toFacadeError, UNCERTAIN_CODES } from '../facade/client.js';
+import { facadeError, toFacadeError, UNCERTAIN_CODES, type FacadeError } from '../facade/client.js';
 import { actionResult, type ActionResult } from './actions.js';
 import { useRowContext } from './context.js';
 import { connectionOf, type ConnectionValue } from './frame.js';
-import { explained, explainedError } from './refusals.js';
+import { explained, explainedError, plainError } from './refusals.js';
 import { missing, viewModel, type Missing, type ViewModel } from './shapes.js';
 
 /** The settings core reads, and the user's shorthand. */
@@ -106,12 +106,49 @@ export interface SettingsData {
   readonly agentTools: Missing | AgentToolsValue;
 }
 
+/**
+ * What is wrong with a shorthand entry as typed, as a sentence for the form,
+ * or null. `entries` are the ones there now. `replacing` is the entry being
+ * changed: it is not compared with itself, and it may keep its own term even
+ * where another entry has that term too, which core allows and an agent can
+ * have made.
+ */
+export function shorthandProblem(term: string, expansion: string, entries: readonly Alias[], replacing?: Alias): string | null {
+  return checkShorthand(term, expansion, entries, replacing).problem?.message ?? null;
+}
+
+type CheckedShorthand = { readonly entry: Alias; readonly problem: null } | { readonly entry: null; readonly problem: FacadeError };
+
+function checkShorthand(term: string, expansion: string, entries: readonly Alias[], replacing?: Alias): CheckedShorthand {
+  const problem = (code: string, message: string): CheckedShorthand => ({ entry: null, problem: plainError(code, message) });
+  if (term.trim() === '') return problem('invalid_input', 'Enter the shorthand.');
+  if (expansion.trim() === '') return problem('invalid_input', 'Enter what the shorthand stands for.');
+  const parsed = aliasInputSchema.safeParse({ term, expansion });
+  if (!parsed.success) {
+    return problem('invalid_input', parsed.error.issues[0]?.path[0] === 'term' ? 'Shorthand is one word of letters and digits.' : 'What it stands for can be at most 200 characters.');
+  }
+  const entry = parsed.data;
+  const others = entries.filter((one) => replacing === undefined || !sameShorthand(one, replacing));
+  const taken = others.find((one) => sameShorthand(one, entry)) ?? (entry.term === replacing?.term ? undefined : others.find((one) => one.term === entry.term));
+  if (taken !== undefined) return problem('duplicate', `“${taken.term}” already stands for “${taken.expansion}”.`);
+  return { entry, problem: null };
+}
+
+const sameShorthand = (a: Alias, b: Alias): boolean => a.term === b.term && a.expansion === b.expansion;
+
 export interface SettingsActions {
   /** Sets one setting core knows. Null puts it back to its default. Core checks the value. */
   set<K extends KnownSettingKey>(key: K, value: KnownSettings[K] | null): Promise<RunOutcome<'setSetting'>>;
   /** The Do next limit as typed. Text that is no limit is refused here, in the same words as core's refusal, and nothing is sent. */
   setDoNextLimit(text: string): Promise<ActionResult>;
-  addShorthand(term: string, expansion: string): Promise<RunOutcome<'addAlias'>>;
+  /** Adds an entry. One `shorthandProblem` finds fault with is refused in that sentence, and nothing is sent. */
+  addShorthand(term: string, expansion: string): Promise<ActionResult>;
+  /**
+   * Changes an entry's term, its expansion, or both, as one change to undo.
+   * Checked as `addShorthand` is. The new entry is added before the old one
+   * is removed, so a change that fails leaves the old entry.
+   */
+  changeShorthand(entry: Alias, term: string, expansion: string): Promise<ActionResult>;
   removeShorthand(term: string, expansion: string): Promise<RunOutcome<'removeAlias'>>;
   /** Light or dark, on this device. Null follows the system again. */
   setTheme(theme: Theme | null): void;
@@ -196,15 +233,29 @@ export function useSettingsView(): SettingsView {
   const settings = useRead('getSettings');
   const aliases = useRead('listAliases');
   const devices = useRead('listDevices', { includeRevoked: true });
-  const { run } = useRun();
+  const { run, runBatchWith } = useRun();
   const theme = useThemePreference();
   const sync = useSyncMark();
   const setTheme = theme.set;
   const { connection, change } = useHostConnection();
   const runtime = useAtlas();
   const tools = useHostAgentTools();
-  const actions = useMemo(
-    (): SettingsActions => ({
+  const actions = useMemo((): SettingsActions => {
+    /** Checks an entry against the ones there now, then runs `change` with it. */
+    const withShorthand = async (term: string, expansion: string, replacing: Alias | undefined, change: (entry: Alias) => Promise<ActionResult>): Promise<ActionResult> => {
+      let entries: readonly Alias[];
+      try {
+        entries = await runtime.reads.load('listAliases');
+      } catch (thrown) {
+        return { ok: false, error: toFacadeError(thrown), uncertain: false };
+      }
+      if (replacing !== undefined && !entries.some((one) => sameShorthand(one, replacing))) {
+        return { ok: false, error: plainError('not_found', 'That shorthand isn’t here any more.'), uncertain: false };
+      }
+      const checked = checkShorthand(term, expansion, entries, replacing);
+      return checked.problem === null ? change(checked.entry) : { ok: false, error: checked.problem, uncertain: false };
+    };
+    return {
       set: (key, value) => run('setSetting', { key, value }),
       setDoNextLimit: async (text) => {
         const value = text.trim() === '' ? Number.NaN : Number(text);
@@ -212,7 +263,17 @@ export function useSettingsView(): SettingsView {
           return { ok: false, error: explainedError(facadeError('invalid_input', 'Not a limit.'), 'doNextLimit'), uncertain: false };
         return actionResult(explained(await run('setSetting', { key: 'do_next_limit', value }), 'doNextLimit'));
       },
-      addShorthand: (term, expansion) => run('addAlias', { term, expansion }),
+      addShorthand: (term, expansion) => withShorthand(term, expansion, undefined, async (entry) => actionResult(await run('addAlias', entry))),
+      changeShorthand: (old, term, expansion) =>
+        withShorthand(term, expansion, old, async (entry) => {
+          if (sameShorthand(entry, old)) return { ok: true, batchId: null };
+          return actionResult(
+            await runBatchWith('Change shorthand', async (step) => {
+              const added = await step({ name: 'addAlias', input: entry });
+              if (added.ok) await step({ name: 'removeAlias', input: { term: old.term, expansion: old.expansion } });
+            }),
+          );
+        }),
       removeShorthand: (term, expansion) => run('removeAlias', { term, expansion }),
       setTheme: (next) => setTheme(next),
       setServerAddress: (text) => change((runtime) => runtime.host('setServerUrl', { url: text.trim() === '' ? null : text.trim() })),
@@ -222,9 +283,8 @@ export function useSettingsView(): SettingsView {
           (): ActionResult => ({ ok: true, batchId: null }),
           (thrown: unknown): ActionResult => ({ ok: false, error: toFacadeError(thrown), uncertain: false }),
         ),
-    }),
-    [run, setTheme, change, runtime],
-  );
+    };
+  }, [run, runBatchWith, setTheme, change, runtime]);
   return useMemo(
     () =>
       viewModel([...reads, settings, aliases, devices], actions, (): SettingsData | null => {

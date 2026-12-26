@@ -1,5 +1,6 @@
 package app.atlas.ui
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
@@ -42,7 +43,15 @@ data class Node(
     val overdue: Boolean = false,
     val lastDoneAt: String? = null,
     val body: String? = null,
+    val rhythmStep: RhythmStep? = null,
+    val dated: Dated? = null,
 )
+
+@Serializable
+data class RhythmStep(val unit: String, val count: Int)
+
+@Serializable
+data class Dated(val date: String, val repeats: String?, val next: String?)
 
 @Serializable
 data class Inherited(val start: String, val end: String)
@@ -57,16 +66,23 @@ data class Period(val id: String, val title: String, val startDate: String, val 
 data class Settings(val timezone: String, val today: String)
 
 @Serializable
-data class ListEntry(val nodeId: String, val note: String? = null)
+data class ListEntry(val nodeId: String)
 
 @Serializable
-data class DoNextEntry(val entry: ListEntry, val node: Node)
+class DoNextMark(val nodeId: String, @SerialName("note") private var mark: String? = null) {
+    // Only the engine's mark belongs in the last-screen file.
+    init { if (mark != PULLED_FORWARD) mark = null }
+    val pulledForward get() = mark != null
+}
+
+@Serializable
+data class DoNextEntry(val entry: DoNextMark, val node: Node)
 
 @Serializable
 data class Candidates(val openWindows: List<Node>, val slipped: List<Node>, val oftenRepeated: List<Node>)
 
 @Serializable
-data class DoNext(val limit: Int, val over: Int, val entries: List<DoNextEntry>, val candidates: Candidates)
+data class DoNext(val limit: Int, val over: Int, val entries: List<DoNextEntry>, val candidates: Candidates, val slipsBeforeAsking: Int)
 
 @Serializable
 data class AreaSummary(val area: Node)
@@ -101,6 +117,9 @@ object Queries {
     val overdue = Query("listOverdue", null, ListSerializer(Node.serializer()))
     val areas = Query("listAreas", null, ListSerializer(AreaSummary.serializer()))
     val inbox = Query("listInbox", null, ListSerializer(Thought.serializer()))
+
+    /** What falls on each coming day, for the daily notification. No screen waits for it, so it does not go with a tap. */
+    internal val dueDays = Query("getDueDays", null, DueDays.serializer(), later = true)
 
     /** The engine answers for this many thoughts of the Inbox at a time (core's `INBOX_MATCHES_LIMIT`). */
     const val INBOX_RUN = 200
