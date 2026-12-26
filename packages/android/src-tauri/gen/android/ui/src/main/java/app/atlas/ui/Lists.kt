@@ -138,7 +138,7 @@ private fun LazyListScope.listContent(state: ListState, actions: ListActions, ov
 data class ListEditorState(
     val name: String, val locations: List<Choice>, val locationId: String?, val options: Map<String, List<EntryLine>>,
     val mode: String = "By hand", val picked: Set<String> = emptySet(), val fromSelection: Boolean = false,
-    val editing: Boolean = false, val problem: String? = null, val onDraft: (ListDraft) -> Unit = {},
+    val editing: Boolean = false, val problem: String? = null, val review: DraftReview? = null, val onDraft: (ListDraft) -> Unit = {},
 )
 data class ListDraft(val name: String, val locationId: String?, val mode: String, val picked: Set<String>)
 
@@ -159,11 +159,17 @@ internal fun ListEditor(state: ListEditorState, close: () -> Unit, save: (ListDr
     } else Sheet(close, top = 52.dp, problem = state.problem, choices = if (!byHand) null else ({
         PickOptions(state.options[mode].orEmpty(), filter, picks) { update(draft.copy(picked = it)) }
     }), footer = {
-        if (byHand) PickActions(picks.size, "Create list", cancel, name.isNotBlank()) { save(draft) }
+        if (byHand) PickActions(picks.size, "Create list", cancel, name.isNotBlank(), state.review != null) { save(draft) }
         else FormActions(if (state.editing) "Save changes" else "Create list", cancel,
-            name.isNotBlank() && (state.editing || mode == "By hand" || picks.isNotEmpty())) { save(draft) }
+            state.review?.ready != false && name.isNotBlank() && (state.editing || mode == "By hand" || picks.isNotEmpty()),
+            restored = state.review != null) { save(draft) }
     }) {
         Title(if (state.editing) "Rename or pin list" else "New list", 21)
+        DraftChoices(state.review, label = { if (it == LIST_PLACE) "Location" else it }, display = { field, text ->
+            if (field != LIST_PLACE) text else if (text.isEmpty()) "Global" else state.locations.find { it.id == text }?.title ?: "Unavailable area"
+        }) { field, saved ->
+            update(if (field == LIST_PLACE) draft.copy(locationId = saved.ifEmpty { null }) else draft.copy(name = saved))
+        }
         Space(16)
         Input("Name", name, { update(draft.copy(name = it)) })
         Space(12)
@@ -191,11 +197,11 @@ internal fun ListEditor(state: ListEditorState, close: () -> Unit, save: (ListDr
 }
 
 @Composable
-internal fun PickActions(count: Int, label: String, cancel: () -> Unit, enabled: Boolean, submit: () -> Unit) {
+internal fun PickActions(count: Int, label: String, cancel: () -> Unit, enabled: Boolean, restored: Boolean = false, submit: () -> Unit) {
     Rule()
     Line(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp)) {
         Words("$count selected", 14, colors.acc, 600, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
-        Button("Cancel", click = cancel)
+        Button(if (restored) "Discard" else "Cancel", Modifier.heightIn(min = 48.dp), click = cancel)
         Button(label, filled = true, enabled = enabled, click = submit)
     }
 }
@@ -231,6 +237,7 @@ internal fun Options(
                     ThoughtNote(line.note)
                     line.yearlyLabel?.let { YearlyMark(it) }
                     if (line.meta.isNotBlank()) Words(line.meta, 13, colors.mute)
+                    if (line.exposes) Words("Agents will be able to read this.", 14, colors.warn, 600)
                 }
             }
         }

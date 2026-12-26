@@ -68,26 +68,9 @@ function readerOf(at: ReadAt): { today: string; viewer: Viewer | undefined } {
 /**
  * `fields` keys the core writes for itself when a node changes level:
  * where it came from, and what the other level held. No caller may set or
- * change them (see `keepReservedFields`), and an agent is not shown them.
+ * change them (see `mergeFields`), and an agent is not shown them.
  */
 export const RESERVED_FIELD_KEYS: readonly string[] = ['wasTopic', 'wasArea', 'promotedFromTopic', 'promotedFromType'];
-
-/**
- * The fields a caller asked for, with the reserved keys kept exactly as
- * stored: a reserved key the caller leaves out stays, and one it sends must
- * equal what is stored. Refused with `invalid_input` otherwise.
- */
-export function keepReservedFields(stored: JsonObject, incoming: JsonObject): JsonObject {
-  const next: JsonObject = { ...incoming };
-  for (const key of RESERVED_FIELD_KEYS) {
-    if (Object.hasOwn(incoming, key) && JSON.stringify(incoming[key]) !== JSON.stringify(stored[key])) {
-      throw new RuleError('invalid_input', `fields.${key} is kept by Atlas itself and cannot be set or changed.`, { key });
-    }
-    if (Object.hasOwn(stored, key)) next[key] = stored[key];
-    else delete next[key];
-  }
-  return next;
-}
 
 /**
  * Stored fields with an edit applied key by key: each key sent replaces that

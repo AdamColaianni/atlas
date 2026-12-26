@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
@@ -79,7 +80,7 @@ private fun RoutineDue(row: Row) {
 internal fun TaskRow(
     row: Row, today: Boolean = false, home: Boolean = true, typeLabel: Boolean = false,
     open: (() -> Unit)? = null, finish: (() -> Unit)? = null, remove: (() -> Unit)? = null,
-    plus: (() -> Unit)? = null, dueDate: String? = null, actions: (@Composable () -> Unit)? = null,
+    plus: (() -> Unit)? = null, dueDate: String? = null, checkSize: Dp = target, actions: (@Composable () -> Unit)? = null,
 ) {
     val routine = row.routine
     val finished = row.done || routine?.doneToday == true
@@ -89,7 +90,7 @@ internal fun TaskRow(
         .padding(start = 4.dp, end = if (remove != null) 9.dp else 11.dp, top = if (today) 6.dp else 10.dp, bottom = if (today) 11.dp else 12.dp)) {
         val canFinish = row.doable && finish != null && routine?.doneToday != true
         val label = if (routine != null) "Log today" else if (row.done) "Reopen" else "Finish"
-        Box(Modifier.size(target).clip(control).then(if (canFinish) Modifier.clickable(role = Role.Checkbox, onClick = finish!!)
+        Box(Modifier.size(checkSize).clip(control).then(if (canFinish) Modifier.clickable(role = Role.Checkbox, onClick = finish!!)
             .semantics { contentDescription = "$label ${row.title}"; toggleableState = androidx.compose.ui.state.ToggleableState(finished) }
             else Modifier), contentAlignment = Alignment.Center) {
             if (finished) {

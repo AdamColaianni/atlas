@@ -56,10 +56,10 @@ data class CaptureState(
     val canAnswer get() = open && !busy && again == null && text.isNotBlank()
 }
 
-data class Placing(val thoughtId: String, val text: String, val note: String? = null)
+data class Placing(val thoughtId: String, val text: String, val note: String? = null, val fromInbox: Boolean = false)
 
 /** "You finished this. Do it again?", offered after "same" on a finished thing. The repeat is counted already. */
-data class Again(val nodeId: String, val title: String, val counted: String)
+data class Again(val nodeId: String, val title: String, val counted: String, val fromInbox: Boolean = false)
 
 data class MatchRow(
     val row: Row, val why: String, val done: Boolean,
@@ -91,6 +91,7 @@ private const val MATCH_DELAY_MS = 150L
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class Capture(private val atlas: Atlas, private val drafts: Drafts) {
+    internal var openNewItem = false
     private val now: MutableStateFlow<CaptureState>
     val state: StateFlow<CaptureState> get() = now
 
@@ -189,7 +190,7 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
     fun begin() = opened(null)
 
     /** Opens it for a thought in the Inbox. What is typed and not stored is kept for later. */
-    fun beginFor(thoughtId: String, text: String, note: String? = null) = opened(Placing(thoughtId, text, note))
+    fun beginFor(thoughtId: String, text: String, note: String? = null) = opened(Placing(thoughtId, text, note, fromInbox = true))
 
     private fun opened(placing: Placing?) = now.update { if (it.busy) it else CaptureState(open = true, draft = it.draft, placing = placing) }
 
@@ -205,6 +206,68 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
         val text = now.value.draft
         val tried = attempt?.takeIf { text == it.text || text.startsWith(it.text + "\n") }
         drafts.save(Draft(text, tried?.opId, tried?.text?.takeIf { it != text }, lastShare), atOnce)
+    }
+
+    private fun <T> draftFile(work: () -> T): T = try {
+        work()
+    } catch (_: Exception) {
+        throw EngineError("file_stays", FILE_STAYS)
+    }
+
+    /** An immediate write also cancels the delayed write of the previous text. */
+    private fun removeDraft() {
+        attempt = null
+        now.update { it.copy(draft = "") }
+        draftFile {
+            keep(atOnce = true)
+            val file = drafts.load()
+            check(file.text.isEmpty() && file.sent == null && file.opId == null)
+        }
+    }
+
+    /** Suspend only for the actual scrub. A refusal restores the old text unless the user has typed since. */
+    internal suspend fun <T> erasing(reach: ScrubReach, change: suspend () -> T): T {
+        val typed = now.value.draft
+        val tried = attempt
+        fun matches() = reach.holds(now.value.draft) || attempt?.let(reach::matches) == true
+        val remove = matches()
+        var refused = false
+        try {
+            if (remove) removeDraft()
+            else draftFile {
+                if (reach.matches(drafts.load())) {
+                    // A more recent edit may not have reached the file yet. Preserve that edit.
+                    keep(atOnce = true)
+                    check(!reach.matches(drafts.load()))
+                }
+            }
+            return change()
+        } catch (error: EngineError) {
+            refused = error.definitelyRefused
+            if (refused && remove && now.value.draft.isEmpty() && attempt == null) {
+                attempt = tried
+                now.update { it.copy(draft = typed) }
+                runCatching { keep(atOnce = true) }
+            }
+            throw error
+        } finally {
+            if (!refused && matches()) removeDraft()
+        }
+    }
+
+    internal suspend fun dropErased() {
+        val tried = attempt ?: return
+        try {
+            val id = atlas.written(tried.opId ?: return, "thoughts").firstOrNull() ?: return
+            val erased = try {
+                atlas.reads.answerOf(ItemQueries.thought(id)).text == ERASED
+            } catch (error: EngineError) {
+                error.code == "not_found"
+            }
+            if (erased && attempt === tried) removeDraft()
+        } catch (error: EngineError) {
+            if (error.code == "file_stays") atlas.notices.trySend(error.message)
+        }
     }
 
     private val asks = MutableStateFlow(0)
@@ -242,8 +305,9 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
     fun close() {
         val state = now.value
         if (state.busy) return
-        now.value = CaptureState(draft = state.draft)
-        state.again?.let { atlas.notices.trySend(it.counted) }
+        val again = state.again
+        if (again != null) finish(again.counted, again.nodeId)
+        else now.value = CaptureState(draft = state.draft)
     }
 
     /** A place the user picks. Another area starts with its own first topic; the type stays. */
@@ -275,31 +339,31 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
         if (place.loading || (picked.areaId != null && picked.areaId != place.area?.id) ||
             (picked.topicId != null && picked.topicId != topic.id) || (picked.type != null && picked.type != place.type)) return
         answer("resolveAsNew", null, { put("thoughtId", it); putJsonObject("as") { put("kind", "item"); put("topicId", topic.id); put("itemType", place.type) } }) { answer ->
-            finish(answer?.node?.let { node -> "Placed in ${listOfNotNull(node.areaTitle, node.topicTitle).joinToString(" › ")}." } ?: "Placed.")
+            finish(answer?.node?.let { node -> "Placed in ${listOfNotNull(node.areaTitle, node.topicTitle).joinToString(" › ")}." } ?: "Placed.", answer?.node)
         }
     }
 
     /** It is that existing thing, come back: the repeat is counted. */
     fun same(row: Row) = answer("resolveAsSame", row.id, { put("thoughtId", it); put("nodeId", row.id) }) { answer ->
         val counted = "Counted as a repeat" + (answer?.node?.let { " (×${it.repeatCount})" } ?: "") + ". Nothing new was created."
-        if (answer?.wasDone == true) now.value = CaptureState(open = true, draft = now.value.draft, again = Again(row.id, row.title, counted)) else finish(counted)
+        if (answer?.wasDone == true) now.value = CaptureState(open = true, draft = now.value.draft, again = Again(row.id, row.title, counted, now.value.placing?.fromInbox == true)) else finish(counted, answer?.node)
     }
 
     /** Its words are added to that thing's notes. The screens never make a checklist step. */
-    fun partOf(row: Row) = answer("resolveAsPart", row.id, { put("thoughtId", it); put("nodeId", row.id); put("as", "note") }) { finish("Added to notes for “${row.title.take(40)}”.") }
+    fun partOf(row: Row) = answer("resolveAsPart", row.id, { put("thoughtId", it); put("nodeId", row.id); put("as", "note") }) { finish("Added to notes for “${row.title.take(40)}”.", it?.node) }
 
     /** A new item, linked to that thing, in its topic. */
-    fun related(row: Row) = answer("resolveAsRelated", row.id, { put("thoughtId", it); put("relatedNodeId", row.id) }) { finish("Linked as new next to “${row.title.take(40)}”.") }
+    fun related(row: Row) = answer("resolveAsRelated", row.id, { put("thoughtId", it); put("relatedNodeId", row.id) }) { finish("Linked as new next to “${row.title.take(40)}”.", it?.node) }
 
     /** "Do it again" on a finished match, with this thought as the new one's original. */
-    fun again(row: Row) = answer("doAgain", row.id, { put("thoughtId", it); put("nodeId", row.id) }) { finish(AGAIN) }
+    fun again(row: Row) = answer("doAgain", row.id, { put("thoughtId", it); put("nodeId", row.id) }) { finish(AGAIN, it?.node) }
 
     /** Yes to the offer after "same". The thought is filed already, as the finished one's repeat. */
     fun doAgain() {
         val offer = now.value.again ?: return
         turn(null) {
             when (val outcome = atlas.run("doAgain", buildJsonObject { put("nodeId", offer.nodeId) })) {
-                is Outcome.Applied -> finish(AGAIN)
+                is Outcome.Applied -> finish(AGAIN, outcome.answer?.node)
                 is Outcome.Failed -> refused(outcome)
             }
         }
@@ -318,8 +382,13 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
         }
     }
 
-    private fun finish(notice: String) {
-        now.value = CaptureState(draft = now.value.draft)
+    private fun finish(notice: String, item: Node? = null) = finish(notice, item?.takeIf { it.kind == "item" }?.id)
+
+    private fun finish(notice: String, itemId: String?) {
+        val state = now.value
+        val fromInbox = state.placing?.fromInbox == true || state.again?.fromInbox == true
+        now.value = CaptureState(draft = state.draft)
+        if (openNewItem && !fromInbox && itemId != null && fieldAsked.value == 0) atlas.show(Opened.Item(itemId))
         atlas.notices.trySend(notice)
     }
 

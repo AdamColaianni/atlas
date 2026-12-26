@@ -115,6 +115,9 @@ export function promoteTopic(db: AtlasDb, ctx: OperationContext, input: PromoteT
     // Every row under it: archived, trashed, and merged-away ones too, since none may be left under an area.
     const children = allChildren(tx, topic.id);
 
+    // An area is under nothing, so it would lose the privacy its area gave it.
+    const areaPrivate = topic.effectivePrivacy === 'none' && topic.privacy !== 'none';
+
     // The items leave first: a node cannot change level while anything sits under it.
     let generalId: string | null = null;
     if (children.length > 0) {
@@ -155,6 +158,7 @@ export function promoteTopic(db: AtlasDb, ctx: OperationContext, input: PromoteT
       default_type: null,
       status: null,
       done_at: null,
+      ...(areaPrivate ? { privacy: 'none' } : {}),
       fields: JSON.stringify(fields),
     });
 

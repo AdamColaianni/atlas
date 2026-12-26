@@ -2,7 +2,7 @@ import { Offer } from './Rows.js';
 import { usePanelCommand, type ItemRequest } from './item-request.js';
 import { Fragment, useState, useEffect } from 'react';
 import { Link, useDetailView, useLevelChange, useNavigation, YEARLY, type ThoughtCard } from '../index.js';
-import { Button, Lock, RowLock, Quiet, Settings, Switch } from '../ui/controls.js';
+import { Button, Lock, RowLock, Quiet, Settings, Switch, typeLabel } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Dialog, SidePanel } from '../ui/overlay.js';
@@ -20,6 +20,8 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
   const { select } = useNavigation();
   const close = () => select(null);
   const level = useLevelChange(id);
+  const [types, showTypes] = useState(false);
+  usePanelCommand('item.changeType', () => showTypes(true));
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     if (promoteRequested) setConfirm(true);
@@ -39,12 +41,31 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
   const topic = useDetailView(row.node.topicId);
   const badges = (
     <>
-      <span className="pill">{row.itemType}</span>
-      {topic.data?.row.isProject && <span className="pill proj">in a project</span>}
+      <span className="pill">{row.itemType && typeLabel(row.itemType)}</span>
+      <Quiet id="change-type" onClick={() => showTypes(true)}>Change type</Quiet>
+      <span className="project-badge">
+        {topic.data?.row.isProject && <span className="pill proj">in a project</span>}
+      </span>
     </>
   );
   return (
     <>
+      {types && (
+        <Dialog title="Change type" withClose close={() => showTypes(false)}>
+          <div className="confirm">
+            <div className="btns">
+              {data.typeChoices.map((type) => (
+                <Button key={type} id={'type-' + type} aria-pressed={type === row.itemType} disabled={action.busy}
+                  onClick={() => type !== row.itemType && action.run(() => actions.changeType(id, type), () => showTypes(false))}>
+                  {typeLabel(type, true)}
+                </Button>
+              ))}
+            </div>
+            <p className="note">Fields that no longer apply stay in history.</p>
+            {action.problem}
+          </div>
+        </Dialog>
+      )}
       <Settings label="Item settings" badges={badges}>
         <Quiet onClick={() => edit('edit')}>
           <Icon name="pen" />
@@ -84,7 +105,7 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
           </button>
         )}
       </Settings>
-      {action.problem}
+      {!types && action.problem}
       {confirm && up && (
         <Dialog title={up.question} close={() => setConfirm(false)}>
           <div className="confirm">
@@ -153,13 +174,21 @@ function ItemDate({ data, actions }: ItemProps) {
 
 function Facts({ data, actions, edit }: SectionProps) {
   const { row, waiting, cameBack } = data;
+  const { select } = useNavigation();
   const dateField = row.itemType === 'date' ? 'date' : row.itemType === 'person' && row.dated ? 'birthday' : null;
   const action = useAction();
+  const again = () => void action.run(async () => {
+    const result = await actions.doAgain(row.id);
+    if (result.ok && result.value) select(result.value.node.id);
+    return result;
+  });
+  usePanelCommand('item.again', again, row.done);
   return (
     <dl>
       <dt>State</dt>
       <dd>
         {data.stateLabel}
+        {row.done && <Button id="do-again" disabled={action.busy} onClick={again}>Do it again</Button>}
         {waiting.canMark && (
           <Quiet data-wait="" onClick={() => edit('wait')}>
             Mark waiting…

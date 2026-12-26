@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { useNavigation, useInboxView, useCapture, useThoughtView, type InboxEntry, type ThoughtActions, type ThoughtCard } from '../index.js';
+import { formKey, useNavigation, useInboxView, useCapture, useThoughtView, type InboxEntry, type ThoughtActions, type ThoughtCard } from '../index.js';
 import { Button, Lock, Switch, Card, Empty } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { SidePanel, Editor, UNCHANGED } from '../ui/overlay.js';
@@ -14,6 +14,8 @@ function Wording({ id, text, actions, close }: { id: string; text: string; actio
   const [opened] = useState(text);
   return (
     <Editor
+      draftKey={formKey.words(id)}
+      saved={{ text }}
       title="Edit wording"
       submit="Save changes"
       close={close}

@@ -95,7 +95,7 @@ internal fun scheduleOf(node: Node, more: ItemMore, context: RowContext, project
     }
     return ScheduleState(
         choices, LocalDate.parse(context.format.today),
-        selected = relativeOf(node, anchor) ?: choices.find { it.kind == node.windowKind && it.value == value },
+        selected = relativeOf(node, anchor ?: context.anchor(node)) ?: choices.find { it.kind == node.windowKind && it.value == value },
         day = if (node.windowKind == "day") dayOrNull(more.windowStart) else null,
         deadline = dayOrNull(node.deadline),
         anchors = anchors?.filter { it.id != node.id },
@@ -173,6 +173,10 @@ internal class ItemPlaces(val areas: List<EntryLine> = emptyList(), val topics: 
         else -> items
     }
 }
+
+internal val Node.hiddenByParent get() = effectivePrivacy == "none" && privacy != "none"
+
+internal fun EntryLine.destination(hiddenByParent: Boolean) = copy(exposes = hiddenByParent && !private)
 
 internal fun placesOf(trees: List<ItemTree>) = ItemPlaces(
     trees.map { EntryLine(it.area.id, it.area.title, ReviewWords.home(it.area), private = it.area.effectivePrivacy == "none") },

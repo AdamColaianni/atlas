@@ -1,7 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePanelCommand } from './item-request.js';
-import type { SchedulingData, WindowChoice } from '../index.js';
-import { Button, DateField, Quiet, WindowButtons } from '../ui/controls.js';
+import { daysBefore, daysBeforeProblem, formKey, useFormDraft, type SchedulingData, type WindowChoice } from '../index.js';
+import { Button, DateField, Empty, Quiet, RowMarks, WindowButtons } from '../ui/controls.js';
+import { Editor } from '../ui/overlay.js';
+import { useCommandWithin } from './row-focus.js';
 import { Icon } from '../ui/icons.js';
 import { useDraft } from '../ui/draft.js';
 import { useAction } from '../ui/feedback.js';
@@ -63,6 +65,58 @@ export function DayInput({
   );
 }
 
+function RelativeWindow({ data, actions, form, close }: ItemProps & { form: SchedulingData; close: () => void }) {
+  const { anchors, current } = form.relative;
+  const key = formKey.relative(data.row.id);
+  const { values } = useFormDraft(key);
+  const [before] = useState({ days: current?.days.toString() ?? '', anchorId: current?.anchorId ?? '' });
+  const [text, type] = useState(values.days ?? before.days);
+  const [id, pick] = useState(values.anchorId ?? before.anchorId);
+  const [query, filter] = useState('');
+  const days = daysBefore(text);
+  const anchor = anchors?.find((one) => one.id === id);
+  return (
+    <Editor title="Before an item’s date" submit="Set window" close={close} draftKey={key}
+      saved={{ days: current?.days.toString() ?? '', anchorId: current?.anchorId ?? '' }}
+      fields={{
+        before,
+        now: { days: text, anchorId: id },
+        restore: (name, value) => name === 'days' ? type(value) : pick(value),
+        display: (name, value) => name !== 'anchorId' || !value ? value
+          : anchors?.find((one) => one.id === value)?.title ?? 'Unavailable date',
+      }}
+      disabled={!days || !anchor}
+      save={async () => days && anchor ? actions.scheduleBefore(data.row.id, anchor.id, days) : null}>
+      <p className="note">The window moves with the item’s date or deadline.</p>
+      {!anchors ? <Empty>Loading…</Empty> : !anchors.length ? (
+        <Empty>No dated items yet. Give another item a date or deadline first.</Empty>
+      ) : (
+        <>
+          <label>Days before
+            <input id="days-before" className="control" inputMode="numeric" name="days" value={text}
+              onChange={(e) => type(e.target.value)} aria-describedby="days-problem" />
+          </label>
+          <div id="days-problem" className="action" role="status">{daysBeforeProblem(text)}</div>
+          {anchors.length > 5 && (
+            <input className="control" id="filter-anchors" type="search" aria-label="Filter items" placeholder="Filter by name or date"
+              value={query} onChange={(e) => filter(e.target.value)} />
+          )}
+          <div className="group choices">
+            {anchors.filter(({ title, dateLabel, date, row }) =>
+              [title, dateLabel, date.date, row.homeLabel].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+            ).map((one) => (
+              <label className="choice" key={one.id}>
+                <input type="radio" id={'anchor-' + one.id} name="anchorId" value={one.id} checked={id === one.id} onChange={() => pick(one.id)} />
+                <span><RowMarks row={one.row} />{one.title}<span className="meta">{one.dateLabel} · {one.row.homeLabel}</span></span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+    </Editor>
+  );
+}
+
 export function Schedule({
   data,
   actions,
@@ -76,6 +130,10 @@ export function Schedule({
   const suffix = row.kind === 'item' ? '' : '-' + id;
   const { problem, run, busy } = useAction();
   const ref = useRef<HTMLDivElement>(null);
+  const [relative, show] = useState(false);
+  const available = !!form.relative.anchors;
+  useCommandWithin(ref, 'item.before', () => show(true), available && row.kind !== 'item');
+  usePanelCommand('item.before', () => show(true), available && row.kind === 'item');
   const focus = () => ref.current?.querySelector<HTMLButtonElement>('[data-win]')?.focus();
   usePanelCommand('item.schedule', focus, row.kind === 'item');
   useEffect(() => {
@@ -103,8 +161,20 @@ export function Schedule({
             disabled={busy}
             clear={form.canClear ? () => choose(null) : undefined}
             onChoose={({ window }) => choose(window)}
-          />
+          >
+            <Button id={'before-' + id} data-win="" disabled={busy || !available} aria-pressed={!!form.relative.current}
+              onClick={() => show(true)}>
+              {form.relative.current?.label ?? 'Before an item’s date…'}
+            </Button>
+          </WindowButtons>
+          {relative && <RelativeWindow data={data} actions={actions} form={form} close={() => show(false)} />}
         </div>
+        {row.flags.windowOutsideTopic && (
+          <div className="notice project-warning" role="status">
+            <b>Outside the project window</b>
+            <span>{form.outsideTopic?.range}</span>
+          </div>
+        )}
         <div className="dates">
           <div className="split">
             <label htmlFor={'oneDay' + suffix}>Or a single date</label>

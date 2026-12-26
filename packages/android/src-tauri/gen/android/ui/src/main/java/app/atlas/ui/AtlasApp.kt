@@ -11,6 +11,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -36,7 +37,7 @@ private class Phone(private val atlas: Atlas, reading: CoroutineScope) {
     var error by mutableStateOf<String?>(null)
     var issue by mutableStateOf<String?>(null)
     var pending by mutableStateOf(emptySet<String>())
-    var reschedule by mutableStateOf<Row?>(null)
+    var reschedule by mutableStateOf<Node?>(null)
 
     val lists: ListsAdapter = ListsAdapter(atlas, ::change)
     val review = ReviewAdapter(atlas, ::change)
@@ -187,7 +188,7 @@ private class Phone(private val atlas: Atlas, reading: CoroutineScope) {
         atlas.scope.launch {
             try {
                 when (val result = work()) {
-                    is Outcome.Applied -> if (reschedule?.id == id) reschedule = null
+                    is Outcome.Applied -> Unit
                     is Outcome.Failed -> issue = if (result.uncertain) MAY_HAVE_APPLIED else result.error.message
                 }
             } finally { pending -= id }
@@ -197,7 +198,7 @@ private class Phone(private val atlas: Atlas, reading: CoroutineScope) {
     fun task(row: Row, action: TaskAction) {
         if (action == TaskAction.Window) {
             issue = null
-            reschedule = row
+            reschedule = atlas.reads.held(Queries.doNext).data?.candidates?.slipped?.find { it.id == row.id }
             return
         }
         change(row.id) {
@@ -213,7 +214,18 @@ private class Phone(private val atlas: Atlas, reading: CoroutineScope) {
         }
     }
 
-    fun move(row: Row, choice: WindowChoice) = change(row.id) { answerSlip(row.id, choice).let { (name, input) -> atlas.run(name, input) } }
+    fun move(node: Node, choice: ScheduleChange) {
+        if (node.id in pending) return
+        if (choice == ScheduleChange.NewPeriod) {
+            items.newPeriod(node) { if (reschedule?.id == node.id) reschedule = null }
+        } else change(node.id) {
+            val outcome = items.applySchedule(node.id, choice)
+            if (outcome is Outcome.Applied && reschedule?.id == node.id) {
+                reschedule = if (choice is ScheduleChange.Deadline) node.copy(deadline = choice.date?.toString()) else null
+            }
+            outcome ?: Outcome.Applied(null, "")
+        }
+    }
 }
 
 @Composable
@@ -265,6 +277,9 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
     val query = phone.query
     val visit: VisitArea = { areaId, topicId -> phone.visit(areaId, topicId) }
     val capture = atlas.capture
+    val preferences = LocalContext.current.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    var openNew by remember(capture) { mutableStateOf(preferences.getBoolean(OPEN_NEW_ITEM, false)) }
+    SideEffect { capture.openNewItem = openNew }
     val cap by capture.state.collectAsStateWithLifecycle()
     val next by atlas.doNext.collectAsStateWithLifecycle()
     val data = (next as? View.Ready)?.data
@@ -322,7 +337,10 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
             Destination.Trash -> TrashDestination(atlas, phone.review)
             Destination.Settings -> {
                 LaunchedEffect(Unit) { phone.connection() }
-                PreferencesScreen(PreferencesState(phone.host, connection, dark, phone.saving, phone.error, phone.addressDraft, phone::typeAddress),
+                PreferencesScreen(PreferencesState(phone.host, connection, dark, phone.saving, phone.error, phone.addressDraft, phone::typeAddress, openNew) {
+                    openNew = it
+                    preferences.edit().putBoolean(OPEN_NEW_ITEM, it).apply()
+                },
                     { phone.connection() }, { phone.connection("setServerUrl", "url", it) },
                     { phone.connection("replaceDeviceToken", "token", it) }, setTheme,
                     { LimitSlot(atlas, phone.review) }, { ExtraSlot(phone.review) }, { DevicesSlot(atlas, phone.review) })
@@ -333,19 +351,19 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
     val focus = LocalFocusManager.current
     LaunchedEffect(phone.trail.returns) { if (phone.trail.returns > 0) focus.clearFocus() }
     FieldAsked(capture, phone, field, drawer, cap.open)
-    phone.reschedule?.let { row ->
-        val busy = row.id in phone.pending
+    phone.reschedule?.takeUnless { phone.items.over is ItemOver.NewPeriod }?.let { node ->
+        val busy = node.id in phone.pending
+        val rows by atlas.rows.collectAsStateWithLifecycle()
+        val anchors by remember(atlas) { atlas.anchors() }.collectAsStateWithLifecycle(emptyList())
         fun close() { if (!busy) phone.reschedule = null }
-        Sheet(::close, busy = busy) {
+        Sheet(::close, busy = busy, problem = phone.issue, top = 64.dp) {
             SheetTitle("New window", ::close)
-            Words(row.title)
+            Words(node.title)
             Space(14)
-            Chips {
-                data?.windows?.forEach { option ->
-                    Button(option.label, enabled = !busy, compact = true) { phone.move(row, option) }
-                }
+            Loaded(rows, atlas.reads::retry) { context ->
+                val schedule = scheduleOf(node, context, context.anchor(node), anchors)
+                Schedule(atlas.relative.into(schedule, node.id), showDeadline = node.itemType != "routine", minSize = 48.dp) { phone.move(node, it) }
             }
-            phone.issue?.let { Problem(it) }
         }
     }
     // A sheet that is come back to is where it was scrolled.

@@ -11,13 +11,13 @@ import java.time.LocalDate
 data class CreateState(
     val area: Choice? = null, val starters: Map<String, List<String>> = emptyMap(),
     val name: String = "", val problem: String? = null,
-    val kind: String? = null, val reference: Boolean = false, val onDraft: (NewNode) -> Unit = {},
+    val kind: String? = null, val reference: Boolean = false, val onDraft: (NewNode) -> Unit = {}, val restored: Boolean = false,
 )
 data class NewNode(val title: String, val areaId: String?, val kind: String?, val reference: Boolean)
 data class EditorState(
     val title: String, val submit: String, val fields: Map<String, String>, val today: LocalDate,
     val dates: Set<String> = emptySet(), val longText: Set<String> = emptySet(), val hint: String? = null,
-    val rhythm: String? = null, val kept: Boolean = false, val problem: String? = null, val onDraft: (Map<String, String>) -> Unit = {},
+    val review: DraftReview? = null, val rhythm: String? = null, val kept: Boolean = false, val problem: String? = null, val onDraft: (Map<String, String>) -> Unit = {},
 )
 data class ChooseState(
     val title: String, val submit: String, val options: List<EntryLine>, val hint: String? = null,
@@ -50,7 +50,7 @@ internal fun CreateSheet(state: CreateState, close: () -> Unit, save: (NewNode) 
     val (name, _, kind, reference) = draft
     val noun = if (area == null) "area" else "topic"
     Sheet(close, problem = state.problem, top = if (area == null) 54.dp else 156.dp, footer = {
-        FormActions("Create $noun", cancel, name.isNotBlank() && (area != null || kind != null)) { save(draft) }
+        FormActions("Create $noun", cancel, name.isNotBlank() && (area != null || kind != null), restored = state.restored) { save(draft) }
     }) {
         Title("New $noun", 21)
         if (area != null) { Space(10); Words("In ${area.title}", color = colors.mute) }
@@ -81,15 +81,49 @@ internal fun RhythmChoices(current: String, choose: (String) -> Unit) {
     }
 }
 
+/** Both versions stay in the scrollable body, above the keyboard and the fixed footer. */
+@Composable
+internal fun DraftChoices(
+    review: DraftReview?, label: (String) -> String = { it },
+    display: (String, String) -> String = { _, value -> value }, useSaved: (String, String) -> Unit,
+) {
+    review ?: return
+    review.pending.forEach { (name, field) ->
+        Space(12)
+        Column(Modifier.fillMaxWidth().background(colors.soft, control).padding(12.dp)) {
+            Words(label(name), 15, weight = 650)
+            Space(4)
+            Words("This was changed since you started typing.", 15)
+            for ((title, text) in listOf("Your draft" to field.typed, "Saved text" to field.saved)) {
+                Space(10)
+                Words(title, 13, colors.mute, 600)
+                Words(display(name, text).ifEmpty { "—" }, 15)
+            }
+            Space(10)
+            Wrap {
+                Button("Keep mine", Modifier.heightIn(min = 48.dp)) { review.decide(name, true) }
+                Button("Use saved", Modifier.heightIn(min = 48.dp)) {
+                    review.decide(name, false)
+                    useSaved(name, field.saved)
+                }
+            }
+        }
+    }
+}
+
 /** The builder supplies labelled values for this type only, including its date fields. */
 @Composable
 internal fun EditSheet(state: EditorState, close: () -> Unit, save: (Map<String, String>) -> Unit, cancel: () -> Unit = close) {
     var fields by remember { mutableStateOf(state.fields) }
     val height = if (state.kept) 48.dp else target
     Sheet(close, problem = state.problem, top = if (fields.size == 1 && state.longText.isEmpty()) 180.dp else 64.dp, footer = {
-        FormActions(state.submit, cancel, true, minSize = height) { save(fields) }
+        FormActions(state.submit, cancel, state.review?.ready != false, minSize = height, restored = state.review != null) { save(fields) }
     }) {
         Title(state.title, 21)
+        DraftChoices(state.review, display = { name, value -> if (name == state.rhythm) rhythmLabel(value) else value }) { name, saved ->
+            fields = fields + (name to saved)
+            state.onDraft(fields)
+        }
         fields.forEach { (name, value) ->
             Space(14)
             fun change(text: String) {
@@ -121,7 +155,7 @@ internal fun ChooseSheet(state: ChooseState, close: () -> Unit, save: (Set<Strin
         PickOptions(state.options, filter, selected) { selected = it }
     }), footer = {
         if (state.multiple) PickActions(selected.size, state.submit, close, selected.isNotEmpty()) { save(selected) }
-        else FormActions(state.submit, close, selected.isNotEmpty()) { save(selected) }
+        else FormActions(state.submit, close, selected.isNotEmpty(), minSize = 48.dp) { save(selected) }
     }) {
         Title(state.title, 21)
         state.hint?.let { Space(10); Words(it, color = colors.mute) }
@@ -183,11 +217,11 @@ internal fun EraseSheet(
 enum class LinkKind(val label: String) { Related("Related item"), Url("URL"), Folder("Folder") }
 data class LinkEditorState(
     val targets: List<EntryLine>, val kind: LinkKind = LinkKind.Related, val problem: String? = null,
-    val text: String = "", val onDraft: (LinkKind, String) -> Unit = { _, _ -> },
+    val text: String = "", val restored: Boolean = false, val onDraft: (LinkKind, String) -> Unit = { _, _ -> },
 )
 data class WaitingState(
     val suggestions: List<Choice>, val reason: String = "", val problem: String? = null,
-    val onDraft: (String) -> Unit = {},
+    val restored: Boolean = false, val onDraft: (String) -> Unit = {},
 )
 
 @Composable
@@ -202,7 +236,7 @@ internal fun LinkSheet(state: LinkEditorState, close: () -> Unit, save: (LinkKin
     var target by remember { mutableStateOf<String?>(null) }
     Sheet(close, problem = state.problem, top = 64.dp, footer = {
         val value = if (kind == LinkKind.Related) target.orEmpty() else text
-        FormActions("Add link", cancel, value.isNotBlank()) { save(kind, value) }
+        FormActions("Add link", cancel, value.isNotBlank(), restored = state.restored) { save(kind, value) }
     }) {
         Title("Add link", 21)
         Space(16)
@@ -229,7 +263,7 @@ internal fun WaitingSheet(state: WaitingState, close: () -> Unit, save: (String)
     var reason by remember { mutableStateOf(state.reason) }
     fun change(value: String) { reason = value; state.onDraft(value) }
     Sheet(close, problem = state.problem, top = 140.dp, footer = {
-        FormActions("Mark waiting", cancel, reason.isNotBlank()) { save(reason) }
+        FormActions("Mark waiting", cancel, reason.isNotBlank(), restored = state.restored) { save(reason) }
     }) {
         Title("Waiting on", 21)
         Space(14)

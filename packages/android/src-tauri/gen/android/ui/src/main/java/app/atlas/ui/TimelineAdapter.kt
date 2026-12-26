@@ -12,6 +12,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TreeMap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,9 +45,9 @@ internal class PlannedPeriods(val today: LocalDate, val state: PeriodsState, val
 /** The period form while it is open: the period as it was then (null for a new one), and what the form holds. */
 internal class PeriodForm(val period: Period?, val state: PeriodEditorState)
 
-private const val PERIOD_NAME = "title"
-private const val PERIOD_START = "startDate"
-private const val PERIOD_END = "endDate"
+internal const val PERIOD_NAME = "title"
+internal const val PERIOD_START = "startDate"
+internal const val PERIOD_END = "endDate"
 
 /** A period's form by the names of core's own fields. A date that is not chosen is "". */
 internal fun periodValues(name: String, start: String?, end: String?) = mapOf(PERIOD_NAME to name, PERIOD_START to start.orEmpty(), PERIOD_END to end.orEmpty())
@@ -64,7 +65,7 @@ internal fun said(failed: Outcome.Failed) = if (failed.uncertain) MAY_HAVE_APPLI
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class Planning(
     private val atlas: Atlas, val change: (String, suspend () -> Outcome) -> Unit, private val report: (String) -> Unit,
-    private val bulk: (BulkAction, List<Node>, done: () -> Unit) -> Unit,
+    private val bulk: (BulkAction, List<Node>, update: (Set<String>?) -> Unit) -> Unit,
 ) {
     private val reads = atlas.reads
 
@@ -76,7 +77,7 @@ internal class Planning(
     val history = mutableStateOf(false)
 
     /** How the timeline opens, as Settings has it: `today` or `last`. Null until it is read. */
-    val opens: StateFlow<String?> = atlas.reads.watch(ReviewReads.preferences).map { it.data?.opens }.stateIn(atlas.scope, SharingStarted.Eagerly, null)
+    val opens: StateFlow<String?> = atlas.reads.watch(ReviewReads.preferences).map { it.data?.opens ?: if (it.error != null) "today" else null }.stateIn(atlas.scope, SharingStarted.Eagerly, null)
 
     /** The timeline was opened in this run of the app (`KeepPlace`). */
     var placed = false
@@ -137,11 +138,42 @@ internal class Planning(
         }
     }
 
-    private val dates = atlas.rows.map { (it as? View.Ready)?.data?.format?.today }.distinctUntilChanged()
-        .flatMapLatest { today -> if (today == null) flowOf(ReadState()) else reads.watch(PlanQueries.timeline(today)) }
+    // The agenda grows backwards. By area moves an eleven-month range one month at a time.
+    val pastStart = MutableStateFlow<LocalDate?>(null)
+    val areaStart = MutableStateFlow<LocalDate?>(null)
+    var initialized = false
+    fun shiftMonths(by: Int) {
+        val day = (atlas.rows.value as? View.Ready)?.data?.format?.today ?: return
+        val start = if (byArea) areaStart else pastStart
+        val next = (start.value ?: historyFrom(day)).plusMonths(by.toLong())
+        if (next.year >= 1 && next.plusMonths(11).minusDays(1).year <= 9999) start.value = next
+    }
 
-    val timeline: StateFlow<View<PlannedTimeline>> = combine(atlas.rows, dates, reads.watch(PlanQueries.slipped), reads.watch(Queries.overdue), entries) { rows, dates, slipped, overdue, entries ->
-        withRows(rows, dates, slipped, overdue, entries) { timelineOf(it, dates.data!!, slipped.data!!, overdue.data!!, entries.data!!) }
+    var byArea by mutableStateOf(false)
+    val areaScroll = LazyListState()
+    private val today = atlas.rows.map { (it as? View.Ready)?.data?.format?.today }.distinctUntilChanged()
+    private val dates = today.flatMapLatest { day ->
+        if (day == null) flowOf(ReadState()) else reads.watch(PlanQueries.timeline(day))
+    }
+    private fun span(start: StateFlow<LocalDate?>, agenda: Boolean) = combine(today, start) { day, chosen ->
+        day?.let {
+            val normal = historyFrom(it)
+            if (agenda) PlanQueries.range(minOf(chosen ?: normal, normal), normal.plusMonths(11).minusDays(1))
+            else PlanQueries.range(chosen ?: normal)
+        }
+    }.flatMapLatest { query -> if (query == null) flowOf(ReadState()) else reads.watch(query) }
+
+    private val overview = combine(combine(span(pastStart, true), span(areaStart, false), ::Pair),
+        reads.watch(Queries.areas), reads.watch(PlanQueries.openTasks), ::Triple)
+
+    val timeline: StateFlow<View<PlannedTimeline>> = combine(atlas.rows, dates, overview,
+        combine(reads.watch(PlanQueries.slipped), reads.watch(Queries.overdue), ::Pair), entries) { rows, dates, overview, alerts, entries ->
+        val (ranges, areas, tasks) = overview
+        val (span, area) = ranges
+        val (slipped, overdue) = alerts
+        withRows(rows, dates, span, area, areas, tasks, slipped, overdue, entries) {
+            timelineOf(it, dates.data!!, slipped.data!!, overdue.data!!, entries.data!!, span.data!!, area.data!!, areas.data!!, tasks.data!!)
+        }
     }.held()
 
     val periods: StateFlow<View<PlannedPeriods>> = combine(atlas.rows, entries) { rows, entries ->
@@ -177,11 +209,11 @@ internal class Planning(
     private fun PeriodForm.withDraft(): PeriodForm {
         val draft = atlas.forms.of(key)
         val now = before + draft?.values.orEmpty()
-        return PeriodForm(period, state.copy(name = now.getValue(PERIOD_NAME), start = dayOrNull(now[PERIOD_START]), end = dayOrNull(now[PERIOD_END]), problem = draft?.problem,
+        return PeriodForm(period, state.copy(review = atlas.forms.review(key, before), name = now.getValue(PERIOD_NAME), start = dayOrNull(now[PERIOD_START]), end = dayOrNull(now[PERIOD_END]), problem = draft?.problem,
             onDraft = { name, start, end -> keep(periodValues(name, start?.toString(), end?.toString())) }))
     }
 
-    private fun PeriodForm.keep(now: Map<String, String>) = atlas.forms.keep(key) { it.copy(values = typedIn(before, now, it.sent)) }
+    private fun PeriodForm.keep(now: Map<String, String>) = atlas.forms.keep(key, before) { it.copy(values = typedIn(before, now, it.sent)) }
 
     /** What was typed is there when it is opened again. */
     fun closeForm() {
@@ -199,7 +231,7 @@ internal class Planning(
      */
     fun save(name: String, start: LocalDate, end: LocalDate) {
         val form = form ?: return
-        if (saving) return
+        if (saving || form.state.review?.ready == false) return
         val was = form.period
         val now = periodValues(name, start.toString(), end.toString())
         val sent = atlas.forms.of(form.key)?.sent.orEmpty()
@@ -214,7 +246,7 @@ internal class Planning(
             typed.keep(now)
             settle(typed) { atlas.forms.making(typed.key, now) { atlas.run("createPeriod", input, it) } }
         } else {
-            atlas.forms.keep(typed.key) { it.copy(values = typedIn(form.before, now, sent + changed.keys), sent = sent + changed.keys) }
+            atlas.forms.keep(typed.key, form.before) { it.copy(values = typedIn(form.before, now, sent + changed.keys), sent = sent + changed.keys) }
             settle(typed) { atlas.run("editPeriod", input) }
         }
     }
@@ -361,7 +393,10 @@ internal fun DateFlag.line(format: Format) = FlagLine(nodeId, format.date(date),
     private, repeats == "yearly", itemType)
 
 /** Month by month, as the phone's list on the web (`agenda` in `packages/web/src/views/timeline.ts`): each thing in the month it starts in, or in this one when it has begun. */
-private fun timelineOf(context: RowContext, read: TimelineDates, slipped: List<Node>, overdue: List<Node>, entries: Map<String, List<PeriodEntry>>): PlannedTimeline {
+private fun timelineOf(
+    context: RowContext, read: TimelineDates, slipped: List<Node>, overdue: List<Node>, entries: Map<String, List<PeriodEntry>>,
+    span: TimelineDates, area: TimelineDates, areas: List<AreaSummary>, tasks: List<Node>,
+): PlannedTimeline {
     val format = context.format
     val today = format.today
     class Building {
@@ -376,13 +411,37 @@ private fun timelineOf(context: RowContext, read: TimelineDates, slipped: List<N
         if (node.itemType == "routine" || node.slipped || node.windowKind == null) continue
         node.effectiveStart?.let { month(it).work += context.row(node) }
     }
+    val deadlines = (read.deadlines + span.deadlines).associateBy { it.id }
+    fun line(flag: DateFlag): FlagLine {
+        val node = deadlines[flag.nodeId]?.takeIf { flag.kind == "deadline" && it.status != null }
+        return flag.line(format).copy(task = node?.let(context::row))
+    }
     for (flag in read.flags) if (flag.date >= today) {
-        month(flag.date).flags += flag.line(format)
+        month(flag.date).flags += line(flag)
     }
     for (period in context.periods.values.sortedBy { it.startDate }) {
         if (period.archivedAt == null && period.endDate >= today) month(period.startDate).periods += context.line(period, entries[period.id])
     }
-    val since = historyFrom(today).format(DateTimeFormatter.ofPattern("MMMM", Locale.US))
+    val recent = historyFrom(today)
+    val since = recent.format(DateTimeFormatter.ofPattern("MMMM", Locale.US))
+    val past = TreeMap<String, Building>(reverseOrder())
+    fun before(date: String) = if (date.take(7) == today.take(7)) month(date) else past.getOrPut(date.take(7)) { Building() }
+    val alerts = (slipped + overdue).mapTo(hashSetOf()) { it.id }
+    for (node in span.planned) {
+        if (node.itemType == "routine" || node.id in alerts || node.slipped || node.overdue) continue
+        val end = node.effectiveEnd ?: continue
+        if (node.windowKind != null && end < today) before(end).work += context.row(node)
+    }
+    for (flag in span.flags) if (flag.date < today && flag.nodeId !in alerts) before(flag.date).flags += line(flag)
+    for (period in context.periods.values) {
+        if (period.endDate >= span.from && period.endDate < today) before(period.endDate).periods += context.line(period, entries[period.id])
+    }
+    for (one in span.finished.asReversed()) {
+        val at = one.doneAt ?: continue
+        if (at.take(10) < recent.toString()) before(format.dayOf(at)).work += context.finishedRow(one)
+    }
+    val previous = LocalDate.parse(span.from).minusMonths(1)
+    val unscheduled = tasks.count { it.windowKind == null && it.inheritedWindow == null }
     return PlannedTimeline(
         TimelineState(
             today = format.long(today),
@@ -391,9 +450,30 @@ private fun timelineOf(context: RowContext, read: TimelineDates, slipped: List<N
             months = months.map { (key, month) -> Month(format.month("$key-01"), month.work, month.flags, month.periods) },
             finished = read.finished.filter { it.doneAt != null }.sortedByDescending { it.doneAt }.map(context::finishedRow),
             historyLabel = "Finished since $since",
+            past = past.map { (key, month) -> Month(format.month("$key-01"), month.work, month.flags, month.periods) },
+            earlier = if (previous.year >= 1) format.month(previous.toString()) else null,
+            areaRange = "${format.month(area.from)} – ${format.month(area.to)}",
+            areas = areaLines(areas, area.planned.filter { it.itemType != "routine" }, area, context),
+            unscheduled = "$unscheduled ${if (unscheduled == 1) "task" else "tasks"} without a window",
         ),
-        placesOf(read.planned + read.deadlines + slipped + overdue + read.finished.map { it.node }),
+        placesOf(read.planned + read.deadlines + slipped + overdue + read.finished.map { it.node } + span.planned + span.deadlines + span.finished.map { it.node } + area.planned + area.deadlines + area.finished.map { it.node }),
     )
+}
+
+/** As on Linux, inherited dates sit inside the project and a deadline by itself adds no scheduled work. */
+private fun areaLines(areas: List<AreaSummary>, planned: List<Node>, span: TimelineDates, context: RowContext): List<AreaPlan> {
+    val byArea = planned.groupBy { it.areaId }
+    val finished = span.finished.filter { it.doneAt != null }.groupBy { it.node.areaId }
+    val deadlines = span.deadlines.groupBy { it.areaId }
+    return areas.mapNotNull { (area) ->
+        val all = byArea[area.id].orEmpty()
+        val done = finished[area.id].orEmpty()
+        val due = deadlines[area.id].orEmpty()
+        if (all.isEmpty() && done.isEmpty() && due.isEmpty()) return@mapNotNull null
+        val own = all.filter { it.windowKind != null }
+        val rows = (own.map(context::row) + done.map(context::finishedRow) + due.map(context::row)).distinctBy { it.id }
+        AreaPlan(EntryLine(area.id, area.title, "${own.size} scheduled · ${done.size} done", private = area.effectivePrivacy == "none"), rows)
+    }
 }
 
 private fun periodsOf(context: RowContext, entries: Map<String, List<PeriodEntry>>): PlannedPeriods {
@@ -443,11 +523,25 @@ private fun <T> Shown(title: String, view: View<T>, retry: () -> Unit, show: @Co
 
 @Composable
 private fun TimelinePage(planning: Planning, scroll: LazyListState, finish: (Row) -> Unit, area: VisitArea) {
+    val opens by planning.opens.collectAsStateWithLifecycle()
+    if (opens == null) {
+        Shown<PlannedTimeline>("Timeline", View.Loading, planning::retry) {}
+        return
+    }
+    RestoreRange(planning, opens == "last")
     val view by planning.timeline.collectAsStateWithLifecycle()
     Shown("Timeline", view, planning::retry) { shown ->
         KeepPlace(planning, shown.state, scroll)
         TimelineScreen(shown.state.copy(full = planning.full), { planning.full = it }, { planning.go(PlanPage.Periods) }, { planning.go(PlanPage.Period(it)) },
-            { planning.open(it, shown.places, area) }, finish, scroll, planning.history)
+            { planning.open(it, shown.places, area) }, finish, scroll, planning.history,
+            planning.byArea, { planning.byArea = it }, planning.areaScroll,
+            earlier = { planning.shiftMonths(-1) },
+            today = {
+                if (planning.byArea) planning.areaStart.value = null else {
+                    planning.pastStart.value = null
+                    scroll.requestScrollToItem(0)
+                }
+            }, pan = planning::shiftMonths)
     }
 }
 
@@ -460,7 +554,10 @@ internal fun FullTimeline(planning: Planning, scroll: LazyListState, frame: Fram
 @Composable
 internal fun FullPage(frame: FrameState, actions: FrameActions, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(colors.bg).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
-        content()
+        Column {
+            OfflineMark(frame.connection)
+            content()
+        }
         Box(Modifier.align(androidx.compose.ui.Alignment.BottomEnd)) { BottomTools(frame, actions) }
     }
 }

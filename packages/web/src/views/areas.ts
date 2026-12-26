@@ -1,13 +1,15 @@
 import type { AreaCounts, AreaKind, AreaState, AreaTree, ItemInTree, ItemType, NodeView, StructureWarnings, TopicInTree } from '@atlas/core/browser';
 import { useCallback, useMemo, useRef } from 'react';
+import { useDeviceIdSet } from '../data/device.js';
 import { AREA_KINDS, AREA_STATES, STARTER_TOPICS } from '../core-values.js';
 import { SKIP, useRead } from '../data/hooks.js';
 import { planTreeDrop, planTreeStep, type StepDirection, type TreeDropTarget, type TreeNodeRef } from '../interaction/drop.js';
 import { useDropRunner, type DropResult } from '../interaction/use-drop.js';
 import type { Route } from '../routing/routes.js';
+import type { RunOutcome } from '../data/runtime.js';
 import { useNodeActions, type NodeActions } from './actions.js';
 import { useRowContext } from './context.js';
-import { fieldRows, linkRows, schedulingOf, type FieldRow, type LinkRows, type SchedulingData } from './detail.js';
+import { fieldRows, linkRows, schedulingOf, type FieldRow, type LinkRows, type SchedulingData, type SchedulingReads } from './detail.js';
 import { useRoutineStates, type RoutineState } from './routines.js';
 import { missingView, privacyOf, rowOf, viewModel, type NodeRow, type PrivacyValue, type RowContext, type ViewModel } from './shapes.js';
 
@@ -118,7 +120,7 @@ export interface ItemRow extends NodeRow {
 export interface TopicSection {
   readonly id: string;
   readonly title: string;
-  /** The topic's notes: what was written for it, what an item it was made from held, and what "Part of it" added. */
+  /** The topic's notes: what was written for it, what an item it was made from held, and what "Add to notes" added. */
   readonly prose: string | null;
   /** The fields a topic made from an item kept (a link's URL, a fact's value). Only those with a value. */
   readonly fields: readonly FieldRow[];
@@ -158,6 +160,12 @@ export interface TopicSection {
   readonly scheduling: SchedulingData | null;
   /** For a project topic: whether it waits, and on whom or what. */
   readonly waiting: { readonly isWaiting: boolean; readonly on: string | null; readonly canMark: boolean } | null;
+  /**
+   * "All tasks are done. Is “…” finished?": core's `mayBeFinished`, until it
+   * was answered once on this device (`actions.finishProject`,
+   * `actions.keepProjectOpen`). Only the area page asks.
+   */
+  readonly finishOffer: boolean;
   readonly row: NodeRow;
 }
 
@@ -165,11 +173,28 @@ export function itemRow(item: ItemInTree, context: RowContext, routines?: Readon
   return { ...rowOf(item.node, context), routine: routines?.get(item.node.id) ?? null };
 }
 
+/** What the projects' scheduling forms read besides the tree: what a window can count back from, and what theirs do now. */
+export function useProjectAnchors(tree: AreaTree | undefined): (topic: NodeView) => SchedulingReads {
+  const { some, ids } = useMemo(() => {
+    const projects = [...(tree?.topics ?? []), ...(tree?.archivedTopics ?? [])].map((entry) => entry.topic).filter((topic) => topic.isProject === true);
+    return { some: projects.length > 0, ids: [...new Set(projects.flatMap((topic) => topic.relativeTo ?? []))] };
+  }, [tree]);
+  const anchors = useRead('listWindowAnchors', some ? undefined : SKIP).data;
+  const nodes = useRead('getNodes', ids.length === 0 ? SKIP : { ids }).data;
+  return useCallback((topic) => ({ anchors, anchor: (topic.relativeTo === null ? undefined : nodes?.[topic.relativeTo]) ?? null }), [anchors, nodes]);
+}
+
 export function topicSection(
   entry: TopicInTree,
   context: RowContext,
   warnings: StructureWarnings | undefined,
-  extra: { readonly area?: NodeView; readonly routines?: ReadonlyMap<string, RoutineState> } = {},
+  extra: {
+    readonly area?: NodeView;
+    readonly routines?: ReadonlyMap<string, RoutineState>;
+    readonly scheduling: (topic: NodeView) => SchedulingReads;
+    /** The projects the user was asked about. Left out: nothing is asked. */
+    readonly asked?: ReadonlySet<string>;
+  },
 ): TopicSection {
   const items = entry.items.map((item) => itemRow(item, context, extra.routines));
   // Computed here for want of a core read: `getAreaTree` gives no counts per topic (only `listAreas` counts, per area).
@@ -200,8 +225,9 @@ export function topicSection(
     countLabel: `${left} ${left === 1 ? 'item' : 'items'}${finished === 0 ? '' : ` · ${finished} done`}`,
     singleItem: warnings?.singleItemTopics.some((warning) => warning.topic.id === entry.topic.id) ?? false,
     privacy: privacyOf(entry.topic, extra.area === undefined ? [] : [extra.area]),
-    scheduling: isProject && !row.done ? schedulingOf(entry.topic, context) : null,
+    scheduling: isProject && !row.done ? schedulingOf(entry.topic, context, extra.scheduling(entry.topic)) : null,
     waiting: isProject ? { isWaiting: entry.topic.status === 'waiting', on: row.waitingOn, canMark: entry.topic.status === 'open' } : null,
+    finishOffer: entry.mayBeFinished && extra.asked !== undefined && !extra.asked.has(entry.topic.id),
     row,
   };
 }
@@ -236,7 +262,14 @@ export interface AreaPageActions extends NodeActions {
   drop(dragged: readonly TreeNodeRef[], target: TreeDropTarget): Promise<DropResult>;
   /** Reordering by the up and down buttons, and by the keyboard: one place, or to either end. */
   step(node: TreeNodeRef, direction: StepDirection): Promise<DropResult>;
+  /** "Finish project": finishes it, and does not ask again, also when that is undone. */
+  finishProject(topicId: string): Promise<RunOutcome<'markDone'>>;
+  /** "Keep open": it is not asked again on this device. */
+  keepProjectOpen(topicId: string): void;
 }
+
+/** Where the projects the user was asked about are kept on the device. */
+export const ASKED_PROJECTS = 'project.asked';
 
 export type AreaPageView = ViewModel<AreaPageData, AreaPageActions>;
 
@@ -291,7 +324,23 @@ export function useAreaPage(areaId: string | null): AreaPageView {
     [run],
   );
   const step = useCallback((node: TreeNodeRef, direction: StepDirection) => run(planTreeStep(node, siblingsOf(node) ?? [], direction), 'Reorder'), [run]);
-  const actions = useMemo((): AreaPageActions => ({ ...nodeActions, drop, step }), [nodeActions, drop, step]);
+  const asked = useDeviceIdSet(ASKED_PROJECTS);
+  const answered = asked.add;
+  const scheduling = useProjectAnchors(tree.data);
+  const actions = useMemo(
+    (): AreaPageActions => ({
+      ...nodeActions,
+      drop,
+      step,
+      finishProject: async (topicId) => {
+        const outcome = await nodeActions.finish(topicId);
+        if (outcome.ok) answered(topicId);
+        return outcome;
+      },
+      keepProjectOpen: answered,
+    }),
+    [nodeActions, drop, step, answered],
+  );
 
   return useMemo(() => {
     // The area's counts are core's, from `listAreas`. An area that list does not hold (it is in the trash) has no page.
@@ -301,7 +350,7 @@ export function useAreaPage(areaId: string | null): AreaPageView {
     }
     return viewModel([...reads, tree, areas, warnings, lists], actions, (): AreaPageData | null => {
       if (context === null || tree.data === undefined || areaCounts === undefined || lists.data === undefined) return null;
-      const extra = { area: tree.data.area, routines: routineStates.byId };
+      const extra = { area: tree.data.area, routines: routineStates.byId, scheduling, asked: asked.ids };
       const topics = tree.data.topics.map((topic) => topicSection(topic, context, warnings.data, extra));
       const area = tree.data.area;
       return {
@@ -318,5 +367,5 @@ export function useAreaPage(areaId: string | null): AreaPageView {
         topicOrder: topics.map((topic) => topic.id),
       };
     });
-  }, [reads, context, tree, areas, warnings, lists, routineStates.byId, actions]);
+  }, [reads, context, tree, areas, warnings, lists, routineStates.byId, scheduling, asked.ids, actions]);
 }

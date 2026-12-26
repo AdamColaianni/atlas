@@ -1,5 +1,6 @@
 import { useContext, useRef, useState } from 'react';
 import {
+  useCommand,
   useRoutineState,
   useDoNextView,
   useNavigation,
@@ -13,6 +14,7 @@ import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon, Landscape } from '../ui/icons.js';
 import { Dialog } from '../ui/overlay.js';
 import { Row } from '../ui/row.js';
+import { Ordered, useDrag } from './Work.js';
 import { RequestItem } from './item-request.js';
 import { useCommandWithin } from './row-focus.js';
 import { AfterFinish, RoutineDone, finishOf, useRowCommands, useRowKeys, useVisit } from './Rows.js';
@@ -72,6 +74,14 @@ function DayRow({ row, section, actions, full }: { row: NodeRow; section: Sectio
   useRowCommands(cursor, { row, actions, action, finish });
   useCommandWithin(cursor, 'item.schedule', reschedule, section === 'slipped' && row.kind !== 'item');
   useCommandWithin(cursor, 'item.doNext', add, section === 'candidate');
+  const step = (direction: 'up' | 'down') => void run(async () => {
+    const result = await actions.step(id, direction);
+    return result.status === 'refused' || result.status === 'uncertain'
+      ? { ok: false, error: result.error, uncertain: result.status === 'uncertain' }
+      : null;
+  });
+  useCommandWithin(cursor, 'item.moveDown', () => step('down'), section === 'today');
+  useCommandWithin(cursor, 'item.moveUp', () => step('up'), section === 'today');
   return (
     <Row row={row} selected={selected === id} open={open} finish={finish} routine={routine} problem={problem} ref={cursor}>
       {row.itemType === 'routine' && <RoutineDone routine={routine} log={finish} busy={busy} />}
@@ -111,6 +121,10 @@ function DayRow({ row, section, actions, full }: { row: NodeRow; section: Sectio
 /** How many "Keeps coming back" shows: the most repeated ones. */
 const RETURNING = 8;
 function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
+  const [ordering, order] = useState(false);
+  const drag = useDrag();
+  const canOrder = data.entries.length > 1;
+  useCommand('list.reorder', () => order(!ordering), canOrder);
   const [carry, setCarry] = useState(false);
   const [all, setAll] = useState(false);
   const [full, setFull] = useState('');
@@ -138,8 +152,17 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
               {data.over > 0 && ' · over limit'}
             </span>
           </div>
+          {canOrder && (
+            <Quiet id="order-today" aria-pressed={ordering} onClick={() => order(!ordering)}>
+              {ordering ? 'Done' : 'Reorder'}
+            </Quiet>
+          )}
         </div>
-        {rows(data.entries, 'today', 'Nothing picked yet. Choose from the candidates below.')}
+        {ordering && canOrder ? data.entries.map((row, index) => (
+          <Ordered key={row.id} row={row} index={index} count={data.entries.length} drag={drag}
+            step={(direction) => actions.step(row.id, direction)}
+            drop={(moving, at) => actions.drop(moving.id, { at, nodeId: row.id })} />
+        )) : rows(data.entries, 'today', 'Nothing picked yet. Choose from the candidates below.')}
       </Card>
       {full && (
         <div className="notice" role="status">

@@ -27,6 +27,7 @@ data class Node(
     val windowKind: String? = null,
     val periodId: String? = null,
     val relativeDays: Int? = null,
+    val relativeTo: String? = null,
     val effectiveStart: String? = null,
     val effectiveEnd: String? = null,
     val inheritedWindow: Inherited? = null,

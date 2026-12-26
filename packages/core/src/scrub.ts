@@ -555,6 +555,19 @@ function matchOf(value: string, text: string): 'exact' | 'contains' | null {
   return null;
 }
 
+/**
+ * Whether typed text holds any of the erased `texts`: anywhere in it, however
+ * short the erased text is, or as a copy by the rule scrubs go by
+ * (`matchOf`). For what an app keeps outside the copy (a draft), where
+ * nothing of what was erased may stay.
+ */
+export function holdsErased(typed: string, texts: readonly string[]): boolean {
+  return texts.some((text) => {
+    const erased = fold(text.trim());
+    return erased !== '' && erased !== SCRUBBED_MARK && (fold(typed).includes(erased) || matchOf(typed, text) !== null);
+  });
+}
+
 /** Fewer characters than this, spaces aside, say nothing on their own, unless they are the whole of both texts. */
 const MIN_TELLING = 4;
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useByTypeView, useNavigation } from '../index.js';
-import { Card, Empty } from '../ui/controls.js';
+import { Card, Empty, typeLabel } from '../ui/controls.js';
 import { ReadStatus } from '../ui/feedback.js';
 import { Entry, useRowKeys } from './Rows.js';
 export default function Types() {
@@ -19,11 +19,11 @@ export default function Types() {
           <div className="btns">
             {data.tabs.map((tab) => (
               <Link key={tab.type} className={tab.chosen ? 'btn pri' : 'btn'} aria-current={tab.chosen ? 'page' : undefined} to={tab.route}>
-                {tab.type} {tab.count}
+                {typeLabel(tab.type)} {tab.count}
               </Link>
             ))}
           </div>
-          <Card label={data.type}>
+          <Card label={typeLabel(data.type)}>
             {data.projects.map((row) => (
               <Entry key={row.id} row={row} actions={view.actions}>
                 {row.tasks.open} open

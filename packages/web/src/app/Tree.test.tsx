@@ -21,6 +21,16 @@ afterEach(() => {
 });
 const link = (title: string) => screen.getByText(title, { selector: '.col a' });
 
+it('reorders areas in the tree and keeps the links available', async () => {
+  await openShell({ world, at: { name: 'tree', areaId: world.ids.areas.garden } });
+  click('Reorder');
+  fireEvent.click(screen.getByLabelText('Move Bike up'));
+  await waitFor(() => expect(screen.getByLabelText<HTMLButtonElement>('Move Bike up').disabled).toBe(true));
+  expect((await world.facade.read('listAreas'))[0]?.area.id).toBe(world.ids.areas.bike);
+  use(link('Bike'));
+  await screen.findByText('Topics in Bike');
+});
+
 it('moves an item down in its topic after retry and reconnect', async () => {
   await enter(world, { name: 'tree', areaId: world.ids.areas.garden, topicId: world.ids.topics.planting }, <Tree phone={false} />);
   click('Reorder');

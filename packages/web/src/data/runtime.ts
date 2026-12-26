@@ -1,8 +1,12 @@
-import { ulid, type OperationInput, type OperationName, type OperationResult } from '@atlas/core/browser';
+import { holdsErased, ulid, type NodeView, type OperationInput, type OperationName, type OperationResult } from '@atlas/core/browser';
 import type { FacadeState, HostCallInput, HostCallName, HostCallResult, ReadInput, ReadName, ReadResult } from '@atlas/sync/client';
 import type { AppChannel } from '../facade/channel.js';
 import { facadeError, toFacadeError, UNCERTAIN_CODES, type Facade, type FacadeError } from '../facade/client.js';
 import { parseFacadeState } from '../facade/validate.js';
+import { SCRUBBED_MARK } from '../core-values.js';
+import { NO_DRAFT, readCaptureDraft, removeCaptureDraft, writeCaptureDraft, type CaptureDraft } from './capture-draft.js';
+import { readDevicePreference, writeDevicePreference } from './device.js';
+import { FORM_DRAFT, FormDrafts, formSubject, textsIn, type FormDraft } from './form-drafts.js';
 import { ReadStore, type ReadStoreOptions, type StoreTimers } from './store.js';
 import { ValueStore } from './value-store.js';
 
@@ -59,7 +63,7 @@ export type BatchOutcome =
   | { readonly ok: false; readonly error: FacadeError };
 
 /** Runs one call inside a batch that is open. See `AtlasRuntime.runBatchWith`. */
-export type BatchStep = (call: OperationCall) => Promise<RunOutcome>;
+export type BatchStep = (call: OperationCall, /** See `RunOptions.opId`. */ opId?: string) => Promise<RunOutcome>;
 
 /**
  * How an outcome reads on screen. `applied`: done. `refused`: a rule said no
@@ -90,6 +94,30 @@ export const NEVER_OFFERED: ReadonlySet<OperationName> = new Set<OperationName>(
   'undoOperation',
   'startBatch',
 ]);
+
+/** They remove text for good, so a draft on the device, which may hold the same text, goes before they do. */
+const ERASING: ReadonlySet<OperationName> = new Set<OperationName>(['scrubThought', 'emptyTrash']);
+
+/** What is said when a scrub or an emptied trash is refused because the device still holds a draft that may hold what it erases. */
+const DRAFT_STAYS = 'This computer would not remove a draft that may hold the same text, so nothing was erased. Restart Atlas and try again.';
+
+/** Whose copy the drafts on this device were typed over: the id of the device it is, by `listDevices`. */
+const DRAFTS_OF = 'draft.device';
+
+/** What an erasing change reaches among the drafts: every wording it erases, the ids it names, and whether it takes the capture draft. */
+interface Reach {
+  readonly texts: readonly string[];
+  readonly ids: ReadonlySet<string>;
+  readonly capture: boolean;
+}
+const holdsAny = (draft: FormDraft, texts: readonly string[]): boolean => textsIn(draft).some((typed) => holdsErased(typed, texts));
+const REACHES_NOTHING: Reach = { texts: [], ids: new Set(), capture: false };
+
+/** Whether the text a draft was started from is gone from the node, and a mark stands in the node: it was erased since. */
+function erasedUnder(draft: FormDraft, node: NodeView): boolean {
+  const saved = [node.title, node.body ?? '', JSON.stringify(node.fields)];
+  return saved.some((text) => text.includes(SCRUBBED_MARK)) && Object.values(draft.began).some((text) => text.trim() !== '' && !saved.some((one) => one.includes(text) || one.includes(JSON.stringify(text).slice(1, -1))));
+}
 
 // ------------------------------------------------------------- sync mark
 
@@ -166,6 +194,8 @@ const EMPTY_KEPT = 64;
 
 export class AtlasRuntime {
   readonly reads: ReadStore;
+  /** What is typed in the forms and not saved (`useFormDraft`). */
+  readonly forms = new FormDrafts();
   /** `unknown` before the copy has said anything, and while it cannot be reached. */
   readonly syncMark = new ValueStore<SyncMark>('unknown');
   readonly link = new ValueStore<CopyLink>('unknown');
@@ -180,6 +210,7 @@ export class AtlasRuntime {
   readonly #stops: (() => void)[] = [];
   /** Operations made here whose notice said they changed no row. */
   readonly #empty = new Set<string>();
+  readonly #captureListeners = new Set<(draft: CaptureDraft) => void>();
   #mark: SyncMark = 'unknown';
   #today: string | null = null;
   #starts = 0;
@@ -208,7 +239,11 @@ export class AtlasRuntime {
    */
   start(): () => void {
     this.#starts++;
-    if (this.#starts === 1) this.#listen();
+    if (this.#starts === 1) {
+      this.#listen();
+      void this.#sameDevice();
+      void this.forms.settle(async (opId) => (await this.read('listVisibleEvents', { opId, limit: 1 })).length > 0);
+    }
     let stopped = false;
     return () => {
       if (stopped) return;
@@ -233,6 +268,92 @@ export class AtlasRuntime {
    */
   async run<N extends OperationName>(name: N, input: OperationInput<N>, options: RunOptions = {}): Promise<RunOutcome<N>> {
     const opId = options.opId ?? ulid();
+    if (!ERASING.has(name)) return this.#run(name, input, options, opId);
+    let reach: Reach;
+    try {
+      reach = name === 'scrubThought' ? await this.#reachOf(input as OperationInput<'scrubThought'>) : REACHES_NOTHING;
+    } catch (thrown) {
+      // What it would erase could not be read, so no draft could be looked through: it is not sent.
+      return { ok: false, error: toFacadeError(thrown), opId, uncertain: false };
+    }
+    const stays = (): RunOutcome<N> => ({ ok: false, error: facadeError('draft_stays', DRAFT_STAYS), opId, uncertain: false });
+    const typed = reach.capture ? readCaptureDraft() : null;
+    if (typed !== null) {
+      if (!removeCaptureDraft()) return stays();
+      this.#tellCapture(NO_DRAFT);
+    }
+    const outcome = await this.forms.erasing(
+      () => this.#run(name, input, options, opId),
+      stays,
+      (key, draft) => reach.ids.has(key.slice(key.indexOf(' ') + 1)) || holdsAny(draft, reach.texts),
+    );
+    if (!outcome.ok && !outcome.uncertain) {
+      // Nothing was erased. What was typed meanwhile is newer than what was taken.
+      if (typed !== null && readCaptureDraft().text === '') {
+        writeCaptureDraft(typed);
+        this.#tellCapture(typed);
+      }
+      return outcome;
+    }
+    // Once more, for what was typed or put into a form while it was on its way.
+    await this.forms.dropErased(async (_, draft) => holdsAny(draft, reach.texts));
+    if (holdsErased(readCaptureDraft().text, reach.texts)) this.#dropCapture();
+    if (outcome.ok) await this.#dropErased();
+    return outcome;
+  }
+
+  /** Hears of the capture draft when it changed other than by typing: what it holds was erased, or nothing was erased and it is back. */
+  onCaptureDraft(listener: (draft: CaptureDraft) => void): () => void {
+    this.#captureListeners.add(listener);
+    return () => this.#captureListeners.delete(listener);
+  }
+
+  #tellCapture(draft: CaptureDraft): void {
+    for (const listener of [...this.#captureListeners]) listener(draft);
+  }
+
+  #dropCapture(): void {
+    removeCaptureDraft();
+    this.#tellCapture(NO_DRAFT);
+  }
+
+  /** What a scrub reaches among the drafts, asked before it is sent: afterwards the wordings are gone. */
+  async #reachOf({ thoughtId, also = [] }: OperationInput<'scrubThought'>): Promise<Reach> {
+    const events = await this.read('listVisibleEvents', { entity: 'thoughts', entityId: thoughtId, all: true });
+    const texts = [...new Set(events.flatMap(({ before, after }) => [before?.['text'], after?.['text']]).filter((text): text is string => typeof text === 'string'))];
+    const { text, opId } = readCaptureDraft();
+    return {
+      texts,
+      ids: new Set([thoughtId, ...also.flatMap((place) => ('listId' in place ? [place.listId, place.nodeId] : [place.id]))]),
+      capture: text !== '' && (holdsErased(text, texts) || (opId !== null && events.some((event) => event.opId === opId))),
+    };
+  }
+
+  /** What was typed on this device goes, from here and from its storage. */
+  #clearDrafts(): void {
+    this.forms.clear();
+    this.#dropCapture();
+  }
+
+  /**
+   * The drafts belong to the copy they were typed over. When this device is
+   * another one than they were kept for (its copy was removed and a new one
+   * made, or it was given another token), they go.
+   */
+  async #sameDevice(): Promise<void> {
+    try {
+      const here = (await this.read('listDevices')).find((device) => device.thisDevice)?.id;
+      if (here === undefined) return;
+      const kept = readDevicePreference(DRAFTS_OF);
+      if (kept === here) return;
+      if (kept !== null) this.#clearDrafts();
+      writeDevicePreference(DRAFTS_OF, here);
+    } catch {
+      // Asked again at the next start.
+    }
+  }
+
+  async #run<N extends OperationName>(name: N, input: OperationInput<N>, options: RunOptions, opId: string): Promise<RunOutcome<N>> {
     this.running.set(this.running.get() + 1);
     const offered = options.batchId === undefined && options.quiet !== true && !NEVER_OFFERED.has(name);
     const applied = (): void => {
@@ -301,8 +422,8 @@ export class AtlasRuntime {
     }
     const outcomes: RunOutcome[] = [];
     const inBatch = batchId;
-    const step: BatchStep = async (call) => {
-      const outcome = await this.runCall(call, { batchId: inBatch });
+    const step: BatchStep = async (call, opId) => {
+      const outcome = await this.runCall(call, { batchId: inBatch, ...(opId !== undefined ? { opId } : {}) });
       outcomes.push(outcome);
       return outcome;
     };
@@ -365,6 +486,11 @@ export class AtlasRuntime {
       const asked = this.#facade.host(name, ...input);
       const value = await (name === 'setServerUrl' ? asked : this.#bounded(asked));
       this.#heard(null);
+      if (name === 'replaceDeviceToken') {
+        this.#clearDrafts();
+        // The copy takes the new identity in its own time; the next start notes which it is.
+        writeDevicePreference(DRAFTS_OF, null);
+      }
       return value;
     } catch (thrown) {
       const error = toFacadeError(thrown);
@@ -397,6 +523,16 @@ export class AtlasRuntime {
           if (this.#empty.size > EMPTY_KEPT) this.#empty.delete(this.#empty.values().next().value ?? notice.opId);
         }
         this.reads.applyNotice(notice);
+        // Another device's scrub or emptied trash says to read everything again.
+        if (notice.everything && notice.opId === undefined) {
+          void this.#dropErased().then(() => {
+            if (notice.source !== 'snapshot') return;
+            // A fresh copy does not say what was erased before it, so nothing typed stays in the storage. What is
+            // being typed goes on in the page, and is written again at the next key.
+            writeDevicePreference(FORM_DRAFT, null);
+            removeCaptureDraft();
+          });
+        }
       }),
     );
     if (this.#channel?.onLink) {
@@ -415,6 +551,28 @@ export class AtlasRuntime {
     // Notices sent while nobody listened were not heard.
     if (this.#stoppedBefore) this.reads.refreshAll();
     this.#readState();
+  }
+
+  /** After an erasing change whose wordings are not known here: the drafts whose subject, or the text they were started from, is gone. */
+  async #dropErased(): Promise<void> {
+    const thoughtErased = async (thoughtId: string): Promise<boolean> => {
+      try {
+        return (await this.read('getThought', { thoughtId })).text === SCRUBBED_MARK;
+      } catch (error) {
+        return toFacadeError(error).code === 'not_found';
+      }
+    };
+    await this.forms.dropErased(async (key, draft) => {
+      const subject = formSubject(key);
+      if (subject === null) return false;
+      if (subject.kind === 'thought') return thoughtErased(subject.id);
+      const node = (await this.read('getNodes', { ids: [subject.id], includeTrashed: true }))[subject.id];
+      return node === undefined || erasedUnder(draft, node);
+    });
+    const { opId } = readCaptureDraft();
+    if (opId === null) return;
+    const [thoughtId] = await this.rowsWrittenBy(opId, 'thoughts').catch(() => []);
+    if (thoughtId !== undefined && (await thoughtErased(thoughtId).catch(() => false)) && readCaptureDraft().opId === opId) this.#dropCapture();
   }
 
   #unlisten(): void {

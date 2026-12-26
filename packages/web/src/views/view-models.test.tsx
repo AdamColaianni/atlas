@@ -8,7 +8,7 @@ import { facadeError } from '../facade/client.js';
 import { addDays } from '../format/dates.js';
 import { providers, renderView } from '../test/render.js';
 import { createSyncedWorld, createWorld, made, TODAY, type World } from '../test/world.js';
-import { ITEMS_MUST_MOVE } from './actions.js';
+import { actionResult, ITEMS_MUST_MOVE } from './actions.js';
 import { NEW_AREA_FORM, useAreaPage, useAreasView } from './areas.js';
 import { useByTypeView } from './by-type.js';
 import { useChangesWeek, weekRange } from './changes.js';
@@ -19,7 +19,7 @@ import { useLevelChange } from './levels.js';
 import { useListsView } from './lists.js';
 import { usePeopleView } from './people.js';
 import { periodFormProblem, usePeriodPage, usePeriodsView } from './periods.js';
-import { filterPicks, levelDestinations, linkCandidates, listCandidates, mergeCandidates, moveDestinations, useNodePicker } from './pickers.js';
+import { filterPicks, levelDestinations, linkCandidates, listCandidates, mergeCandidates, moveDestinations, moveTargets, useNodePicker } from './pickers.js';
 import { refusalText } from './refusals.js';
 import { useSearchView } from './search.js';
 import { useSettingsView } from './settings.js';
@@ -56,6 +56,72 @@ afterEach(() => {
 
 const titles = (rows: readonly { readonly title: string }[]): string[] => rows.map((row) => row.title);
 const node = async (nodeId: string) => (await world.facade.read('getNode', { nodeId })).node;
+
+// ----------------------------------------------- windows before a date, moves
+
+describe('a window before another thing\'s date', () => {
+  const windowOf = async (nodeId: string) => {
+    const { windowKind, relativeTo, relativeDays, effectiveStart, effectiveEnd, periodId } = await node(nodeId);
+    return { windowKind, relativeTo, relativeDays, effectiveStart, effectiveEnd, periodId };
+  };
+
+  it('is the one the operation gives, and the form names what it counts back from', async () => {
+    const { ids, runtime } = world;
+    // A birthday is no anchor, a yearly date only by the date stored, and what has passed is none.
+    made(await runtime.run('editNode', { nodeId: ids.items.maria, fields: { birthday: '1990-04-02' } }));
+    const passed = made(await runtime.run('createItem', { topicId: ids.topics.schedule, title: 'Founding day', itemType: 'date', fields: { date: addDays(TODAY, -40), repeats: 'yearly' } }));
+    const view = await renderView(runtime, () => useDetailView(ids.items.brake));
+    await view.until((data) => data.scheduling?.relative.anchors != null);
+    const anchors = view.data.scheduling!.relative.anchors!;
+    expect(anchors.map((one) => [one.title, one.kind])).toEqual([['Replace the rear tire', 'deadline'], ['Charity ride', 'date'], ['Spring concert', 'date']]);
+    expect(anchors.map((one) => one.id)).not.toContain(passed.id);
+
+    await view.act((actions) => actions.scheduleBefore(ids.items.brake, ids.items.charityRide, 5));
+    made(await runtime.run('setWindow', { nodeId: ids.items.mowerBlade, window: { kind: 'relative', nodeId: ids.items.charityRide, days: 5 } }));
+    expect(await windowOf(ids.items.brake)).toEqual(await windowOf(ids.items.mowerBlade));
+    expect((await windowOf(ids.items.brake)).windowKind).toBe('relative');
+    expect(view.data.scheduling).toMatchObject({ canClear: true, relative: { current: { days: 5, anchorId: ids.items.charityRide, label: '5 days before Charity ride', anchor: { title: 'Charity ride', date: { date: addDays(TODAY, 30) } } } } });
+    // Any row says the same, whatever screen it is on.
+    expect(view.data.row.window).toMatchObject({ label: '5 days before Charity ride', relative: { days: 5, title: 'Charity ride', date: { date: addDays(TODAY, 30) } } });
+
+    await view.act((actions) => actions.clearWindow(ids.items.brake));
+    expect(view.data.scheduling).toMatchObject({ canClear: false, relative: { current: null } });
+  });
+});
+
+describe('moving a topic to another area', () => {
+  it('keeps its items, their windows, and its privacy', async () => {
+    const { ids, runtime } = world;
+    made(await runtime.run('editNode', { nodeId: ids.topics.planting, privacy: 'none' }));
+    const kept = async () => {
+      const { topics } = await world.facade.read('getAreaTree', { areaId: (await node(ids.topics.planting)).areaId });
+      const { topic, items, archivedItems } = topics.find((one) => one.topic.id === ids.topics.planting)!;
+      return [topic, ...[...items, ...archivedItems].map((one) => one.node)].map((one) => [one.id, one.status, one.windowKind, one.effectiveStart, one.effectiveEnd, one.inheritedWindow, one.deadline, one.privacy, one.effectivePrivacy, one.archivedAt]);
+    };
+    const before = await kept();
+    expect(before.length).toBeGreaterThan(3);
+    const view = await renderView(runtime, () => useDetailView(ids.topics.planting));
+    expect(await view.act((actions) => actions.move(ids.topics.planting, ids.areas.choir))).toMatchObject({ ok: true });
+    expect((await node(ids.topics.planting)).areaId).toBe(ids.areas.choir);
+    expect(await kept()).toEqual(before);
+    // A topic is moved into an area and nothing else.
+    expect(await view.act((actions) => actions.move(ids.topics.planting, ids.topics.rides))).toMatchObject({ ok: false, error: { code: 'bad_parent' } });
+  });
+});
+
+describe('a project whose tasks are all done', () => {
+  it('is asked about once', async () => {
+    const { ids, runtime } = world;
+    const view = await renderView(runtime, () => useAreaPage(ids.areas.garden));
+    const offer = () => view.data.topics.find((topic) => topic.id === ids.topics.planting)?.finishOffer;
+    expect(offer()).toBe(false);
+    await view.act((actions) => actions.finish(ids.items.tomatoSeeds));
+    await view.act((actions) => actions.finish(ids.items.raisedBed));
+    expect(offer()).toBe(true);
+    await view.act((actions) => actions.keepProjectOpen(ids.topics.planting));
+    expect(offer()).toBe(false);
+  });
+});
 
 // ------------------------------------------------------------ 1. no steps
 
@@ -611,6 +677,57 @@ describe('acting on a selection', () => {
     expect((await world.facade.read('getList', { listId: list.id })).entries.map((entry) => entry.node.id)).toEqual(two);
     await undo();
     expect((await world.facade.read('listLists')).map((one) => one.title)).not.toContain('Brakes and wheels');
+  });
+
+  it('says how many of several went on Do next when it filled up, and which', async () => {
+    const { ids, runtime } = world;
+    const several = [ids.items.brake, ids.items.shears, ids.items.mowerBlade, ids.items.tomatoSeeds];
+    const { entries } = await runtime.read('getDoNext');
+    const view = await renderView(runtime, () => useDoNextView());
+    const limit = (value: number) => view.act(() => runtime.run('setSetting', { key: 'do_next_limit', value }));
+    await limit(entries.length + 1);
+    const one = await view.act((actions) => actions.addManyToDoNext(several));
+    expect(one).toMatchObject({ added: several.slice(0, 1), notAdded: several.slice(1), refused: 3 });
+    const said = (outcome: typeof one): string => {
+      const result = actionResult(outcome);
+      return result.ok ? '' : refusalText(result.error);
+    };
+    expect(said(one)).toBe('Do next is full. Finish or remove one first. The other 1 was changed.');
+    expect((await runtime.read('getDoNext')).entries.map((entry) => entry.node.id)).toContain(several[0]);
+    const none = await view.act((actions) => actions.addManyToDoNext(several.slice(1)));
+    expect(none).toMatchObject({ added: [], notAdded: several.slice(1) });
+    expect(said(none)).toBe('Do next is full. Finish or remove one first.');
+    await limit(20);
+    expect(await view.act((actions) => actions.addManyToDoNext(several.slice(1)))).toMatchObject({ ok: true, refused: 0, added: several.slice(1), notAdded: [] });
+  });
+
+  it('says why a date item cannot change its type, and keeps the fields of one that does', async () => {
+    const { ids, runtime } = world;
+    const on = made(await runtime.run('createItem', { topicId: ids.topics.maintenance, title: 'Spring tour', itemType: 'date', fields: { date: '2027-05-01' } }));
+    made(await runtime.run('setWindow', { nodeId: ids.items.brake, window: { kind: 'relative', nodeId: on.id, days: 5 } }));
+    const view = await renderView(runtime, () => useDetailView(on.id));
+    const refused = await view.act((actions) => actions.changeType(on.id, 'task'));
+    expect(refused.ok ? '' : refusalText(refused.error)).toBe('The window of "Fix the squeaky brake" counts back from the date of "Spring tour". Give it another window first.');
+    await view.act((actions) => actions.clearWindow(ids.items.brake));
+    await view.act((actions) => actions.changeType(on.id, 'task'));
+    expect(view.data.fields).toMatchObject([{ name: 'date', label: 'Date', input: 'date', text: '2027-05-01' }]);
+    expect(view.data.editable.fields).toHaveLength(1);
+  });
+
+  it('says which moves would let agents read what they cannot now', async () => {
+    const { ids, runtime } = world;
+    made(await runtime.run('editNode', { nodeId: ids.areas.bike, privacy: 'none' }));
+    const view = await renderView(runtime, () => useNodePicker());
+    const row = (id: string) => view.data.all.find((one) => one.id === id)!.row;
+    const exposing = (id: string) => titles(moveTargets(view.data, [row(id)]).filter((target) => target.exposes));
+    expect(moveTargets(view.data, [row(ids.topics.rides)]).map((target) => target.kind)).not.toContain('topic');
+    expect(exposing(ids.topics.rides)).toEqual(['Garden', 'Community choir', 'Recipes']);
+    // Within the private area nothing is exposed, and out of it everything is.
+    expect(exposing(ids.items.brake)).toEqual(titles(view.data.topics.filter((topic) => topic.parentId !== ids.areas.bike)));
+    expect(exposing(ids.items.shears)).toEqual([]);
+    // Its own privacy goes with it.
+    await view.act(() => runtime.run('editNode', { nodeId: ids.topics.rides, privacy: 'none' }));
+    expect(exposing(ids.topics.rides)).toEqual([]);
   });
 
   it('offers the rows a picker chooses among, cut to each use and filtered by name or address', async () => {

@@ -16,7 +16,7 @@ import { resolveAsPart } from './made-before.js';
 import { runOperation } from './operations.js';
 import { getAreaTree, getNode, getThought, listInbox, listTrashedThoughts, search } from './queries.js';
 import { applyForSync } from './sync-policy.js';
-import { emptyTrash } from './tree.js';
+import { editNode, emptyTrash } from './tree.js';
 
 const nodeCount = (f: ReturnType<typeof buildFixture>): number => Number(selectRow(f.db, `SELECT count(*) AS n FROM nodes`)?.['n']);
 
@@ -91,6 +91,24 @@ describe('resolve as same', () => {
     expect(getNode(f.db, again.node.id).links.outgoing.map((entry) => entry.target?.id)).toEqual([f.items.refreshVarnish]);
     expect(getNode(f.db, f.items.refreshVarnish).links.outgoing.map((entry) => entry.target?.id)).toEqual([again.node.id]);
     expect(ruleCode(() => doAgain(f.db, f.ctx, { nodeId: again.node.id }))).toBe('not_done');
+  });
+
+  test('"do it again" on a private item makes one that is as private, with its thought', () => {
+    const f = buildFixture();
+    const agent = { viewer: 'agent' as const };
+    editNode(f.db, f.ctx, { nodeId: f.items.refreshVarnish, privacy: 'none' });
+    editNode(f.db, f.ctx, { nodeId: f.topics.houseJobs, privacy: 'none' });
+    for (const nodeId of [f.items.refreshVarnish, f.items.plumber]) {
+      markDone(f.db, f.ctx, { nodeId });
+      const { thought } = captureThought(f.db, f.ctx, { text: 'once more', matchLimit: 0 });
+      const again = doAgain(f.db, f.ctx, { nodeId, thoughtId: thought.id });
+      expect(again.node.effectivePrivacy).toBe('none');
+      expect(ruleCode(() => getNode(f.db, again.node.id, agent))).toBe('not_found');
+      expect(ruleCode(() => getThought(f.db, thought.id, agent))).toBe('not_found');
+    }
+    // An open one stays open, and an agent may do it again.
+    markDone(f.db, f.ctx, { nodeId: f.items.readCues });
+    expect(doAgain(f.db, { actor: 'agent:claude', now: f.ctx.now }, { nodeId: f.items.readCues }).node).toMatchObject({ privacy: null, effectivePrivacy: 'any' });
   });
 
   test('a thought resolves only once', () => {

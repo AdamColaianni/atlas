@@ -39,7 +39,7 @@ data class DateFlag(
 )
 
 @Serializable
-data class TimelineDates(val flags: List<DateFlag>, val planned: List<Node>, val finished: List<Finishable>, val deadlines: List<Node>)
+data class TimelineDates(val from: String, val to: String, val flags: List<DateFlag>, val planned: List<Node>, val finished: List<Finishable>, val deadlines: List<Node>)
 
 @Serializable
 data class KeptList(val id: String, val kind: String, val periodId: String? = null)
@@ -65,17 +65,20 @@ data class PeriodEntry(val node: Finishable, val bucket: String, val progress: T
 data class PeriodContents(val entries: List<PeriodEntry>)
 
 @Serializable
-data class NamedArea(val id: String)
+data class NamedNode(val id: String)
+
+@Serializable
+data class SingleItemTopic(val topic: NamedNode)
 
 /** An area with more topics than Settings allows before it is worth a split. */
 @Serializable
-data class CrowdedArea(val area: NamedArea)
+data class CrowdedArea(val area: NamedNode)
 
 @Serializable
 data class RoutineCandidate(val node: Finishable)
 
 @Serializable
-data class Warnings(val routineCandidates: List<RoutineCandidate>, val crowdedAreas: List<CrowdedArea>)
+data class Warnings(val routineCandidates: List<RoutineCandidate>, val crowdedAreas: List<CrowdedArea>, val singleItemTopics: List<SingleItemTopic>)
 
 /** The past side goes two whole months back, as on the web. */
 internal fun historyFrom(today: String): LocalDate = LocalDate.parse(today).withDayOfMonth(1).minusMonths(2)
@@ -86,8 +89,15 @@ private const val LAST_DAY = "9999-12-31"
 object PlanQueries {
     fun timeline(today: String) = Query("getTimeline", buildJsonObject { put("from", historyFrom(today).toString()); put("to", LAST_DAY) }, TimelineDates.serializer())
 
-    /** Every deadline and every date item's date from a day on, oldest first. */
-    fun flagsFrom(day: LocalDate) = Query("timelineFlags", buildJsonObject { put("from", day.toString()); put("to", LAST_DAY) }, ListSerializer(DateFlag.serializer()))
+    /** The same initial range as Linux. Keep the open-ended agenda separate so
+     * loading earlier history cannot move the next yearly dates. */
+    fun range(start: LocalDate, end: LocalDate = start.plusMonths(11).minusDays(1)) =
+        Query("getTimeline", buildJsonObject {
+            put("from", start.toString())
+            put("to", end.toString())
+        }, TimelineDates.serializer())
+    val openTasks = Query("listByType", buildJsonObject { put("itemType", "task"); put("includeDone", false) }, ListSerializer(Node.serializer()))
+
     val slipped = Query("listSlipped", null, ListSerializer(Node.serializer()))
     val nextOrder = Query("getDoNext", null, NextOrder.serializer())
     val lists = Query("listLists", buildJsonObject { put("includeArchived", true) }, ListSerializer(KeptList.serializer()))

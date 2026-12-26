@@ -34,20 +34,20 @@ The field **Capture a thought…** is at the top of the screen in both apps. Typ
 - **On Linux,** `c` jumps to the field from any screen.
 - **On Android,** the pencil button at the bottom right puts the keyboard in the field. The home-screen widget, also named "Capture a thought", opens the app there. So does sharing text from another app to Atlas: the shared text goes into the field, after anything you had typed.
 
-Nothing is stored until you answer the question that follows. If you close it, what you typed stays in the field. On Android it stays there even if the app is killed.
+Nothing is stored until you answer the question that follows. If you close it, what you typed stays in the field, also after the app was closed.
 
 Atlas then looks for things you already have and asks **Is this the same thing?** With no match, it only asks where the thought goes. Each match says why it was found: the same wording, a close spelling, shared words, or your shorthand. Finished and archived things are matched too.
 
-| Linux | Android | What it does |
-|---|---|---|
-| Same | Same | Counts a repeat of that item and files the thought with it. Nothing new is made. If the item was finished, Atlas asks whether to do it again. |
-| Part of it | Add to notes | Adds your words to that item's notes. |
-| Related | Link as new | Makes a new item in the same topic and links the two. |
-| Do it again | Do it again | Shown on a finished match. Makes a new occurrence, linked to the finished one. |
-| | Put in this area, Put in this topic | Shown when the match is an area or a topic. Fills in the place below. **Place as new** then saves it. |
-| Place as new | Place as new | Makes a new item in the area, topic, and type shown. You can pick others, or make a new area or topic there. |
-| Decide later in Inbox | Decide later in Inbox | Stores the thought in the Inbox with no other answer. |
-| Cancel | Cancel | Closes the question. The text stays in the field. |
+| Answer | What it does |
+|---|---|
+| Same | Counts a repeat of that item and files the thought with it. Nothing new is made. If the item was finished, Atlas asks whether to do it again. |
+| Add to notes | Adds your words to that item's notes. |
+| Link as new | Makes a new item in the same topic and links the two. |
+| Do it again | Shown on a finished match. Makes a new occurrence, linked to the finished one. |
+| Put in this area, Put in this topic | Shown in place of those when the match is an area or a topic. Fills in the place below. **Place as new** then saves it. |
+| Place as new | Makes a new item in the area, topic, and type shown. You can pick others, or make a new area or topic there. |
+| Decide later in Inbox | Stores the thought in the Inbox with no other answer. |
+| Cancel | Closes the question. The text stays in the field. |
 
 One text can have up to 100,000 characters.
 
@@ -69,9 +69,9 @@ Everything lives in at most three levels:
 
 - **Order** is set by hand: **Reorder** in both apps, or by dragging on an area's page and in the Tree on Linux.
 - **Change level** when something outgrows its place: an item can become a topic, a topic can become an area, and back again. History, dates, and links follow it.
-- **Move** puts an item in another topic. **Merge** joins two things that turned out to be the same: the one you choose keeps its name and place and receives the thoughts, notes, counts, and list entries of the other.
+- **Move** puts an item in another topic, or a topic in another area, with everything in it. **Merge** joins two things that turned out to be the same: the one you choose keeps its name and place and receives the thoughts, notes, counts, and list entries of the other.
 - **Select** works on several items at once: schedule, move, make a list, archive, or delete them.
-- **Change type** on an existing item is in the Android app. Agents can do it too. The Linux app sets the type only when a thought is placed.
+- **Change type** turns an item into another type, an idea into a task, say.
 - **Links** go to another item, a web address, or a folder.
 - **Routines** recur daily, weekly, every two weeks, or monthly. **Done today** logs one and never finishes it. A task done again three times is offered as a routine.
 
@@ -81,7 +81,7 @@ Everything lives in at most three levels:
 
 An item or a project can have two dates, and they mean different things:
 
-- A **window** is when you plan to get to it: this week, next week, one of the next four months, a single date, a period, or **Someday**. In the Android app it can also be a number of days before another item's date, and then it moves with that date.
+- A **window** is when you plan to get to it: this week, next week, one of the next four months, a single date, a period, or **Someday**. It can also be a number of days before another item's date, and then it moves with that date.
 - A **deadline** is the fixed day something is due. One that has passed is shown as **Overdue** until you handle it.
 
 A **period** is a span you name yourself, such as "Autumn tour", with a start and an end date. Every period has a list of its own. Changing its dates moves everything scheduled to it. Make one with **New period** in the scheduling form, or under **Manage periods** on the Timeline.
@@ -107,9 +107,9 @@ When a period ends with two or more things left, **Carry all to…** moves them 
 - **Window open now**: what you planned for about now.
 - **Keeps coming back**: unscheduled things you have typed again three times or more.
 
-An overdue group comes first when there is one. You can also add any task from its panel. An entry whose window has not opened yet is marked "Pulled forward". An entry stays until it is finished, archived, or taken off. The Android app can reorder the list.
+An overdue group comes first when there is one. You can also add any task from its panel. An entry whose window has not opened yet is marked "Pulled forward". An entry stays until it is finished, archived, or taken off. You can put the entries in your own order.
 
-Ticking a thing anywhere finishes it everywhere. When the last open task of a project is done, the Android app asks whether the project is finished.
+Ticking a thing anywhere finishes it everywhere. When all tasks of a project are done, its area's page asks once, on each device, whether the project is finished.
 
 ### The Timeline
 
@@ -161,6 +161,7 @@ Nothing else deletes a thought. Emptying the trash and erasing also remove the b
 | Server address, Device token | For this device. See [Connecting the apps](#connecting-the-apps). |
 | Agent tools | Linux only. Whether they run, and **Copy local secret**. |
 | Theme | For this device. |
+| Open the new item after placing a thought | For this device. On at first on Linux, and off on Android. |
 | Do next limit, Open timeline, Time zone | The same on every device. **Open timeline** is around today or where you left it. **Time zone** decides what "today" is. |
 | Shorthand | In both apps, use Settings to add, change, or delete short words and what they stand for. |
 | Devices | Every device and when the server last heard from it: a few minutes old at most while the app is connected, and from the last connection while it is offline. See [List devices](#list-devices). |

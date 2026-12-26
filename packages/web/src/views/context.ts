@@ -10,8 +10,9 @@ import type { RowContext } from './shapes.js';
  * What every row needs besides its node: the user's time zone and today
  * (from the settings), the periods by id (for a window's name), and what is
  * on Do next (for the badge). Three reads, shared by every view on screen.
- * A fourth, the areas, only names what a row is private through: no view
- * waits for it, and the lock says less until it is in.
+ * Two more only name things: the areas, what a row is private through, and
+ * the anchors, what a window counts back from. No view waits for them, and
+ * the lock and the window say less until they are in.
  */
 export interface RowContextState {
   /** Null until the three reads are in. */
@@ -25,6 +26,7 @@ export function useRowContext(): RowContextState {
   const periods = useRead('listPeriods', { includeArchived: true });
   const doNext = useRead('getDoNext');
   const areas = useRead('listAreas');
+  const anchors = useRead('listWindowAnchors', { inUse: true });
   const context = useMemo((): RowContext | null => {
     if (settings.data === undefined || periods.data === undefined || doNext.data === undefined) return null;
     return {
@@ -32,7 +34,8 @@ export function useRowContext(): RowContextState {
       periods: new Map<string, Period>(periods.data.map((period) => [period.id, period])),
       doNext: new Map(doNext.data.entries.map(({ entry }) => [entry.nodeId, entry.note === PULLED_FORWARD ? PULLED_FORWARD : null])),
       privateAreas: areas.data === undefined ? null : new Set(areas.data.filter(({ area }) => area.privacy === 'none').map(({ area }) => area.id)),
+      anchors: anchors.data === undefined ? null : new Map(anchors.data.map(({ node, date }) => [node.id, { title: node.title, date }])),
     };
-  }, [settings.data, periods.data, doNext.data, areas.data]);
+  }, [settings.data, periods.data, doNext.data, areas.data, anchors.data]);
   return useMemo(() => ({ context, reads: [settings, periods, doNext] }), [context, settings, periods, doNext]);
 }

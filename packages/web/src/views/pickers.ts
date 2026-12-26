@@ -1,4 +1,4 @@
-import type { NodeKind } from '@atlas/core/browser';
+import type { NodeKind, NodeView } from '@atlas/core/browser';
 import { useMemo } from 'react';
 import { useRead, useReadMany } from '../data/hooks.js';
 import { useRowContext } from './context.js';
@@ -102,6 +102,32 @@ export function filterPicks<T extends Pick<PickRow, 'title' | 'kindLabel' | 'add
 /** Where items can move: every current topic, without the one all of them are in already. */
 export function moveDestinations(data: PickerData, moving: readonly { readonly parentId: string | null }[]): PickRow[] {
   return data.topics.filter((topic) => moving.some((item) => item.parentId !== topic.id));
+}
+
+export interface MoveTarget extends PickRow {
+  /**
+   * Moving there makes something readable by AI agents that is not now: the
+   * node is private only through where it is, and the destination is open. For
+   * a topic that is everything in it that is not private by itself: items,
+   * thoughts, and history. Say so before the move is confirmed.
+   */
+  readonly exposes: boolean;
+}
+
+/** Whether a node would become readable by agents under this destination. Its own privacy goes with it; what it inherits does not. */
+export function moveExposes(moving: Pick<NodeView, 'privacy' | 'effectivePrivacy'>, destination: Pick<NodeView, 'effectivePrivacy'>): boolean {
+  return moving.effectivePrivacy === 'none' && moving.privacy !== 'none' && destination.effectivePrivacy !== 'none';
+}
+
+/**
+ * Where these can move, each with what the move would expose: areas for
+ * topics, topics for items, without the one all of them are in already.
+ */
+export function moveTargets(data: PickerData, moving: readonly NodeRow[]): MoveTarget[] {
+  const places = moving[0]?.kind === 'topic' ? data.areas : data.topics;
+  return places
+    .filter((place) => moving.some((row) => row.node.parentId !== place.id))
+    .map((place) => ({ ...place, exposes: moving.some((row) => moveExposes(row.node, place.row.node)) }));
 }
 
 /** What a node can be merged with: the others of its own kind. Whichever of the two is kept is the survivor (`actions.merge(loserId, survivorId)`). */

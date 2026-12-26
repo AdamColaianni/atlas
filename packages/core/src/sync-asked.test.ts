@@ -207,7 +207,7 @@ const CASES: Decided = {
     not: [
       (f) => ({ itemId: f.items.refreshVarnish, itemType: 'idea' }),
       (f) => ({ itemId: f.items.lampfest, itemType: 'date', fields: { date: '2025-08-02' } }),
-      (f) => ({ itemId: f.items.lampfest, itemType: 'date', fields: {} }),
+      (f) => ({ itemId: f.items.lampfest, itemType: 'date', fields: { date: null } }),
     ],
   },
   promoteItem: {

@@ -22,6 +22,7 @@ internal sealed class ListSheet(atlas: Atlas, val done: (() -> Unit)? = null) {
         val before = ListDraft(list?.title.orEmpty(), list?.areaId, BY_HAND, chosen.orEmpty().toSet())
 
         /** What was filled in when it was sent, or when the form was closed. */
+        val review = forms.review(key, if (list != null) before.values() else emptyMap())
         var draft: ListDraft? = forms.of(key)?.let { kept -> (before.values() + kept.values).draft(before) }
 
         init {
@@ -29,7 +30,7 @@ internal sealed class ListSheet(atlas: Atlas, val done: (() -> Unit)? = null) {
         }
 
         /** Each key and each pick. */
-        fun typing(now: ListDraft) = forms.keep(key) { it.copy(values = typedIn(before.values(), now.values(), it.sent)) }
+        fun typing(now: ListDraft) = forms.keep(key, before.values()) { it.copy(values = typedIn(before.values(), now.values(), it.sent)) }
     }
 
     class Add(atlas: Atlas, val list: ListReads.Saved, var picked: Set<String> = emptySet()) : ListSheet(atlas)
@@ -37,7 +38,7 @@ internal sealed class ListSheet(atlas: Atlas, val done: (() -> Unit)? = null) {
     class Schedule(atlas: Atlas, val nodes: List<Node>, done: (() -> Unit)? = null) : ListSheet(atlas, done)
 }
 
-private const val LIST_PLACE = "place"
+internal const val LIST_PLACE = "place"
 private const val LIST_MODE = "mode"
 private const val LIST_PICKED = "picked"
 
@@ -104,6 +105,7 @@ internal fun ListsAdapter.cancel(one: ListSheet.Edit) {
 
 /** Makes the list and opens it, or gives one its new name and place. One made from a selection elsewhere is not opened: the screen stays. */
 internal fun ListsAdapter.save(on: ListSheet.Edit, filled: ListDraft) {
+    if (on.review?.ready == false) return
     on.form.go {
         on.draft = filled
         on.problem = null
@@ -111,7 +113,7 @@ internal fun ListsAdapter.save(on: ListSheet.Edit, filled: ListDraft) {
         val sent = forms.of(on.key)?.sent.orEmpty()
         val changed = if (on.list == null) emptySet() else changesOf(on.list, filled) + sent
         val (name, input) = (if (on.list != null) changeOf(on.list, filled, changed) else newOf(filled)) ?: return@go cancel(on)
-        fun keep(problem: String?) = forms.keep(on.key) { it.copy(values = typedIn(on.before.values(), filled.values(), changed), sent = changed, problem = problem) }
+        fun keep(problem: String?) = forms.keep(on.key, on.before.values()) { it.copy(values = typedIn(on.before.values(), filled.values(), changed), sent = changed, problem = problem) }
         keep(null)
         when (val outcome = if (on.list != null) atlas.run(name, input) else forms.making(on.key, filled.values()) { atlas.run(name, input, it) }) {
             is Outcome.Failed -> {
@@ -199,7 +201,8 @@ internal fun ListSheets(lists: ListsAdapter) {
                 lists.open(ListPlace.Person(picked.first()))
             }
             is ListSheet.Move -> {
-                val topics = from.topics.filter { topic -> sheet.nodes.any { it.topicId != topic.id } }.map(::entry)
+                val hidden = sheet.nodes.any { it.hiddenByParent }
+                val topics = from.topics.filter { topic -> sheet.nodes.any { it.topicId != topic.id } }.map { entry(it).destination(hidden) }
                 ChooseSheet(ChooseState("Move to a topic", "Move", topics, picked = sheet.picked, problem = sheet.problem ?: from.problem), close) { lists.move(sheet, it) }
             }
             is ListSheet.Add -> {
@@ -223,7 +226,7 @@ internal fun ListSheets(lists: ListsAdapter) {
                         fromSelection = sheet.chosen != null,
                         editing = list != null,
                         problem = sheet.problem ?: from.problem,
-                        onDraft = sheet::typing,
+                        review = sheet.review, onDraft = sheet::typing,
                     ),
                     close,
                     { lists.save(sheet, it) },

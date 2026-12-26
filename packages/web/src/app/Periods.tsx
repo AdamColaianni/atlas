@@ -5,7 +5,10 @@ import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { PeriodEditor } from './ItemDialogs.js';
 import { Entries, useRowKeys } from './Rows.js';
+import { useWork } from './Work.js';
+
 function Manage() {
+  useRowKeys();
   const view = usePeriodsView(),
     { data } = view,
     restore = useAction(),
@@ -68,18 +71,19 @@ function Manage() {
 function Period({ id }: { id: string }) {
   const view = usePeriodPage(id),
     { data, actions } = view;
+  const work = useWork(data ? [...data.left, ...data.finished, ...data.kept] : [], actions);
   return (
     <>
       <ReadStatus view={view} label="period" />
       {data && (
         <>
-          <h1>{data.period.title}</h1>
+          <div className="head"><h1>{data.period.title}</h1>{work.bar}</div>
           <p className="lede">
             {data.period.range} · {data.period.statusLabel}
           </p>
-          <Entries title="Left to do" actions={actions} rows={data.left} empty="Nothing left to do." />
-          <Entries title="Finished" actions={actions} rows={data.finished} when empty="Nothing finished yet." />
-          {!!data.kept.length && <Entries title="Lines kept as written" actions={actions} rows={data.kept} />}
+          <Entries title="Left to do" actions={actions} selection={work.selection} rows={data.left} empty="Nothing left to do." />
+          <Entries title="Finished" actions={actions} selection={work.selection} rows={data.finished} when empty="Nothing finished yet." />
+          {!!data.kept.length && <Entries title="Lines kept as written" actions={actions} selection={work.selection} rows={data.kept} />}
         </>
       )}
     </>
@@ -87,13 +91,12 @@ function Period({ id }: { id: string }) {
 }
 export default function Periods() {
   const { route } = useNavigation();
-  useRowKeys();
   return (
     <div className="book">
       <div className="crumb">
         <Link to={{ name: 'timeline' }}>Timeline</Link> › Periods
       </div>
-      {route.name === 'periods' && route.periodId ? <Period id={route.periodId} /> : <Manage />}
+      {route.name === 'periods' && route.periodId ? <Period key={route.periodId} id={route.periodId} /> : <Manage />}
     </div>
   );
 }

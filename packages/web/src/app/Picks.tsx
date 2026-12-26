@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { filterPicks, type PickRow } from '../index.js';
 import { RowMarks } from '../ui/controls.js';
+
+export function MoveWarning({ destination }: { destination: PickRow }) {
+  return 'exposes' in destination && destination.exposes === true
+    ? <span className="meta action">Agents will be able to read this.</span>
+    : null;
+}
+
 export function Picks({
   choices,
   chosen,
@@ -39,6 +46,7 @@ export function Picks({
               <span className="meta">
                 {p.kindLabel} · {p.address}
               </span>
+              <MoveWarning destination={p} />
             </span>
           </label>
         ))}

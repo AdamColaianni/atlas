@@ -1,10 +1,23 @@
-import { Link, useTreeView, useNavigation, useCommand } from '../index.js';
+import { Link, useTreeView, useNavigation, useCommand, type TreeAreaRow, type TreeActions } from '../index.js';
 import { RowLock } from '../ui/controls.js';
 import { ReadStatus } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { AreasHeader } from './AreasHeader.js';
 import { Entry } from './Rows.js';
 import { useWork, useDrag, OrderRows } from './Work.js';
+
+function Areas({ rows, actions, order }: { rows: readonly TreeAreaRow[]; actions: TreeActions; order: boolean }) {
+  const drag = useDrag();
+  const link = (area: TreeAreaRow) => (
+    <Link key={area.id} className={area.chosen ? 'r on' : 'r'} data-cursor="" to={area.choose}>
+      <RowLock row={area} />
+      {area.title}
+      <span>{area.topics}</span>
+    </Link>
+  );
+  return order ? <OrderRows rows={rows} actions={actions} drag={drag} link={link} /> : rows.map(link);
+}
+
 export default function Tree({ phone }: { phone: boolean }) {
   const { route, navigate } = useNavigation(),
     view = useTreeView(route.name === 'tree' ? route : {}),
@@ -32,7 +45,7 @@ export default function Tree({ phone }: { phone: boolean }) {
   const order = work.mode === 'order';
   return (
     <>
-      <AreasHeader page="tree" view={view} reorder={data && (!phone || data.depth > 0) && work.bar} />
+      <AreasHeader page="tree" view={view} reorder={data && work.bar} />
       <ReadStatus view={view} label="tree" />
       {data && (
         <>
@@ -61,13 +74,7 @@ export default function Tree({ phone }: { phone: boolean }) {
               {(['current', 'reference', 'archived'] as const).map((group) => (
                 <div key={group}>
                   <div className="sep">{group === 'archived' ? 'archive' : group}</div>
-                  {data.areas[group].map((a) => (
-                    <Link key={a.id} className={a.chosen ? 'r on' : 'r'} data-cursor="" to={a.choose}>
-                      <RowLock row={a} />
-                      {a.title}
-                      <span>{a.topics}</span>
-                    </Link>
-                  ))}
+                  <Areas rows={data.areas[group]} actions={actions} order={order} />
                 </div>
               ))}
             </div>

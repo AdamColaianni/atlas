@@ -1,17 +1,18 @@
-import type { Attachment, ItemType, LinkKind, NodeDetail, NodeLinks, NodeView, Period, WindowInput } from '@atlas/core/browser';
+import { anchorDateOf, type Attachment, type ItemType, type LinkKind, type NodeDetail, type NodeLinks, type NodeView, type Period, type WindowAnchor, type WindowInput } from '@atlas/core/browser';
 import { useMemo, useRef } from 'react';
 import { ITEM_TYPES, RHYTHMS, YEARLY, type Rhythm } from '../core-values.js';
 import { useDeviceIdSet } from '../data/device.js';
 import { SKIP, useRead, useRun } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
-import { addDays, addMonths, monthBounds, monthOf, weekStart, type InstantValue } from '../format/dates.js';
+import { addDays, addMonths, monthBounds, monthOf, weekStart, type DateValue, type InstantValue } from '../format/dates.js';
 import type { Route } from '../routing/routes.js';
-import { actionResult, useNodeActions, type ActionResult, type NodeActions } from './actions.js';
+import { actionResult, useNodeActions, type ActionResult, type MakeOptions, type NodeActions } from './actions.js';
 import { useRowContext } from './context.js';
 import {
   DEFAULT_RHYTHM,
   LEVEL_FIELDS,
   RHYTHM_LABELS,
+  beforeLabel,
   historyOf,
   privacyOf,
   rowOf,
@@ -80,6 +81,42 @@ export interface WindowChoice {
   readonly current: boolean;
 }
 
+/** A thing whose date a window can count back from: "5 days before Trip". */
+export interface AnchorChoice {
+  readonly id: string;
+  readonly title: string;
+  readonly date: DateValue;
+  /** `next-due`: a routine's next due date. `deadline`: any other deadline. `date`: a date item's own date. */
+  readonly kind: 'deadline' | 'next-due' | 'date';
+  /** "Deadline Mar 10", "Next due Mar 10", or "Mar 10": what a row says of the date, before `row.homeLabel`. */
+  readonly dateLabel: string;
+  /** For its lock, its address, and whether it comes round every year (`row.dated.yearly`). */
+  readonly row: NodeRow;
+}
+
+/** A window that counts back from another thing's date, and moves with it. Set with `actions.scheduleBefore`, cleared like any other window. */
+export interface RelativeScheduling {
+  /** What it can count back from, soonest first, without the thing itself (core's `listWindowAnchors`, the same on both apps). Null while they are read, or when they cannot be. */
+  readonly anchors: readonly AnchorChoice[] | null;
+  /** The window the thing has now, when it is such a one. `anchor` is null when what it counts back from cannot be read; it need not be among `anchors` (its date may have passed). */
+  readonly current: { readonly days: number; readonly anchorId: string | null; /** "5 days before Trip". */ readonly label: string; readonly anchor: AnchorChoice | null } | null;
+}
+
+/** The most days before a date a window can start, core's own limit. */
+export const MOST_DAYS_BEFORE = 3660;
+
+/** The number of days as typed, or null when it is not a whole number from 1 to 3,660. */
+export function daysBefore(text: string): number | null {
+  const typed = text.trim();
+  const days = /^\d+$/.test(typed) ? Number(typed) : 0;
+  return days >= 1 && days <= MOST_DAYS_BEFORE ? days : null;
+}
+
+/** What is wrong with the days as typed, for the field, or null. Nothing typed is nothing wrong. */
+export function daysBeforeProblem(text: string): string | null {
+  return text.trim() === '' || daysBefore(text) !== null ? null : 'Enter 1 to 3,660 days.';
+}
+
 /**
  * Everything the "When will you get to it?" form shows. A window and a
  * single date replace one another; the deadline is separate and can stand
@@ -93,6 +130,10 @@ export interface SchedulingData {
   /** It has a window of its own, so Clear is offered (`actions.schedule` with null). */
   readonly canClear: boolean;
   readonly deadline: DeadlineValue | null;
+  /** "Before an item's date…". */
+  readonly relative: RelativeScheduling;
+  /** Its own window reaches outside its project topic's: the topic and its dates, for the warning. Null when it does not. */
+  readonly outsideTopic: { readonly title: string; /** "Mar 1 – May 30". */ readonly range: string } | null;
 }
 
 /** How many months ahead are offered, after this one. */
@@ -142,9 +183,42 @@ export function windowChoices(today: string, periods: Iterable<Period>, node: No
   ];
 }
 
+function anchorChoice(node: NodeView, date: string, context: RowContext): AnchorChoice {
+  const value = context.format.date(date);
+  const kind = node.deadline === null ? 'date' : node.itemType === 'routine' ? 'next-due' : 'deadline';
+  return { id: node.id, title: node.title, date: value, kind, dateLabel: kind === 'date' ? value.label : `${kind === 'deadline' ? 'Deadline' : 'Next due'} ${value.label}`, row: rowOf(node, context) };
+}
+
+/** What the form reads besides its node. */
+export interface SchedulingReads {
+  readonly anchors: readonly WindowAnchor[] | undefined;
+  /** The node its window counts back from now, when it can be seen. */
+  readonly anchor: NodeView | null;
+  /** The project topic it is in, for `outsideTopic`. */
+  readonly topic?: NodeView | undefined;
+}
+
 /** The scheduling form's data for one node. */
-export function schedulingOf(node: NodeView, context: RowContext): SchedulingData {
+export function schedulingOf(node: NodeView, context: RowContext, { anchors, anchor, topic }: SchedulingReads): SchedulingData {
+  const days = node.windowKind === 'relative' ? node.relativeDays : null;
+  const anchorDate = anchor === null ? null : anchorDateOf(anchor);
   return {
+    relative: {
+      anchors: anchors === undefined ? null : anchors.filter((one) => one.node.id !== node.id).map((one) => anchorChoice(one.node, one.date, context)),
+      current:
+        days === null
+          ? null
+          : {
+              days,
+              anchorId: anchor?.id ?? node.relativeTo,
+              label: beforeLabel(days, anchor?.title),
+              anchor: anchor === null || anchorDate === null ? null : anchorChoice(anchor, anchorDate, context),
+            },
+    },
+    outsideTopic:
+      node.windowOutsideTopic && topic !== undefined && topic.effectiveStart !== null && topic.effectiveEnd !== null
+        ? { title: topic.title, range: context.format.range(topic.effectiveStart, topic.effectiveEnd) }
+        : null,
     choices: windowChoices(context.format.today, context.periods.values(), node, context),
     singleDate: node.windowKind === 'day' ? node.windowStart : null,
     canClear: node.windowKind !== null,
@@ -200,9 +274,12 @@ export const TYPE_FIELDS: Readonly<Partial<Record<ItemType, readonly FieldDefini
   ],
 };
 
-/** Whether a field has a control of its own, and is left out of the plain list: a rhythm, and the yearly repeat of a date item. */
+/** Every type's fields by name. A name means the same in every type that has it. */
+const FIELD_BY_NAME: ReadonlyMap<string, FieldDefinition> = new Map(Object.values(TYPE_FIELDS).flatMap((fields) => fields.map((field) => [field.name, field] as const)));
+
+/** Whether a field has a control of its own, and is left out of the plain list: a routine's rhythm, and the yearly repeat of a date item. Kept from an earlier type, they are fields like any other. */
 const hasOwnControl = (name: string, node: Pick<NodeView, 'itemType' | 'fields'>): boolean =>
-  (name === 'rhythm' && node.itemType !== null) || (name === 'repeats' && node.itemType === 'date' && node.fields[name] === YEARLY);
+  (name === 'rhythm' && node.itemType === 'routine') || (name === 'repeats' && node.itemType === 'date' && node.fields[name] === YEARLY);
 
 export interface FieldRow extends FieldDefinition {
   /** The value as stored. */
@@ -256,7 +333,8 @@ export interface DetailData {
   /**
    * What "Edit details" edits together: the name, the notes, and the fields
    * (`actions.editDetails`). An item offers every field of its type, set or
-   * not. A topic or an area has no type, so it offers the fields it kept from
+   * not, and those it kept from an earlier type. A topic or an area has no
+   * type, so it offers the fields it kept from
    * when it was an item, under the labels that type gives them; one that is
    * cleared (sent as null) is gone.
    */
@@ -336,9 +414,9 @@ export interface DetailActions extends NodeActions {
   readonly thought: ThoughtActions;
   addLink(fromNode: string, toKind: LinkKind, toRef: string, label?: string): Promise<RunOutcome<'addLink'>>;
   /** A link to a web address. */
-  addUrl(fromNode: string, url: string, label?: string): Promise<RunOutcome<'addLink'>>;
+  addUrl(fromNode: string, url: string, label?: string, options?: MakeOptions): Promise<RunOutcome<'addLink'>>;
   /** A link to a folder on this machine, by its absolute path. */
-  addFolder(fromNode: string, path: string, label?: string): Promise<RunOutcome<'addLink'>>;
+  addFolder(fromNode: string, path: string, label?: string, options?: MakeOptions): Promise<RunOutcome<'addLink'>>;
   /** Links two items as related: each shows the other. */
   linkRelated(nodeId: string, otherId: string): Promise<RunOutcome<'linkRelated'>>;
   /** Removes one link by its id, and nothing else. */
@@ -374,7 +452,8 @@ function fieldRow(definition: FieldDefinition, value: unknown, context: RowConte
 /**
  * The type's fields in the type's order, then whatever else is stored. `all`:
  * fields with no value too. A topic that was an item keeps the fields its
- * type had; they go by that type's labels.
+ * type had, and so does an item whose type was changed; they go by the
+ * labels that type gives them.
  */
 export function fieldRows(node: Pick<NodeView, 'itemType' | 'fields'>, context: RowContext, all: boolean): FieldRow[] {
   const type = node.itemType ?? node.fields['promotedFromType'];
@@ -382,7 +461,7 @@ export function fieldRows(node: Pick<NodeView, 'itemType' | 'fields'>, context: 
   const names = new Set(defined.map((one) => one.name));
   const extra = Object.keys(node.fields)
     .filter((name) => !names.has(name) && !INTERNAL_FIELDS.has(name) && !hasOwnControl(name, node))
-    .map((name): FieldDefinition => ({ name, label: name, input: 'text' }));
+    .map((name): FieldDefinition => FIELD_BY_NAME.get(name) ?? { name, label: name, input: 'text' });
   return [...defined, ...extra].map((definition) => fieldRow(definition, node.fields[definition.name], context)).filter((row) => all || row.text !== '');
 }
 
@@ -436,6 +515,7 @@ export function useDetailView(nodeId: string | null): DetailView {
   const ancestorIds = useMemo(() => (node === undefined ? [] : [node.areaId, ...(node.topicId === null ? [] : [node.topicId])].filter((id) => id !== node.id)), [node]);
   const ancestors = useRead('getNodes', ancestorIds.length === 0 ? SKIP : { ids: ancestorIds, includeTrashed: true });
   const people = useRead('listByType', nodeId === null ? SKIP : { itemType: 'person' });
+  const anchors = useRead('listWindowAnchors', nodeId === null ? SKIP : undefined);
   const warnings = useRead('getWarnings', nodeId === null ? SKIP : undefined);
   const declined = useDeviceIdSet(DECLINED_ROUTINES);
   const nodeActions = useNodeActions();
@@ -453,8 +533,8 @@ export function useDetailView(nodeId: string | null): DetailView {
       ...nodeActions,
       thought,
       addLink: (fromNode, toKind, toRef, label) => run('addLink', { fromNode, toKind, toRef, ...(label !== undefined && label !== '' ? { label } : {}) }),
-      addUrl: (fromNode, url, label) => run('addLink', { fromNode, toKind: 'url', toRef: url, ...(label !== undefined && label !== '' ? { label } : {}) }),
-      addFolder: (fromNode, path, label) => run('addLink', { fromNode, toKind: 'folder', toRef: path, ...(label !== undefined && label !== '' ? { label } : {}) }),
+      addUrl: (fromNode, url, label, options) => run('addLink', { fromNode, toKind: 'url', toRef: url, ...(label !== undefined && label !== '' ? { label } : {}) }, options),
+      addFolder: (fromNode, path, label, options) => run('addLink', { fromNode, toKind: 'folder', toRef: path, ...(label !== undefined && label !== '' ? { label } : {}) }, options),
       linkRelated: (id, otherId) => run('linkRelated', { nodeId: id, otherId }),
       removeLink: (linkId) => run('removeLink', { linkId }),
       unlink: async (linkId) => {
@@ -496,7 +576,7 @@ export function useDetailView(nodeId: string | null): DetailView {
         const above = Object.values(ancestors.data ?? {});
         const archivedAbove = above.filter((one) => one.archivedAt !== null);
         const archivedBy = row.flags.archived && !row.flags.archivedItself ? (archivedAbove.find((one) => one.kind === 'topic') ?? archivedAbove[0]) : undefined;
-        const scheduling = row.done ? null : schedulingOf(view.node, context);
+        const scheduling = row.done ? null : schedulingOf(view.node, context, { anchors: anchors.data, anchor: view.anchor, topic: above.find((one) => one.id === view.node.topicId) });
         const { rhythm, nextDue } = row;
         const lastDoneAt = view.node.lastDoneAt === null ? null : format.instant(view.node.lastDoneAt);
         const candidate = warnings.data?.routineCandidates.find((entry) => entry.node.id === view.node.id);
@@ -558,6 +638,6 @@ export function useDetailView(nodeId: string | null): DetailView {
           typeChoices: view.node.kind === 'item' ? ITEM_TYPES : [],
         };
       }),
-    [reads, context, detail, ancestors.data, people.data, warnings.data, declined.ids, actions],
+    [reads, context, detail, ancestors.data, people.data, anchors.data, warnings.data, declined.ids, actions],
   );
 }

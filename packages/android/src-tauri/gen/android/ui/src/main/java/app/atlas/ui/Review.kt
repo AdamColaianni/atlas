@@ -10,7 +10,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
-data class EntryLine(val id: String, val title: String, val meta: String, val date: String? = null, val archived: Boolean = false, val private: Boolean = false, val note: String? = null, val yearlyLabel: String? = null)
+data class EntryLine(val id: String, val title: String, val meta: String, val date: String? = null, val archived: Boolean = false, val private: Boolean = false, val note: String? = null, val yearlyLabel: String? = null, val exposes: Boolean = false)
 data class SearchState(
     val query: String, val results: List<EntryLine>, val total: Int = results.size, val hasMore: Boolean = false,
     val pages: Int = 1, val retry: Boolean = false,
@@ -92,9 +92,7 @@ internal fun TypesScreen(state: TypesState, choose: (String) -> Unit, open: (Str
         }
         itemsIndexed(state.rows, key = { _, row -> row.id }) { i, row ->
             Slice(i == 0, i == state.rows.lastIndex) {
-                if (state.type == "project") {
-                    TaskRow(row.copy(kind = "project", doable = false), open = { open(row.id) })
-                } else TaskRow(row, typeLabel = true, open = { open(row.id) }, finish = { finish(row) })
+                TaskRow(row, typeLabel = state.type != "project", checkSize = if (state.type == "project") 48.dp else target, open = { open(row.id) }, finish = { finish(row) })
             }
         }
     }
@@ -250,6 +248,7 @@ internal fun TrashScreen(state: TrashState, restore: (TrashEntry) -> Unit, confi
 @Composable
 internal fun LimitPreference(state: SettingsState, limit: (Int) -> Unit) {
     val saved = state.limit.toString()
+    val restored = remember(saved) { state.limitDraft != null }
     var text by remember(saved) { mutableStateOf(state.limitDraft ?: saved) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     fun edit(value: String) {
@@ -258,7 +257,7 @@ internal fun LimitPreference(state: SettingsState, limit: (Int) -> Unit) {
     }
     PreferenceEditor(text != saved, buttons = {
         ActionRow {
-            Button("Cancel") { edit(saved); focus.clearFocus() }
+            Button(if (restored) "Discard" else "Cancel") { edit(saved); focus.clearFocus() }
             Button("Save limit", filled = true, enabled = text != saved && text.toIntOrNull() != null) {
                 focus.clearFocus()
                 limit(text.toInt())

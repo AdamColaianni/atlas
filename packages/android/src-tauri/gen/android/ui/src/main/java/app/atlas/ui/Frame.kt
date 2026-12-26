@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 internal enum class Destination(val label: String, val icon: Mark) {
@@ -126,9 +127,11 @@ internal fun Frame(
             .dismissOutsideFields()) {
             Box(Modifier.weight(1f).fillMaxWidth().background(colors.bg)) {
                 // Only the resting height belongs to the page. Extra draft lines cover it.
-                Box(Modifier.padding(top = 66.dp)
-                    .fillMaxSize().background(colors.bg).testTag("page")) {
-                    CompositionLocalProvider(LocalSettingsButtons provides buttons) { content() }
+                Column(Modifier.padding(top = 66.dp).fillMaxSize()) {
+                    OfflineMark(state.connection)
+                    Box(Modifier.weight(1f).fillMaxWidth().testTag("page")) {
+                        CompositionLocalProvider(LocalSettingsButtons provides buttons) { content() }
+                    }
                 }
                 Box(Modifier.align(Alignment.BottomEnd)) {
                     BottomTools(state, actions, capture && active, { go(Destination.Settings) }) {
@@ -149,6 +152,18 @@ internal fun Frame(
                 Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime))
                 Dock(state, ::go)
             }
+        }
+    }
+}
+
+/** Reserve one line even while connected, including on the full-screen timeline. */
+@Composable
+internal fun OfflineMark(connection: Connection) {
+    Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { 20.sp.toDp() }).padding(horizontal = gutter),
+        contentAlignment = Alignment.CenterEnd) {
+        if (connection.label == "Offline") Line(gap = 4) {
+            Glyph(Mark.Offline, colors.mute, 14)
+            Words("Offline · Saved here", 12, colors.mute)
         }
     }
 }

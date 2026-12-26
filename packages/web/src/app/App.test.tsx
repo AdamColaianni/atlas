@@ -44,6 +44,20 @@ async function closed() {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
 
+it('keeps one quiet connection line outside the header, including in full screen', async () => {
+  await show();
+  const line = document.querySelector('main > .connection-line')!;
+  act(() => world.runtime.syncMark.set('offline'));
+  expect(line.textContent).toBe('Offline · Saved here');
+  fireEvent.keyDown(document, { key: 'g' });
+  fireEvent.keyDown(document, { key: 't' });
+  fireEvent.click(await screen.findByText('Full screen'));
+  expect(document.querySelector('.app.full main > .connection-line')).toBe(line);
+  act(() => world.runtime.syncMark.set('connected'));
+  expect(line.textContent).toBe('');
+  expect(document.querySelector('.connection-line')).toBe(line);
+});
+
 it('routes by destination, keyboard and search, and keeps the rail width', async () => {
   await show();
   const nav = within(screen.getByRole('navigation', { name: 'Screens' }));
@@ -145,7 +159,7 @@ it('keeps the exact draft on cancel and Escape, and stores it once with Ctrl+Ent
   expect((await world.facade.read('listInbox')).filter((t) => t.text === text)).toHaveLength(1);
 });
 
-it('uses the highlighted match for Same and adds Part of it to notes', async () => {
+it('uses the highlighted match for Same and adds Add to notes to notes', async () => {
   await show();
   const item = world.ids.items.rearTire;
   await capture('Replace the rear tire');
@@ -153,7 +167,7 @@ it('uses the highlighted match for Same and adds Part of it to notes', async () 
   await closed();
   expect((await node(item)).node.repeatCount).toBe(1);
   const dialog = await capture('Replace the rear tire with a spare');
-  fireEvent.click(dialog.getAllByText('Part of it')[0]!);
+  fireEvent.click(dialog.getAllByText('Add to notes')[0]!);
   await closed();
   const detail = await node(item);
   expect(detail.node.body).toContain('with a spare');
@@ -241,7 +255,7 @@ it('keeps entries over the limit, and shows the actual refusal on the candidate'
 it('creates a related item and a new occurrence for a finished match', async () => {
   await show();
   const dialog = await capture('Replace the rear tire and check the rim');
-  fireEvent.click(dialog.getAllByText('Related')[0]!);
+  fireEvent.click(dialog.getAllByText('Link as new')[0]!);
   await closed();
   const { links } = await node(world.ids.items.rearTire);
   expect([...links.outgoing.map((l) => l.target?.title), ...links.incoming.map((l) => l.source.title)]).toContain(

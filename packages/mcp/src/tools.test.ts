@@ -254,9 +254,9 @@ describe('structure', () => {
     await s.agent.ok('edit', { nodeId, fields: { shop: 'none', color: 'blue' } });
     await s.agent.ok('edit', { nodeId, itemType: 'idea', fields: { color: null } });
     expect(await fields()).toEqual({ shop: 'none' });
-    // A new type starts with only the fields sent.
+    // A new type keeps the fields there are, too.
     await s.agent.ok('edit', { nodeId, itemType: 'task', fields: { cost: 5, color: null } });
-    expect(await fields()).toEqual({ cost: 5 });
+    expect(await fields()).toEqual({ shop: 'none', cost: 5 });
   });
 
   test('an area is current or reference, and archiving it is separate: archive and restore keep its state', async () => {

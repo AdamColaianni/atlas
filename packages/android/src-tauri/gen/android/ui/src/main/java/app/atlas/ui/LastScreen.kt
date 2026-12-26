@@ -18,7 +18,7 @@ import kotlinx.serialization.Serializable
 
 /** What Do next and the Inbox's number are made of. Of the thoughts there is only how many. */
 @Serializable
-private data class Last(val settings: Settings, val periods: List<Period>, val doNext: DoNext, val overdue: List<Node>, val areas: List<AreaSummary>, val inbox: Int)
+private data class Last(val settings: Settings, val periods: List<Period>, val doNext: DoNext, val overdue: List<Node>, val areas: List<AreaSummary>, val inbox: Int, val anchors: List<WindowAnchor> = emptyList())
 
 private const val SETTLED_MS = 300L
 
@@ -58,6 +58,7 @@ class LastScreen(private val store: PrivateStore) {
             Queries.doNext.key to doNext,
             Queries.overdue.key to overdue,
             Queries.areas.key to areas,
+            usedAnchors.key to anchors,
         )
     }.orEmpty()
 
@@ -125,6 +126,7 @@ class LastScreen(private val store: PrivateStore) {
                     reads.fresh(Queries.overdue) ?: return@launch,
                     reads.fresh(Queries.areas) ?: return@launch,
                     reads.fresh(Queries.inbox)?.size ?: return@launch,
+                    reads.fresh(usedAnchors) ?: return@launch,
                 ),
             )
         }

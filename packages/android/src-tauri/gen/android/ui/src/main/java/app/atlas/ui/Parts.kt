@@ -378,13 +378,15 @@ private fun Modifier.sheetHeight(top: Dp?): Modifier {
 
 @Composable
 internal fun FormActions(
-    submit: String, cancel: () -> Unit, enabled: Boolean, canCancel: Boolean = true, minSize: Dp = target, apply: () -> Unit,
+    submit: String, cancel: () -> Unit, enabled: Boolean, canCancel: Boolean = true, minSize: Dp = target,
+    restored: Boolean = false, apply: () -> Unit,
 ) {
     Rule()
     Box(Modifier.padding(horizontal = gutter, vertical = 10.dp)) {
         ActionRow {
-            val button = Modifier.sizeIn(minWidth = minSize, minHeight = minSize)
-            Button("Cancel", button, enabled = canCancel, click = cancel)
+            val size = if (restored) maxOf(48.dp, minSize) else minSize
+            val button = Modifier.sizeIn(minWidth = size, minHeight = size)
+            Button(if (restored) "Discard" else "Cancel", button, enabled = canCancel, click = cancel)
             Button(submit, button, filled = true, enabled = enabled, click = apply)
         }
     }

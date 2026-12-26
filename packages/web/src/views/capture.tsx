@@ -1,11 +1,14 @@
 import { ulid, type AreaKind, type AreaState, type ItemType, type NewNodeTarget, type NodeView, type OperationInput, type OperationName, type OperationResult } from '@atlas/core/browser';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { readCaptureDraft, writeCaptureDraft } from '../data/capture-draft.js';
+import { opensPlaced } from '../data/device.js';
 import { SKIP, useAtlas, useRead, useReadMany } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
 import type { ReadSnapshot } from '../data/store.js';
 import { facadeError, toFacadeError, type FacadeError } from '../facade/client.js';
 import { ITEM_TYPES } from '../core-values.js';
 import { useCommand } from '../interaction/interaction.js';
+import type { MakeOptions } from './actions.js';
 import { NEW_AREA_FORM, type NewAreaForm } from './areas.js';
 import { useRowContext } from './context.js';
 import { rowOf, thoughtCard, viewModel, type NodeRow, type ThoughtCard, type ViewModel } from './shapes.js';
@@ -16,10 +19,11 @@ import { matchCard, type MatchCard } from './thoughts.js';
  *
  * While the user types, the matches are core's (`findMatches` on the text), and
  * nothing is written. The thought is stored, exactly as typed, at the
- * moment of the answer: same, do it again, part of, related, new here, or
- * later. "Part of it" adds the words to the matching item's notes; the
- * screens make no checklist steps. Cancel
- * writes nothing and keeps what is typed for the next time capture opens;
+ * moment of the answer: same, do it again, add to notes, link as new, new
+ * here, or later. The screens make no checklist steps. An area or a topic
+ * that matches is no repeat: it is offered as the place (`destinationOf`).
+ * Cancel writes nothing and keeps what is typed for the next time capture
+ * opens, also after the app was closed (on the device; it never syncs);
  * only `discard` throws it away. The same flow places a thought already in
  * the Inbox (`beginFor`), where only the answer is written.
  *
@@ -56,11 +60,37 @@ export function choosePlace(
   return { area: area ?? null, topic: topic ?? null, itemType: choice.itemType ?? topic?.defaultType ?? data.typeChoices[0] ?? null };
 }
 
+/** A match that is an area or a topic: "Put in this area" and "Put in this topic", in place of Same, Add to notes, and Link as new. */
+export interface MatchDestination {
+  /** "Put in this area" or "Put in this topic". */
+  readonly label: string;
+  /** What `actions.choose` takes: the place fields then show it, and only "Place as new" stores anything. The type picked before stays. */
+  readonly choice: PlaceChoice;
+  /** The place fields hold it now. */
+  readonly picked: boolean;
+  /** It can be put there: neither archived nor gone. While the places are read, nothing is said against it. */
+  readonly available: boolean;
+}
+
+/** How a match is offered as a place. Null for an item, which is answered. */
+export function destinationOf(data: Pick<CaptureData, 'places' | 'placesRead' | 'choice'>, match: MatchCard): MatchDestination | null {
+  const { kind, node } = match.row;
+  if (kind === 'item') return null;
+  const { areaId, topicId } = data.choice;
+  const here = kind === 'area' ? { areaId: node.id } : { areaId: node.areaId, topicId: node.id };
+  return {
+    label: kind === 'area' ? 'Put in this area' : 'Put in this topic',
+    choice: { ...here, ...(data.choice.itemType !== undefined ? { itemType: data.choice.itemType } : {}) },
+    picked: areaId === here.areaId && topicId === here.topicId,
+    available: !match.archived && (data.placesRead.status !== 'ready' || data.places.some((place) => place.id === here.areaId)),
+  };
+}
+
 /** Where the last answer put the thought, to say once capture has closed. */
 export interface PlacedNotice {
   /** "Placed in Garden › To buy." */
   readonly message: string;
-  /** The item it went to or became, to open beside the current screen. Null when there is none, and for an Inbox thought: the Inbox goes on. */
+  /** The item it went to or became, to open beside the current screen. Null when there is none, for an Inbox thought (the Inbox goes on), and when "Open the new item after placing a thought" is off on this device. */
   readonly openId: string | null;
 }
 
@@ -147,6 +177,10 @@ export interface CaptureData {
   readonly matchesRead: CaptureRead;
   /** Where something new can go: current areas with their topics. */
   readonly places: readonly PlaceArea[];
+  /** What was picked in the place fields (`actions.choose`), for `choosePlace` and `destinationOf`. Empty each time capture opens. */
+  readonly choice: PlaceChoice;
+  /** An area or a topic is among the matches. The question is then "Matches", not "Is this the same thing?", and the fields' heading "Choose a home", not "Something different?". */
+  readonly hasDestinations: boolean;
   /**
    * The reads behind `places`: the list of areas, and each area's topics. On
    * `error`, `places` holds the areas that could be read, so it may be
@@ -200,6 +234,8 @@ export interface CaptureActions {
   partOf(nodeId: string): Promise<Resolved<'resolveAsPart'>>;
   /** "Do it again", on a finished match: a new open occurrence, linked to the finished one, with this thought as its original. */
   again(nodeId: string): Promise<Resolved<'doAgain'>>;
+  /** A place or a type picked in the fields, or a match that is one (`destinationOf(…).choice`). It takes the place of what was picked before, and stores nothing. */
+  choose(choice: PlaceChoice): void;
   /** Moves the highlight among the matches. It stops at either end. */
   highlightNext(): void;
   highlightPrevious(): void;
@@ -210,8 +246,8 @@ export interface CaptureActions {
    * capture stays open with what was typed. The new place is then among
    * `places`; the result carries its id, for the dialog to select it.
    */
-  newArea(input: { title: string; state: AreaState; kind: AreaKind }): Promise<RunOutcome<'createArea'>>;
-  newTopic(areaId: string, title: string): Promise<RunOutcome<'createTopic'>>;
+  newArea(input: { title: string; state: AreaState; kind: AreaKind }, options?: MakeOptions): Promise<RunOutcome<'createArea'>>;
+  newTopic(areaId: string, title: string, options?: MakeOptions): Promise<RunOutcome<'createTopic'>>;
   /** A new item, linked to that thing. It goes to the same topic unless one is given. */
   related(nodeId: string, extra?: { readonly topicId?: string; readonly title?: string; readonly itemType?: ItemType }): Promise<Resolved<'resolveAsRelated'>>;
   /** Something new: an item in a topic, a topic in an area, or an area. */
@@ -246,9 +282,11 @@ interface State {
   readonly placed: PlacedNotice | null;
   /** The highlighted match's node id, once the highlight was moved. Null: the first match. */
   readonly highlight: string | null;
+  readonly choice: PlaceChoice;
 }
 
-const CLOSED: State = { open: false, draft: '', placing: null, again: null, busy: false, refusal: null, uncertain: false, answered: null, placed: null, highlight: null };
+const NO_CHOICE: PlaceChoice = Object.freeze({});
+const CLOSED: State = { choice: NO_CHOICE, open: false, draft: '', placing: null, again: null, busy: false, refusal: null, uncertain: false, answered: null, placed: null, highlight: null };
 
 /** `text` after what is typed already, on its own line; never in place of it. */
 function joined(draft: string, text: string | undefined): string {
@@ -271,11 +309,43 @@ function homeOf(node: NodeView): string {
 export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
   const runtime = useAtlas();
   const { context, reads } = useRowContext();
-  const [state, setState] = useState<State>(CLOSED);
+  /** What was typed when the app was closed. */
+  const [kept] = useState(readCaptureDraft);
+  const [state, setState] = useState<State>(() => ({ ...CLOSED, draft: kept.text }));
   // The state as of this instant, not as of the last render: two answers in one tick must see each other.
-  const now = useRef<State>(CLOSED);
+  const now = useRef(state);
   /** A try to store the draft whose outcome is not known: it may be on the copy although no answer said so. */
-  const attempt = useRef<{ readonly opId: string; readonly text: string } | null>(null);
+  const attempt = useRef(kept.opId === null ? null : { opId: kept.opId, text: kept.text });
+  /** What is typed, to the device, at each key and before it is sent. */
+  const keep = useCallback(() => {
+    const { draft } = now.current;
+    writeCaptureDraft({ text: draft, opId: attempt.current?.text === draft ? attempt.current.opId : null });
+  }, []);
+  // What it holds was erased, so it goes from here too; or nothing was erased after all, and it is back.
+  useEffect(
+    () =>
+      runtime.onCaptureDraft(({ text, opId }) => {
+        attempt.current = opId === null ? null : { opId, text };
+        now.current = { ...now.current, draft: text };
+        setState(now.current);
+      }),
+    [runtime],
+  );
+  useEffect(() => {
+    if (kept.opId === null) return;
+    // The app was closed while it stored this. If it is stored, it is not a draft any more.
+    runtime.rowsWrittenBy(kept.opId, 'thoughts').then(
+      ([found]) => {
+        if (found === undefined || attempt.current?.opId !== kept.opId || now.current.busy || now.current.draft !== kept.text) return;
+        attempt.current = null;
+        now.current = { ...now.current, draft: '' };
+        setState(now.current);
+        keep();
+      },
+      // It is asked again before it is stored.
+      () => undefined,
+    );
+  }, [kept, runtime, keep]);
 
   // The text the matches are asked for trails the typing a little.
   const [asked, setAsked] = useState('');
@@ -313,6 +383,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
     const update = (change: (current: State) => State): void => {
       now.current = change(now.current);
       setState(now.current);
+      keep();
     };
     const patch = (change: Partial<State>): void => update((current) => ({ ...current, ...change }));
     /** Takes the one turn there is. False when an answer is already on its way: the caller does nothing. */
@@ -351,11 +422,15 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
       }
       opId ??= ulid();
       attempt.current = { opId, text };
+      keep();
       // Matching was done while typing.
       const outcome = await runtime.run('captureThought', { text, matchLimit: 0 }, { quiet, opId });
       if (!outcome.ok) {
         // Refused by a rule, or never sent: nothing was stored, and nothing needs asking next time.
-        if (!outcome.uncertain) attempt.current = null;
+        if (!outcome.uncertain) {
+          attempt.current = null;
+          keep();
+        }
         return { ok: false, outcome };
       }
       let thoughtId: string | undefined = outcome.value?.thought.id;
@@ -410,7 +485,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
       }
       // Placed. Capture closes where it is: nothing here goes to where the thing went.
       const { message, nodeId } = said(outcome.value);
-      const placed: PlacedNotice = { message, openId: fromInbox ? null : nodeId };
+      const placed: PlacedNotice = { message, openId: fromInbox || !opensPlaced() ? null : nodeId };
       const again = outcome.value !== null && nodeId !== null && finished?.(outcome.value) === true ? { nodeId, counted: placed, fromInbox } : null;
       update((current) => ({ ...current, open: again !== null, placing: null, again, busy: false, refusal: null, uncertain: false, highlight: null, placed: again === null ? placed : null }));
       return outcome;
@@ -428,11 +503,11 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
     return {
       begin: (text) => {
         if (now.current.busy) return;
-        update((current) => ({ ...current, open: true, placing: null, again: null, refusal: null, uncertain: false, highlight: null, placed: null, draft: joined(current.draft, text) }));
+        update((current) => ({ ...current, open: true, placing: null, again: null, refusal: null, uncertain: false, highlight: null, choice: NO_CHOICE, placed: null, draft: joined(current.draft, text) }));
       },
       beginFor: (thoughtId) => {
         if (now.current.busy) return;
-        update((current) => ({ ...current, open: true, placing: { thoughtId, text: null }, again: null, refusal: null, uncertain: false, highlight: null, placed: null }));
+        update((current) => ({ ...current, open: true, placing: { thoughtId, text: null }, again: null, refusal: null, uncertain: false, highlight: null, choice: NO_CHOICE, placed: null }));
       },
       setText: (text) => {
         // An Inbox thought's wording is changed with `editThought`, not here.
@@ -467,13 +542,14 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
           nodeId,
           (value) => ({ message: NEW_OCCURRENCE, nodeId: value?.node.id ?? null }),
         ),
+      choose: (choice) => patch({ choice }),
       highlightNext: () => move(1),
       highlightPrevious: () => move(-1),
       highlight: (nodeId) => {
         if (shownIds.current.includes(nodeId)) patch({ highlight: nodeId });
       },
-      newArea: (input) => runtime.run('createArea', { title: input.title, areaKind: input.kind, areaState: input.state, starterTopics: true }),
-      newTopic: (areaId, title) => runtime.run('createTopic', { areaId, title }),
+      newArea: (input, options) => runtime.run('createArea', { title: input.title, areaKind: input.kind, areaState: input.state, starterTopics: true }, options),
+      newTopic: (areaId, title, options) => runtime.run('createTopic', { areaId, title }, options),
       related: (nodeId, extra = {}) =>
         answer(
           'resolveAsRelated',
@@ -518,7 +594,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
         // The thought is already filed under the finished one, as its repeat; the new occurrence is linked to it.
         const outcome = await runtime.run('doAgain', { nodeId: offer.nodeId });
         if (outcome.ok) {
-          const placed: PlacedNotice = { message: NEW_OCCURRENCE, openId: offer.fromInbox ? null : (outcome.value?.node.id ?? null) };
+          const placed: PlacedNotice = { message: NEW_OCCURRENCE, openId: offer.fromInbox || !opensPlaced() ? null : (outcome.value?.node.id ?? null) };
           update((current) => ({ ...current, open: false, again: null, busy: false, placed }));
         } else patch({ busy: false, refusal: outcome.error, uncertain: outcome.uncertain });
         return outcome;
@@ -526,7 +602,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
       declineAgain: () => update((current) => ({ ...current, open: false, again: null, refusal: null, placed: current.again?.counted ?? null })),
       clearRefusal: () => patch({ refusal: null, uncertain: false }),
     };
-  }, [runtime]);
+  }, [runtime, keep]);
 
   return useMemo(() => {
     // The thought's own read is waited for only to report its failure: while it loads, capture shows what it knows.
@@ -560,6 +636,8 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
                 },
               ],
         ),
+        choice: state.choice,
+        hasDestinations: cards.some((one) => one.row.kind !== 'item'),
         again: state.again !== null && againNode.data !== undefined ? { row: rowOf(againNode.data.node, context) } : null,
         canAnswer: state.open && !state.busy && state.again === null && text.trim() !== '',
         busy: state.busy,
@@ -601,7 +679,8 @@ export const useCaptureOpener = (): ((text?: string) => void) => {
  *   fires from the capture field when that is a single-line field; in a
  *   multi-line field Enter is a new line. It is off while the matches shown
  *   are for earlier text, while an answer is on its way, and when nothing
- *   matches, so Enter never picks a match that was not seen.
+ *   matches, so Enter never picks a match that was not seen. On an area or
+ *   a topic it picks that place instead (`destinationOf`), and stores nothing.
  * - Ctrl+j and Ctrl+k (`capture.nextMatch`, `capture.previousMatch`) move
  *   the highlight among the matches.
  * - Ctrl+Enter (`capture.later`) decides later: the thought goes to the Inbox.
@@ -617,12 +696,15 @@ export function useCaptureCommands(): void {
   const data = view.status === 'ready' ? view.data : null;
   const ready = data !== null && data.open && data.canAnswer;
   const chosen = data?.highlighted ?? null;
+  const destination = data === null || chosen === null ? null : destinationOf(data, chosen);
   useCommand(
     'capture.same',
     () => {
-      if (chosen !== null) void view.actions.same(chosen.row.id);
+      if (chosen === null) return;
+      if (destination === null) void view.actions.same(chosen.row.id);
+      else view.actions.choose(destination.choice);
     },
-    ready && data.matching === false && chosen !== null,
+    ready && data.matching === false && chosen !== null && destination?.available !== false,
   );
   const several = data !== null && data.open && data.matches.length > 1;
   useCommand('capture.nextMatch', () => view.actions.highlightNext(), several);

@@ -205,7 +205,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
         last?.drop()
         // A scrub or an emptied trash, wherever it was made, says to read everything again (`everything` in the sync client).
         if (change.reads == null) notifications?.erased()
-        if (change.opId == null) dropErased()
+        if (change.opId == null && change.reads == null) dropErased()
         if (change.opId != null && !change.wrote) {
             empty += change.opId
             if (empty.size > 64) empty.remove(empty.first())
@@ -214,16 +214,21 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
 
     /** A scrub or an emptied trash, made here or on another device, takes the drafts about what it erased with it: such a form cannot be opened any more. */
     private fun dropErased() {
+        scope.launch { capture.dropErased() }
         for (key in forms.keys) {
             val thought = FormKey.thoughtOf(key)
             val node = FormKey.nodeOf(key)
             if (thought != null || node != null) scope.launch {
                 val gone = try {
-                    if (thought != null) reads.answerOf(ItemQueries.thought(thought)).text == ERASED else reads.answerOf(ItemQueries.nodes(listOf(node!!))).isEmpty()
+                    if (thought != null) reads.answerOf(ItemQueries.thought(thought)).text == ERASED
+                    else {
+                        val current = reads.answerOf(ItemQueries.nodes(listOf(node!!)))[node]
+                        current == null || forms.of(key)?.erasedUnder(current) == true
+                    }
                 } catch (error: EngineError) {
                     error.code == "not_found"
                 }
-                if (gone) forms.drop(key)
+                if (gone) forms.dropErased(key)
             }
         }
     }
@@ -298,8 +303,20 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
         return try {
             val erasing = name in ERASING
             suspend fun go() = if (last == null) engine.run(name, input, id, batchId) else last.during(erasing) { engine.run(name, input, id, batchId) }
-            suspend fun erase() = forms.erasing { if (notifications == null) go() else notifications.erasing(::go) }
-            applied(answerOf(if (erasing) erase().also { dropErased() } else go()))
+            val reach = if (name != "scrubThought") null else try {
+                reads.scrubReach(input)
+            } catch (error: EngineError) {
+                ended = "failed"
+                return Outcome.Failed(error, uncertain = false)
+            }
+            suspend fun erase() = forms.erasing(reach) { if (notifications == null) go() else notifications.erasing(::go) }
+            val result = when {
+                reach != null -> capture.erasing(reach, ::erase)
+                erasing -> erase()
+                else -> go()
+            }
+            if (erasing) dropErased()
+            applied(answerOf(result))
         } catch (error: EngineError) {
             // The id is this change's own, so the only earlier use of it is this change: it is on the copy.
             if (error.code == "duplicate_operation") return applied(null)
@@ -493,17 +510,18 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
     internal val projectsAsked = AnsweredOnce("project.asked")
 
     /** What every row needs besides its node. No screen waits for the areas: they only name what a row is private through. */
-    val rows: StateFlow<View<RowContext>> = combine(reads.watch(Queries.settings), reads.watch(Queries.periods), reads.watch(Queries.doNext), reads.watch(Queries.areas), offers.onRows, ::contextOf)
-        .stateIn(scope, SharingStarted.Eagerly, contextOf(reads.held(Queries.settings), reads.held(Queries.periods), reads.held(Queries.doNext), reads.held(Queries.areas), emptyMap()))
+    val rows: StateFlow<View<RowContext>> = combine(reads.watch(Queries.settings), reads.watch(Queries.periods), reads.watch(Queries.doNext), combine(reads.watch(Queries.areas), reads.watch(usedAnchors), ::Pair), offers.onRows, ::contextOf)
+        .stateIn(scope, SharingStarted.Eagerly, contextOf(reads.held(Queries.settings), reads.held(Queries.periods), reads.held(Queries.doNext), reads.held(Queries.areas) to reads.held(usedAnchors), emptyMap()))
 
-    private fun contextOf(settings: ReadState<Settings>, periods: ReadState<List<Period>>, doNext: ReadState<DoNext>, areas: ReadState<List<AreaSummary>>, offers: Map<String, (Boolean) -> Unit>): View<RowContext> = viewOf(settings, periods, doNext) {
+    private fun contextOf(settings: ReadState<Settings>, periods: ReadState<List<Period>>, doNext: ReadState<DoNext>, beside: Pair<ReadState<List<AreaSummary>>, ReadState<List<WindowAnchor>>>, offers: Map<String, (Boolean) -> Unit>): View<RowContext> = viewOf(settings, periods, doNext) {
         val clock = settings.data!!
+        val (areas, anchors) = beside
         RowContext(
             Format(clock.timezone, clock.today),
             periods.data!!.associateBy { it.id },
             doNext.data!!.entries.associate { it.entry.nodeId to it.entry.pulledForward },
             areas.data.orEmpty().filter { it.area.privacy == "none" }.mapTo(HashSet()) { it.area.id },
-            offers,
+            offers, anchors.data.orEmpty().associate { it.node.id to it.node },
         )
     }
 

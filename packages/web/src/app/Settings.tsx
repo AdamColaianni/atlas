@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { shorthandProblem, useSettingsView, type SettingsActions, type SettingsData } from '../index.js';
-import { Button, Card, Quiet } from '../ui/controls.js';
+import { Button, Card, Quiet, Switch } from '../ui/controls.js';
 import { useDraft } from '../ui/draft.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Editor } from '../ui/overlay.js';
 type FieldProps = { data: SettingsData; actions: SettingsActions };
-/** Saves on Enter and on leaving the field. A value that is refused stays, with the reason under it; Escape puts the saved one back. */
+/** Keep a pending edit only while typing. On refusal, show the value in use beside the reason. */
 function Limit({ data, actions }: FieldProps) {
   const field = useDraft(String(data.doNextLimit)),
     action = useAction();
-  const save = (text: string) => void action.run(() => actions.setDoNextLimit(text));
+  const save = (text: string) => void action.run(async () => {
+    const result = await actions.setDoNextLimit(text);
+    if (!result.ok) field.restore();
+    return result;
+  });
   return (
     <>
       <div className="lineup">
@@ -86,12 +90,16 @@ function Zone({ data, actions }: FieldProps) {
     </>
   );
 }
-/** The server this copy syncs with. Saves on Enter and on leaving the field, as the limit does; a refused address stays, with the reason under it. */
+/** The server this copy syncs with. Saves on Enter and on leaving the field, as the limit does. */
 function Server({ data, actions }: FieldProps) {
   const saved = data.server.missing ? '' : data.server.address,
     field = useDraft(saved),
     action = useAction();
-  const save = (text: string) => void action.run(() => actions.setServerAddress(text));
+  const save = (text: string) => void action.run(async () => {
+    const result = await actions.setServerAddress(text);
+    if (!result.ok) field.restore();
+    return result;
+  });
   return (
     <>
       <label className="lineup">
@@ -376,6 +384,11 @@ export default function Settings({ phone }: { phone: boolean }) {
               }
             >
               <Limit data={data} actions={actions} />
+              <div className="lineup">
+                <label htmlFor="open-placed">Open the new item after placing a thought</label>
+                <Switch id="open-placed" label="Open the new item after placing a thought"
+                  checked={data.openPlaced} onClick={() => actions.setOpenPlaced(!data.openPlaced)} />
+              </div>
               <label className="lineup">
                 <span>Theme</span>
                 <select

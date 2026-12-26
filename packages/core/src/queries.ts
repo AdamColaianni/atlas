@@ -32,6 +32,7 @@ import {
 } from './rows.js';
 import { SCRUBBED_MARK } from './scrub.js';
 import { getSetting } from './settings.js';
+import { anchorDateOf } from './time.js';
 import { YEARLY, daysInRange } from './yearly.js';
 import {
   dateSchema,
@@ -192,6 +193,12 @@ export interface TopicInTree {
   readonly items: ItemInTree[];
   /** Archived items, for the folded row at the bottom of the topic. */
   readonly archivedItems: ItemInTree[];
+  /**
+   * A project topic that is not finished, with tasks that all are: worth
+   * asking whether the project is finished. Archived items do not count,
+   * and neither do routines. Nothing says whether the user was asked before.
+   */
+  readonly mayBeFinished: boolean;
 }
 
 export interface AreaTree {
@@ -228,7 +235,7 @@ export function getAreaTree(db: AtlasDb, areaId: string, options: ReadOptions = 
   const archivedTopics: TopicInTree[] = [];
   for (const node of nodes) {
     if (node.kind !== 'topic') continue;
-    const entry: TopicInTree = { topic: node, links: linksOf(db, node.id, at), items: [], archivedItems: [] };
+    const entry: TopicInTree = { topic: node, links: linksOf(db, node.id, at), items: [], archivedItems: [], mayBeFinished: false };
     byTopic.set(node.id, entry);
     (node.archivedAt === null ? topics : archivedTopics).push(entry);
   }
@@ -238,7 +245,12 @@ export function getAreaTree(db: AtlasDb, areaId: string, options: ReadOptions = 
     const topic = byTopic.get(node.parentId);
     if (topic) (node.archivedAt === null ? topic.items : topic.archivedItems).push(item);
   }
-  return { area, links: linksOf(db, area.id, at), topics, archivedTopics };
+  const asked = (entry: TopicInTree): TopicInTree => {
+    const { topic } = entry;
+    const tasks = entry.items.filter(({ node }) => node.itemType === 'task');
+    return { ...entry, mayBeFinished: topic.isProject === true && topic.status !== 'done' && !topic.isArchived && tasks.length > 0 && tasks.every(({ node }) => node.status === 'done') };
+  };
+  return { area, links: linksOf(db, area.id, at), topics: topics.map(asked), archivedTopics };
 }
 
 /** The node another one names, or null when it is gone or the reader may not see it. Follows merges. */
@@ -716,6 +728,51 @@ export function timelineFlags(db: AtlasDb, input: TimelineInput, options: ReadOp
   return [...deadlines, ...dates].sort(
     (a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title) || a.nodeId.localeCompare(b.nodeId),
   );
+}
+
+/** A thing whose date a relative window can count back from. */
+export interface WindowAnchor {
+  readonly node: NodeView;
+  /** The date the window counts back from (`anchorDateOf`). */
+  readonly date: string;
+  /** `deadline`: the node's deadline, which for a routine is when it is next due. `date`: a date item's own date. */
+  readonly kind: 'deadline' | 'date';
+}
+
+export const windowAnchorsInputSchema = z.object({ inUse: z.boolean().default(false) });
+export type WindowAnchorsInput = z.input<typeof windowAnchorsInputSchema>;
+
+/**
+ * What a relative window can count back from, soonest first: the current
+ * things with a deadline, or a date item's date, after today. Before an
+ * earlier date the window would be over already. A birthday is no anchor,
+ * and a date item that comes round every year is one only by the date
+ * stored, not by a later year's. A picker leaves out the thing the window is
+ * for.
+ *
+ * `inUse`: instead, what the windows there are count back from now, whatever
+ * the date and archived or not, for naming it beside them ("5 days before
+ * Trip").
+ */
+export function listWindowAnchors(db: AtlasDb, input: WindowAnchorsInput = {}, options: ReadOptions = {}): WindowAnchor[] {
+  const { inUse } = parseInput(windowAnchorsInputSchema, input);
+  const { today, at, visible } = reading(db, options);
+  const { viewer } = at;
+  return selectNodes(
+    db,
+    inUse
+      ? // What only something hidden counts back from is not given: that would tell of the hidden thing.
+        `${LIVE} AND ${visible} AND v.id IN (SELECT u.relative_to FROM node_view u WHERE u.relative_to IS NOT NULL AND ${privacyClause(viewer, 'u')})`
+      : `${CURRENT} AND ${visible}
+         AND (v.deadline > :today OR (v.deadline IS NULL AND v.item_type = 'date' AND ${ITEM_DATE} > :today))`,
+    inUse ? {} : { today },
+    at,
+  )
+    .flatMap((node): WindowAnchor[] => {
+      const date = anchorDateOf(node);
+      return date === null ? [] : [{ node, date, kind: node.deadline === null ? 'date' : 'deadline' }];
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.node.title.localeCompare(b.node.title) || a.node.id.localeCompare(b.node.id));
 }
 
 /** What happened and what is planned between two dates. */

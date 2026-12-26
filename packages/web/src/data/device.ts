@@ -2,7 +2,8 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 /**
  * Preferences kept on this device and nowhere else: the width of the
- * navigation, the theme, which offers were declined. They are not data, are
+ * navigation, the theme, which offers were declined, and what is typed and
+ * not saved yet (`form-drafts.ts`, capture). They are not data, are
  * not synced, and are lost with the browser's storage; each has a default
  * that applies when nothing is stored or storage is off.
  */
@@ -40,6 +41,16 @@ export function writeDevicePreference(key: string, value: string | null): void {
     // Storage may be off or full; the choice then lasts until the page closes.
   }
   for (const listener of [...(listeners.get(key) ?? [])]) listener();
+}
+
+/** Removes a preference, and says whether the device's storage no longer holds it. */
+export function removeDevicePreference(key: string): boolean {
+  writeDevicePreference(key, null);
+  try {
+    return (storage()?.getItem(PREFIX + key) ?? null) === null;
+  } catch {
+    return false;
+  }
 }
 
 function subscribe(key: string, listener: () => void): () => void {
@@ -114,6 +125,22 @@ export function useThemePreference(): ThemePreference {
   const chosen: Theme | null = value === 'light' || value === 'dark' ? value : null;
   const theme = chosen ?? systemTheme();
   return useMemo(() => ({ theme, chosen, set }), [theme, chosen, set]);
+}
+
+// --------------------------------------------------------------- capture
+
+/** Where "Open the new item after placing a thought" is kept. */
+const OPEN_PLACED = 'capture.open-placed';
+
+/** Whether the item a thought was placed in, or became, opens beside the screen. On unless it was switched off on this device. */
+export function opensPlaced(): boolean {
+  return readDevicePreference(OPEN_PLACED) !== 'off';
+}
+
+/** The setting behind `opensPlaced`, for Settings. Each device has its own; it never syncs. */
+export function useOpenPlaced(): readonly [boolean, (open: boolean) => void] {
+  const [value, set] = useDevicePreference(OPEN_PLACED);
+  return [value !== 'off', useCallback((open: boolean) => set(open ? 'on' : 'off'), [set])] as const;
 }
 
 // -------------------------------------------------------------- id lists

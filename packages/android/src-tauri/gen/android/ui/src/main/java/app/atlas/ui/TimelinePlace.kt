@@ -23,6 +23,8 @@ private fun TimelineState.sections(history: Boolean): List<Pair<String, Int>> = 
     }
     if (months.isEmpty()) add("nothing" to 1)
     if (finished.isNotEmpty()) add(FINISHED to if (history) 1 + finished.size else 1)
+    for (month in past) add("past-${month.name}" to 1 + month.size)
+    if (earlier != null) add("earlier" to 1)
 }
 
 internal fun TimelineState.placeAt(index: Int, past: Int, history: Boolean): TimelinePlace {
@@ -42,6 +44,28 @@ internal fun TimelineState.indexOf(place: TimelinePlace, history: Boolean): Pair
         before += rows
     }
     return null
+}
+
+/** Restore the dates before subscribing, so even the first list contains the saved section. */
+@Composable
+internal fun RestoreRange(planning: Planning, restore: Boolean) {
+    val kept = LocalContext.current.getSharedPreferences("timeline", Context.MODE_PRIVATE)
+    if (!planning.initialized) {
+        if (restore) {
+            fun date(key: String) = dayOrNull(kept.getString(key, null))?.takeIf { it.year in 1..9999 }
+            planning.pastStart.value = date("pastStart")
+            planning.areaStart.value = date("areaStart")
+            planning.byArea = kept.getBoolean("byArea", false)
+        }
+        planning.initialized = true
+    }
+    val past by planning.pastStart.collectAsStateWithLifecycle()
+    val area by planning.areaStart.collectAsStateWithLifecycle()
+    val byArea = planning.byArea
+    LaunchedEffect(past, area, byArea) {
+        kept.edit().putString("pastStart", past?.toString()).putString("areaStart", area?.toString())
+            .putBoolean("byArea", byArea).apply()
+    }
 }
 
 /**

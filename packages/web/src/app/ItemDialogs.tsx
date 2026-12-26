@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react';
 import {
   filterPicks,
+  formKey,
+  useFormDraft,
   isRhythm,
   RHYTHMS,
   RHYTHM_LABELS,
   linkAddressProblem,
   linkCandidates,
   mergeCandidates,
-  moveDestinations,
+  moveTargets,
   periodFormProblem,
   useFrame,
   useNavigation,
@@ -20,9 +22,10 @@ import {
   type ThoughtCard,
   type ScrubPlace,
 } from '../index.js';
-import { Button, DateField, Empty, RowMarks } from '../ui/controls.js';
+import { Button, DateField, Empty, RowMarks, typeLabel } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Dialog, Editor, UNCHANGED } from '../ui/overlay.js';
+import { MoveWarning } from './Picks.js';
 import { ServerNote } from './NodeDetails.js';
 
 export type ItemProps = { data: DetailData; actions: DetailActions };
@@ -38,6 +41,8 @@ export function PeriodEditor({ close, data, period: current }: { close: () => vo
   const [problem, setProblem] = useState('');
   return (
     <Editor
+      draftKey={period ? formKey.editPeriod(period.id) : data ? formKey.periodFor(data.row.id) : formKey.period}
+      saved={current && { title: current.title, start: current.start.date, end: current.end.date }}
       title={period ? 'Edit period' : 'New period'}
       close={close}
       disabled={!frame.data || archive.busy}
@@ -54,14 +59,14 @@ export function PeriodEditor({ close, data, period: current }: { close: () => vo
         )
       }
       submit={period ? 'Save changes' : data ? 'Create and select' : 'Create period'}
-      save={async (values, changed) => {
+      save={async (values, changed, options) => {
         const form = { title: String(values.get('title')), startDate: String(values.get('start')), endDate: String(values.get('end')) };
         if (!frame.data) return null;
         const issue = periodFormProblem(form, frame.data.today.date, !!data);
         setProblem(issue?.message ?? '');
         if (issue) return null;
-        if (data) return createAndSelect(data.row.id, form);
-        if (!period) return create(form);
+        if (data) return createAndSelect(data.row.id, form, options);
+        if (!period) return create(form, options);
         return Object.keys(changed).length ? edit(period.id, { title: changed.title, startDate: changed.start, endDate: changed.end }) : UNCHANGED;
       }}
     >
@@ -94,26 +99,33 @@ export function PeriodEditor({ close, data, period: current }: { close: () => vo
 
 function Picker({ data, actions, close, kind }: Props & { kind: 'move' | 'merge' | 'link' }) {
   const { row } = data;
-  const { select } = useNavigation();
+  const { select, navigate } = useNavigation();
+  const topic = row.kind === 'topic';
   const [query, setQuery] = useState('');
-  const [target, setTarget] = useState('');
-  const [tab, setTab] = useState<'Related item' | 'URL' | 'Folder'>('Related item');
-  const [typed, setTyped] = useState({ URL: '', Folder: '' });
+  const draftKey = kind === 'link' ? formKey.link(row.id) : undefined;
+  const { values } = useFormDraft(draftKey ?? '');
+  const [target, setTarget] = useState(values.target ?? '');
+  const [tab, setTab] = useState<'Related item' | 'URL' | 'Folder'>(
+    values.tab === 'URL' || values.tab === 'Folder' ? values.tab : 'Related item',
+  );
+  const [typed, setTyped] = useState({ URL: values.URL ?? '', Folder: values.Folder ?? '' });
   const [problem, setProblem] = useState<string | null>(null);
   const picking = tab === 'Related item';
   const view = useNodePicker(picking);
   const choices = !view.data
     ? []
     : kind === 'move'
-      ? moveDestinations(view.data, [row.node])
+      ? moveTargets(view.data, [row])
       : kind === 'merge'
         ? mergeCandidates(view.data, row)
         : linkCandidates(view.data, row.id);
   const visible = filterPicks(choices, query);
-  const title = { move: 'Move to a topic', merge: 'Merge “' + row.title + '” into…', link: 'Add link' }[kind];
+  const title = { move: topic ? 'Move to another area' : 'Move to a topic', merge: 'Merge “' + row.title + '” into…', link: 'Add link' }[kind];
   return (
     <Editor
       title={title}
+      draftKey={draftKey}
+      fields={{ before: { tab: 'Related item', target: '', address: '' }, now: { tab, target, ...typed, address: '' } }}
       close={close}
       unsaved={!!(typed.URL || typed.Folder)}
       submit={{ move: 'Move', merge: 'Merge into selected item', link: 'Add link' }[kind]}
@@ -121,8 +133,9 @@ function Picker({ data, actions, close, kind }: Props & { kind: 'move' | 'merge'
       done={() => {
         close();
         if (kind === 'merge') select(target);
+        if (kind === 'move' && topic) navigate({ name: 'area', areaId: target }, { selected: row.id });
       }}
-      save={async () => {
+      save={async (_, __, options) => {
         if (kind === 'move') return actions.move(row.id, target);
         if (kind === 'merge') return actions.merge(row.id, target);
         if (picking) return actions.linkRelated(row.id, target);
@@ -130,7 +143,7 @@ function Picker({ data, actions, close, kind }: Props & { kind: 'move' | 'merge'
         const issue = linkAddressProblem(tab === 'URL' ? 'url' : 'folder', address);
         setProblem(issue);
         if (issue) return null;
-        return tab === 'URL' ? actions.addUrl(row.id, address) : actions.addFolder(row.id, address);
+        return tab === 'URL' ? actions.addUrl(row.id, address, undefined, options) : actions.addFolder(row.id, address, undefined, options);
       }}
     >
       {kind === 'move' && <p>{row.title}</p>}
@@ -169,13 +182,14 @@ function Picker({ data, actions, close, kind }: Props & { kind: 'move' | 'merge'
             <div className="group choices">
               {visible.map((item) => (
                 <label key={item.id} className="choice">
-                  <input type="radio" name="target" value={item.id} checked={target === item.id} onChange={() => setTarget(item.id)} />
+                  <input id={'destination-' + item.id} type="radio" name="target" value={item.id} checked={target === item.id} onChange={() => setTarget(item.id)} />
                   <span>
                     <RowMarks row={item.row} />
                     {item.title}
                     <span className="meta">
                       {item.kindLabel} · {item.address}
                     </span>
+                    <MoveWarning destination={item} />
                   </span>
                 </label>
               ))}
@@ -316,7 +330,13 @@ function EditDetails({ data, actions, close }: Props) {
   });
   return (
     <Editor
-      title={'Edit ' + (row.itemType ?? row.kind)}
+      draftKey={row.kind === 'item' ? formKey.edit(row.id) : formKey.rename(row.id)}
+      saved={{
+        title: data.editable.title,
+        notes: data.editable.notes,
+        ...Object.fromEntries(data.editable.fields.map((field) => ['field-' + field.name, field.text])),
+      }}
+      title={'Edit ' + typeLabel(row.itemType ?? row.kind)}
       submit="Save changes"
       close={close}
       save={(_, { title, notes, ...rest }) => {
@@ -357,7 +377,7 @@ export function ItemDialog(props: Props & { kind: EditKind }) {
       return <Erase {...props} />;
     case 'wait':
       return (
-        <Editor title="Waiting on" submit="Mark waiting" close={close} save={(v) => actions.setWaiting(row.id, String(v.get('waiting')))}>
+        <Editor draftKey={formKey.waiting(row.id)} title="Waiting on" submit="Mark waiting" close={close} save={(v) => actions.setWaiting(row.id, String(v.get('waiting')))}>
           <label>
             Person or event
             <input className="control" name="waiting" list="people" required />
@@ -376,6 +396,8 @@ export function ItemDialog(props: Props & { kind: EditKind }) {
     default:
       return (
         <Editor
+          draftKey={formKey.words(kind.id)}
+          saved={{ text: data.thoughts.find((thought) => thought.id === kind.id)?.text ?? kind.text }}
           title="Edit original thought"
           submit="Save wording"
           close={close}

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 /** What a field that saves itself holds: the text as typed, until it is saved or put back. */
-export function useDraft(saved: string) {
-  const [draft, setDraft] = useState(saved);
+export function useDraft(saved: string, initial = saved) {
+  const [draft, setDraft] = useState(initial);
   const was = useRef(saved);
   /** Sent, and not answered yet or refused: leaving the field does not send it again. */
   const sent = useRef<string | null>(null);

@@ -83,7 +83,7 @@ The sidecar starts the tools of [`packages/mcp`](../mcp/README.md) when it start
 |---|---|
 | `$XDG_DATA_HOME/atlas/atlas.db` (default `~/.local/share/atlas/`) | The local copy. The directory is 0700 and the file 0600. |
 | `$XDG_DATA_HOME/atlas/atlas.lock` | The sidecar's lock on the copy: an empty file. |
-| `$XDG_DATA_HOME/atlas/webview/` (0700) | WebKit's own files for the page: what the screens store on this device (the theme, the navigation width) and WebKit's caches. |
+| `$XDG_DATA_HOME/atlas/webview/` (0700) | WebKit's own files for the page: what the screens store on this device (the theme, the navigation width, the thought being typed, and the form typed in last) and WebKit's caches. A scrub or an emptied trash is sent only once the form's draft is out of the page's storage. |
 | `$XDG_DATA_HOME/atlas/window.lock`, `window.sock` | The one-instance lock, and the socket a second launch uses to raise the window (there only while the app runs). |
 | `$XDG_CONFIG_HOME/atlas/config.json` (default `~/.config/atlas/`; 0700 and 0600) | The server address, the device token, the server the token was entered for, and the agent tools' port and local secret. Made at the first launch, for the secret. |
 | `$XDG_CACHE_HOME/atlas/sidecar.mjs` (default `~/.cache/atlas/`) | The sidecar, written from the binary at start when it is missing or differs. Safe to delete. |

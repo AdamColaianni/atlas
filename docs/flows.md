@@ -23,8 +23,8 @@ Matching by meaning ("write to the landlord" and "Report the broken boiler") com
 Then the user says how the thought relates to a match:
 
 - **Same** → repeat the existing item.
-- **Related** → create a new item and link the two.
-- **Part of it** → the words are added to the item's notes.
+- **Link as new** → create a new item and link the two.
+- **Add to notes** → the words are added to the item's notes.
 - **None of them** → create a new item.
 
 The app never merges on its own.

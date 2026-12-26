@@ -174,7 +174,7 @@ The states down the left side are what happened on the other device first. "Self
 | Other device first | A direct call | On the sync path |
 |---|---|---|
 | Edited the same field | Succeeds and overwrites: the later call wins. | R1: later wins. |
-| Edited a different field | Succeeds; both edits stand, because each operation writes only the columns its input names, and `editNode` changes only the keys of `fields` it is sent (U13). `changeItemType` replaces `fields` with what it is given, since a new type has new fields. | R1 for each column, and for each key of `fields`. |
+| Edited a different field | Succeeds; both edits stand, because each operation writes only the columns its input names, and `editNode` changes only the keys of `fields` it is sent (U13). `changeItemType` keeps the fields there are and sets the ones it is given over them, key by key. | R1 for each column, and for each key of `fields`. |
 | Moved | Succeeds on the node in its new place. | Applies as sent. |
 | Item became a topic | Rename, body, fields, privacy, window, deadline, `markDone`, `reopen`, `setWaiting` succeed on the topic (a doable item becomes a project topic, so it keeps a status). `changeItemType` throws `wrong_kind`; `logRoutine` cannot reach this state (a routine cannot be promoted). | Applies where it succeeds. `changeItemType`: SD (`fields` text goes to the Inbox; without any it is dropped). |
 | Topic became an item, or an area | Rename, body, window, deadline, privacy succeed. `editNode` `defaultType` and `setProject` throw `wrong_kind`. | Applies where it succeeds; an `editNode` applies without the part that no longer fits. The rest is dropped. |

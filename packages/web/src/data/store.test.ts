@@ -95,6 +95,8 @@ describe('no read goes stale', () => {
       ['getTimeline', range],
       ['getDueDays', undefined],
       ['timelineFlags', range],
+      ['listWindowAnchors', undefined],
+      ['listWindowAnchors', { inUse: true }],
       ['listPeriods', undefined],
       ['getList', { listId: ids.lists.errands }],
       ['getList', { listId: ids.lists.waiting }],

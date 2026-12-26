@@ -176,7 +176,7 @@ describe('the server address and device token', () => {
     expect(screen.queryByText('••••••••••••')).toBeNull();
   });
 
-  it('keeps a refused address in the field with the host’s reason, and Escape puts the saved one back', async () => {
+  it('shows the saved address and the host’s refusal until Escape', async () => {
     const held = withHost('https://atlas.example.com');
     await openShell({ world, at: { name: 'settings' } });
     await waitFor(() => expect(server().value).toBe('https://atlas.example.com'));
@@ -184,7 +184,7 @@ describe('the server address and device token', () => {
     fireEvent.change(server(), { target: { value: 'http://atlas.example.com' } });
     fireEvent.blur(server());
     await screen.findByText('That is not an address Atlas can sync with.');
-    expect(server().value).toBe('http://atlas.example.com');
+    expect(server().value).toBe('https://atlas.example.com');
     expect(held.serverUrl).toBe('https://atlas.example.com');
     focus(server());
     press('Escape');
@@ -232,7 +232,8 @@ describe('the server address and device token', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(input.value).toBe('');
       expect(document.body.innerHTML).not.toContain(token);
-      expect(document.activeElement).toBe(button('Replace…'));
+      // The dialog gives focus back in its effect cleanup, after the token mask is drawn.
+      await waitFor(() => expect(document.activeElement).toBe(button('Replace…')));
     } finally {
       phone?.restore();
     }
@@ -282,13 +283,13 @@ describe('the Do next limit', () => {
     }
   });
 
-  it.each(['0', '500', '2.5', ''])('keeps %j in the field with the reason, and Escape puts the saved one back', async (text) => {
+  it.each(['0', '500', '2.5', ''])('shows the saved limit and the reason for refusing %j until Escape', async (text) => {
     await openShell({ world, at: { name: 'settings' } });
     focus(limit());
     type('Do next limit', text);
     fireEvent.blur(limit());
     await screen.findByText('Choose a whole number from 1 to 50.');
-    expect(limit().value).toBe(text);
+    expect(limit().value).toBe('5');
     expect((await settings()).do_next_limit).toBe(5);
     press('Escape');
     expect(limit().value).toBe('5');

@@ -478,7 +478,341 @@ class ScreensTest {
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
     fun settings() = pictures("390x860", settingsOnly = true)
 
-    private fun pictures(size: String, datesOnly: Boolean = false, settingsOnly: Boolean = false) {
+    private inner class Parity(
+        val app: Atlas, val waitFor: (() -> Boolean) -> Unit, val shot: (String) -> Unit, val signal: (String) -> Unit,
+    ) {
+        fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        fun see(text: String) = waitFor { shows(text) }
+        fun tap(text: String) = compose.onAllNodesWithText(text).onLast().performClick()
+        fun dock(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("dock"))).performClick()
+        fun icon(description: String) = compose.onNodeWithContentDescription(description).performClick()
+        fun menu(text: String) {
+            icon("Navigation")
+            val entry = compose.onAllNodesWithText(text).onFirst()
+            if (text != "Settings") entry.performScrollTo()
+            entry.performClick()
+        }
+        fun list() = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("page")))
+        fun <T> engine(block: suspend Atlas.() -> T): T {
+            val answer = app.scope.async { app.block() }
+            waitFor { answer.isCompleted }
+            return runBlocking { answer.await() }
+        }
+        fun tasks() = engine { reads.answerOf(ReviewReads.ofType("task")) }
+        fun item(title: String) = tasks().single { it.title == title }
+        fun detail(title: String) {
+            val item = item(title)
+            compose.runOnIdle { app.show(Opened.Item(item.id)) }
+            see("Item settings")
+        }
+        fun garden() {
+            dock("Areas")
+            see("Browse areas, topics and items.")
+            tap("Garden")
+            see("Area settings")
+        }
+        fun savedList(name: String, titles: List<String>) {
+            val tasks = tasks().associateBy { it.title }
+            check(engine { run("createList", buildJsonObject {
+                put("title", name)
+                putJsonArray("nodeIds") { titles.forEach { add(tasks.getValue(it).id) } }
+            }, quiet = true) } is Outcome.Applied)
+            menu("Lists")
+            see(name)
+            tap(name)
+            see("List settings")
+        }
+    }
+
+    private fun parity(check: Parity.() -> Unit) = pictures("390x860", parity = check)
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun earlierMonthsKeepTheVisibleRows() = parity {
+        val old = item("Sharpen the mower blade")
+        check(engine { run("markDone", buildJsonObject {
+            put("nodeId", old.id); put("doneAt", "2026-03-17T12:00:00.000Z")
+        }, quiet = true) } is Outcome.Applied)
+        val plan = item("True the front wheel")
+        check(engine { run("setWindow", buildJsonObject {
+            put("nodeId", plan.id); putJsonObject("window") { put("kind", "day"); put("date", "2026-03-12") }
+        }, quiet = true) } is Outcome.Applied)
+        dock("Timeline")
+        see("By month")
+        list().performScrollToNode(hasText("Earlier"))
+        val format = Format("UTC", "2026-12-24")
+        val anchor = compose.onNodeWithText("Finished since October · 2").fetchSemanticsNode().positionInWindow
+        for (month in 9 downTo 3) {
+            see(format.month("2026-0$month-01"))
+            tap("Earlier")
+            if (month > 3) see(format.month("2026-0${month - 1}-01"))
+            else waitFor { compose.onAllNodesWithText("March 2026").fetchSemanticsNodes().any { SemanticsProperties.Heading in it.config } }
+            check(anchor == compose.onNodeWithText("Finished since October · 2").fetchSemanticsNode().positionInWindow)
+        }
+        list().performScrollToNode(hasText(old.title))
+        compose.onNodeWithText("Finished Tue, Mar 17").assertIsDisplayed()
+        compose.onNodeWithText(plan.title).assertDoesNotExist()
+        shot("timeline-march")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun offlineReservesOnePlaceOnBothScreens() = parity {
+        for ((screen, label) in listOf("next" to "Today", "areas" to "Browse areas, topics and items.")) {
+            signal("connected")
+            if (screen == "areas") dock("Areas")
+            see(label)
+            fun position() = compose.onNodeWithText(label).fetchSemanticsNode().positionInWindow
+            val before = position()
+            compose.onNodeWithText("Offline · Saved here").assertDoesNotExist()
+            shot("$screen-online")
+            signal("offline")
+            compose.onNodeWithText("Offline · Saved here").assertIsDisplayed()
+            check(position() == before)
+            shot("$screen-offline")
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun byAreaCountsOwnWindowsAndUnscheduledTasks() = parity {
+        val count = engine { reads.answerOf(PlanQueries.openTasks) }.count { it.windowKind == null && it.inheritedWindow == null }
+        dock("Timeline")
+        see("By area")
+        tap("By area")
+        see("$count ${if (count == 1) "task" else "tasks"} without a window")
+        compose.onNode(hasText("Garden") and hasText("3 scheduled · 1 done")).assertIsDisplayed()
+        shot("timeline-area")
+        tap("Earlier")
+        see("September 2026 – July 2027")
+        tap("Today")
+        see("October 2026 – August 2027")
+        tap("Later")
+        see("November 2026 – September 2027")
+        tap("Today")
+        see("October 2026 – August 2027")
+        compose.onNode(hasText("Garden") and hasText("3 scheduled · 1 done")).performClick()
+        see("Spring planting")
+        list().performScrollToIndex(0)
+        tap("By month")
+        see("Overdue")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun listsNameTheirRule() = parity {
+        menu("Lists")
+        see("Everything waiting")
+        compose.onNode(hasText("Weekend errands") and hasText("By hand", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("Everything waiting") and hasText("State · waiting", substring = true)).assertIsDisplayed()
+        tap("Everything waiting")
+        see("›  Global · State · waiting")
+        see("Fix the squeaky brake")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun tickAProjectByType() = parity {
+        menu("By type")
+        see("project 1")
+        tap("project 1")
+        see("Spring planting")
+        icon("Finish Spring planting")
+        waitFor { compose.onAllNodesWithContentDescription("Reopen Spring planting").fetchSemanticsNodes().isNotEmpty() }
+        check(engine { reads.answerOf(ReviewReads.projects) }.single().topic.status == "done")
+        shot("project-finished")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun oneItemTopicGetsTheWarning() = parity {
+        garden()
+        list().performScrollToNode(hasContentDescription("Topic settings for To buy"))
+        waitFor {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText("1 item").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            layouts.single().layoutInput.style.color == Night.warn
+        }
+        val id = item("Buy a hose splitter").id
+        check(engine { run("archiveNode", buildJsonObject { put("nodeId", id) }) } is Outcome.Applied)
+        waitFor { !shows("1 item") }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun placingOpensTheNewSheetOnlyWhenEnabled() = parity {
+        val label = "Open the new item after placing a thought"
+        menu("Settings")
+        see(label)
+        compose.onNodeWithText(label).performScrollTo().assertIsOff().performClick().assertIsOn()
+        shot("setting")
+        dock("Areas")
+        compose.runOnIdle { app.capture.type("Paint the trellis"); app.capture.begin() }
+        waitFor { app.capture.place.value.topic != null && !app.capture.matches.value.looking }
+        tap("Place as new")
+        see("Item settings")
+        check(app.opened.value == Opened.Item(item("Paint the trellis").id))
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun finishingInAListKeepsTheHandOrder() = parity {
+        val titles = listOf("Replace the rear tire", "True the front wheel", "Buy a hose splitter")
+        savedList("Saturday jobs", titles)
+        icon("Finish True the front wheel")
+        see("Finished Thu, Dec 24")
+        val tops = titles.map { compose.onNodeWithText(it).fetchSemanticsNode().positionInWindow.y }
+        check(tops.zipWithNext().all { (a, b) -> a < b })
+        check(item(titles[1]).status == "done")
+        shot("list-order")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun slippedWindowUsesTheCalendarAndCountsTheSlip() = parity {
+        list().performScrollToNode(hasText("New window"))
+        tap("New window")
+        see("New period")
+        compose.onNode(hasAnyAncestor(hasContentDescription("Deadline")) and hasClickAction()).performClick()
+        icon("2026-12-29")
+        see("12/29/2026")
+        check(item("Buy a hose splitter").let { it.slipped && it.deadline == "2026-12-29" })
+        compose.onNode(hasAnyAncestor(hasContentDescription("Or a single date")) and hasClickAction()).performClick()
+        icon("2026-12-28")
+        waitFor { compose.onAllNodesWithTag("sheet").fetchSemanticsNodes().isEmpty() }
+        val updated = item("Buy a hose splitter")
+        check(updated.effectiveStart == "2026-12-28" && updated.slipCount == 1)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun slippedRowAndNewWindowNameTheDate() = parity {
+        val anchor = item("True the front wheel")
+        val task = item("Buy a hose splitter")
+        check(engine { run("setDeadline", buildJsonObject {
+            put("nodeId", anchor.id); put("deadline", "2026-12-22")
+        }, quiet = true) } is Outcome.Applied)
+        for (days in listOf(5, 1)) {
+            check(engine { run("setWindow", buildJsonObject {
+                put("nodeId", task.id)
+                putJsonObject("window") { put("kind", "relative"); put("nodeId", anchor.id); put("days", days) }
+            }, quiet = true) } is Outcome.Applied)
+            val unit = if (days == 1) "day" else "days"
+            waitFor { (app.doNext.value as? View.Ready)?.data?.slipped?.singleOrNull()?.window == "$days $unit before ${anchor.title}" }
+        }
+        val label = "1 day before ${anchor.title}"
+        list().performScrollToNode(hasText("New window"))
+        see("Slipped · $label")
+        shot("relative-row")
+        tap("New window")
+        see("New period")
+        compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("sheet"))).assertIsSelected()
+        shot("relative-window")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun aDeadlineAloneCanBeFinishedAndReopened() = parity {
+        val task = item("Sharpen the mower blade")
+        check(engine { run("setDeadline", buildJsonObject {
+            put("nodeId", task.id); put("deadline", "2026-12-29")
+        }, quiet = true) } is Outcome.Applied)
+        dock("Timeline")
+        see("By month")
+        list().performScrollToNode(hasContentDescription("Finish ${task.title}"))
+        icon("Finish ${task.title}")
+        waitFor { compose.onAllNodesWithContentDescription("Reopen ${task.title}").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Reopen ${task.title}").assertIsOn().performClick()
+        waitFor { compose.onAllNodesWithContentDescription("Finish ${task.title}").fetchSemanticsNodes().isNotEmpty() }
+        check(item(task.title).status == "open")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun finishedDetailHasNoSchedule() = parity {
+        detail("Order compost")
+        see("Do it again")
+        compose.onNodeWithText("When will you get to it?").assertDoesNotExist()
+        compose.onNodeWithText("New period").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun restoredDraftNeedsAChoice() = parity {
+        val task = item("Replace the rear tire")
+        val key = FormKey.edit(task.id)
+        compose.runOnIdle {
+            app.forms.keep(key, mapOf(NAME to task.title)) {
+                it.copy(values = mapOf(NAME to "Fit a puncture-resistant tire", NOTES to "Check the rim"))
+            }
+        }
+        check(engine { run("renameNode", buildJsonObject {
+            put("nodeId", task.id); put("title", "Replace both tires")
+        }, quiet = true) } is Outcome.Applied)
+        detail("Replace both tires")
+        tap("Item settings")
+        tap("Edit details")
+        see("This was changed since you started typing.")
+        compose.onNodeWithText("Save changes").assertIsNotEnabled()
+        compose.onNodeWithText("Discard").assertIsDisplayed()
+        shot("draft-changed")
+        tap("Use saved")
+        compose.onNode(hasContentDescription("Name") and hasSetTextAction()).assertTextEquals("Replace both tires")
+        tap("Save changes")
+        waitFor { !shows("Save changes") }
+        check(item("Replace both tires").body == "Check the rim")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun moveTopicWithItsItems() = parity {
+        val source = item("Sharpen the mower blade").areaId
+        check(engine { run("editNode", buildJsonObject { put("nodeId", source); put("privacy", "none") }, quiet = true) } is Outcome.Applied)
+        garden()
+        list().performScrollToNode(hasContentDescription("Topic settings for Tools"))
+        icon("Topic settings for Tools")
+        list().performScrollToNode(hasText("Move to another area"))
+        tap("Move to another area")
+        see("Move")
+        compose.onNode(hasText("Bike") and hasAnyAncestor(hasTestTag("sheet"))).performClick()
+        compose.onNode(hasText("Bike") and hasText("Agents will be able to read this.")).assertIsDisplayed()
+        shot("move-topic")
+        tap("Move")
+        waitFor { compose.onAllNodesWithTag("sheet").fetchSemanticsNodes().isEmpty() }
+        check(item("Sharpen the mower blade").let { it.areaTitle == "Bike" && it.effectivePrivacy == "any" })
+        list().performScrollToNode(hasContentDescription("Topic settings for Maintenance"))
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun reorderAreaCards() = parity {
+        dock("Areas")
+        see("Browse areas, topics and items.")
+        see("Reorder")
+        val position = compose.onNodeWithText("New area").fetchSemanticsNode().positionInWindow
+        tap("Reorder")
+        check(position == compose.onNodeWithText("New area").fetchSemanticsNode().positionInWindow)
+        icon("Move Bike up")
+        waitFor { compose.onAllNodesWithContentDescription("Move Garden up").fetchSemanticsNodes().isNotEmpty() }
+        check(engine { reads.answerOf(Queries.areas) }.first().area.title == "Bike")
+        shot("reorder-areas")
+        dock("Timeline")
+        dock("Areas")
+        see("Reorder")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun doItAgainKeepsTheFinishedOccurrence() = parity {
+        detail("Order compost")
+        tap("Do it again")
+        see("When will you get to it?")
+        val both = tasks().filter { it.title == "Order compost" }
+        check(both.size == 2 && both.count { it.status == "done" } == 1)
+        check(app.opened.value == Opened.Item(both.single { it.status == "open" }.id))
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun addSelectionUpToTheLimitAndUndoTogether() = parity {
+        val titles = listOf("True the front wheel", "Sharpen the mower blade", "Train for the charity ride")
+        savedList("Bike and garden", titles)
+        tap("Select")
+        titles.forEach { tap(it) }
+        see("3 selected")
+        tap("+ Do next")
+        waitFor { compose.onAllNodesWithText("Do next is full.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        see("1 selected")
+        val next = engine { reads.answerOf(Queries.doNext) }
+        check(next.entries.size == next.limit && next.entries.takeLast(2).map { it.node.title } == titles.take(2))
+        tap("Undo")
+        waitFor { (app.doNext.value as? View.Ready)?.data?.entries?.size == 3 }
+    }
+
+    private fun pictures(size: String, datesOnly: Boolean = false, settingsOnly: Boolean = false, parity: (Parity.() -> Unit)? = null) {
         val width = size.substringBefore("x").toInt()
         val height = size.substringAfter("x").toInt()
         val phone = width == 390
@@ -655,7 +989,7 @@ class ScreensTest {
                             fixed("feedback", hasTestTag("page"))
                             fixed("feedback", hasTestTag("dock"))
                             fixed("feedback", hasText("Slipped"))
-                            if (name == "feedback-offline") compose.onNodeWithText("Offline", substring = true).assertDoesNotExist()
+                            if (name == "feedback-offline") compose.onNodeWithText("Offline · Saved here").assertIsDisplayed()
                         }
                         name == "closest-loading" -> {
                             compose.onNodeWithText("Loading…").assertIsDisplayed()
@@ -679,6 +1013,7 @@ class ScreensTest {
                     val theme = if (night) "dark" else "light"
                     val screens = File(System.getProperty("atlas.screens"))
                     val folder = when {
+                        parity != null -> screens.resolveSibling("pictures-parity")
                         datesOnly -> screens.resolveSibling("pictures-dates")
                         settingsOnly -> screens.resolveSibling("pictures-settings")
                         else -> screens
@@ -740,13 +1075,23 @@ class ScreensTest {
             fun tap(label: String) = compose.onAllNodesWithText(label).onFirst().performClick()
             fun icon(label: String) = compose.onNodeWithContentDescription(label).performClick()
             fun say(mark: String, trouble: String? = null) {
+                // Let the reply to the engine's initial state request arrive before
+                // simulating a change. Otherwise it can overwrite the new mark.
+                waitFor { app.engine.state.value.mark != "unknown" }
                 engine.say("""{"kind":"state","mark":"$mark","trouble":${if (trouble == null) "null" else "\"$trouble\""}}""")
                 waitFor { app.engine.state.value == EngineState(mark, trouble) }
             }
             try {
+                if (parity != null) {
+                    compose.runOnIdle { engine.connect(app.engine) }
+                    waitFor { app.doNext.value is View.Ready && app.inboxCount.value > 0 }
+                    say("connected")
+                    Parity(app, ::waitFor, ::shot) { say(it) }.parity()
+                    return
+                }
                 if (device != null) {
                     compose.runOnIdle { engine.connect(app.engine) }
-                    waitFor { app.doNext.value is View.Ready }
+                    waitFor { app.doNext.value is View.Ready && app.inboxCount.value > 0 }
                     say("connected")
                     settingsScreens(app, engine, device, ::waitFor, ::shot, { keyboard(it) })
                     return
@@ -1115,7 +1460,7 @@ class ScreensTest {
                         }
                         "relative", "relative-empty", "relative-restored", "relative-many" -> {
                             compose.onNodeWithText("Before an item’s date…").performScrollTo().performClick()
-                            compose.onNodeWithText("Cancel").assertIsDisplayed()
+                            compose.onNodeWithText(if (name == "relative-restored") "Discard" else "Cancel").assertIsDisplayed()
                         }
                         "address-edit" -> compose.onNodeWithContentDescription("Server address").performTextReplacement("https://new.example.org")
                         "address-restored" -> compose.onNode(hasSetTextAction() and hasText("https://new.example.org")).assertExists()
@@ -1188,14 +1533,16 @@ class ScreensTest {
                         val page = hasAnyAncestor(hasTestTag("page"))
                         val vertical = SemanticsProperties.VerticalScrollAxisRange
                         val scroll = compose.onAllNodes(page and SemanticsMatcher.keyIsDefined(vertical)).onFirst()
+                        if (name == "timeline") scroll.performScrollToNode(hasText("Earlier"))
                         scroll.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, 10000f) }
+                        if (name == "timeline") compose.onNodeWithText("Earlier").assertIsDisplayed()
                         val range = scroll.fetchSemanticsNode().config[vertical]
                         check(range.value() == range.maxValue()) { "$name did not reach its last row" }
                         val top = compose.onAllNodesWithTag("bottom-tools").fetchSemanticsNodes().singleOrNull()?.boundsInRoot?.top
                             ?: compose.onNodeWithTag("dock").fetchSemanticsNode().boundsInRoot.top
                         for (node in compose.onAllNodes(page and hasClickAction()).fetchSemanticsNodes()) {
                             check(node.boundsInRoot.isEmpty || node.positionInRoot.y + node.size.height <= top) {
-                                "$name $size: control cut off at the end of the page: ${node.config}"
+                                "$name $size: control cut off at the end of the page: ${node.boundsInRoot}, ${node.positionInRoot} ${node.size} above $top: ${node.config}"
                             }
                         }
                     }
@@ -1329,11 +1676,11 @@ class ScreensTest {
                             shot("relative-filter")
                         }
                         "relative-restored" -> {
-                            tap("Cancel")
+                            tap("Discard")
                             tap("Before an item’s date…")
                             compose.onNodeWithText("Set window").assertIsNotEnabled()
                         }
-                        "address-restored" -> tap("Cancel")
+                        "address-restored" -> tap("Discard")
                         "limit-refused" -> {
                             tap("Cancel")
                             compose.onNodeWithText("Save limit").assertDoesNotExist()

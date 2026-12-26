@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { useOverlay, type NodeRow, type WindowChoice } from '../index.js';
+import { useOverlay, type ListCard, type NodeRow, type WindowChoice } from '../index.js';
 import { Icon } from './icons.js';
 
 type ButtonProps = ComponentProps<'button'>;
@@ -26,6 +26,14 @@ export function Lock({ label = 'Private' }: { label?: string }) {
 /** The lock of a private row, saying what it is private through. */
 export function RowLock({ row }: { row: Pick<NodeRow, 'privateLabel'> }) {
   return row.privateLabel === null ? null : <Lock label={row.privateLabel} />;
+}
+/** Display the type in words while forms and routes keep the stored value. */
+export function typeLabel(type: string, capitalized = false) {
+  const words = type.replaceAll('_', ' ');
+  return capitalized ? words.charAt(0).toUpperCase() + words.slice(1) : words;
+}
+export function listRule({ rule, ruleLabel }: Pick<ListCard, 'rule' | 'ruleLabel'>) {
+  return rule?.itemType ? ruleLabel.replace('Type · ' + rule.itemType, 'Type · ' + typeLabel(rule.itemType)) : ruleLabel;
 }
 export function yearlyLabel(row: NodeRow | null) {
   return row?.itemType === 'person' ? 'Birthday · Yearly' : 'Yearly';
@@ -86,11 +94,13 @@ export function WindowButtons({
   choices,
   onChoose,
   clear,
+  children,
   disabled,
 }: {
   choices: readonly WindowChoice[];
   onChoose: (choice: WindowChoice) => void;
   clear?: () => void;
+  children?: ReactNode;
   disabled?: boolean;
 }) {
   return (
@@ -101,6 +111,7 @@ export function WindowButtons({
           {choice.detail && ' · ' + choice.detail}
         </Button>
       ))}
+      {children}
       {clear && (
         <Button data-win="" disabled={disabled} aria-label="Clear window" onClick={clear}>
           Clear

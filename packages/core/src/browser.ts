@@ -342,6 +342,7 @@ export {
   ERASED_NOTICE,
   KEPT_NOTICE,
   findScrubTargets,
+  holdsErased,
   scrubThought,
   scrubTargetRef,
   findScrubTargetsInputSchema,

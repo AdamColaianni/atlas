@@ -30,6 +30,33 @@ class CaptureTest {
     }
 
     @Test
+    fun `keeping a repeat always says so and opens the finished item only when enabled`() = runBlocking {
+        withContext(main) {
+            SampleEngine().use { engine ->
+                val app = App(engine, MemoryDrafts(), main)
+                engine.connect(app.atlas.engine)
+                val capture = app.atlas.capture
+                try {
+                    for (enabled in listOf(false, true)) {
+                        capture.openNewItem = enabled
+                        capture.type("Order compost")
+                        capture.begin()
+                        app.until("the finished match") { capture.matches.value.rows.any { it.done && it.row.title == "Order compost" } }
+                        val row = capture.matches.value.rows.first { it.done && it.row.title == "Order compost" }.row
+                        capture.same(row)
+                        app.until("the offer") { capture.state.value.again != null && !capture.state.value.busy }
+                        capture.close()
+                        assertEquals(if (enabled) Opened.Item(row.id) else null, app.atlas.opened.value)
+                        check(app.atlas.notices.tryReceive().getOrThrow().startsWith("Counted as a repeat"))
+                    }
+                } finally {
+                    app.scope.cancel()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a thought whose answer was lost with the app is stored once, and its draft goes`() = runBlocking {
         withContext(main) {
             val drafts = MemoryDrafts()

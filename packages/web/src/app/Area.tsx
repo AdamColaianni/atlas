@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import {
   useAreaPage,
+  useListsView,
   useDetailView,
   useHistoryView,
   useLevelChange,
@@ -19,7 +20,7 @@ import {
   type TopicSection,
   type LevelChange,
 } from '../index.js';
-import { Button, Quiet, RowLock, Switch, Empty, Card } from '../ui/controls.js';
+import { Button, Quiet, RowLock, Switch, Empty, Card, listRule } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Editor } from '../ui/overlay.js';
@@ -112,6 +113,7 @@ function SettingsBody({ data, actions, level, cards }: ItemProps & { level: Leve
       },
     );
   };
+  useCommandWithin(controls, 'item.move', () => set('move'), !area);
   useCommandWithin(controls, 'item.rename', () => set('edit'));
   useDeleteKey(controls, row, remove);
   useCommandWithin(controls, 'item.archive', archive);
@@ -160,6 +162,7 @@ function SettingsBody({ data, actions, level, cards }: ItemProps & { level: Leve
         {row.isProject && waiting.isWaiting && <Quiet onClick={() => action.run(() => actions.clearWaiting(id))}>Clear waiting</Quiet>}
         <div className="actions node-actions">
           <Quiet id={'edit-' + id} onClick={() => set('edit')}>Edit details</Quiet>
+          {!area && <Button id={'move-' + id} onClick={() => set('move')}>Move to another area</Button>}
           {[level.data?.up, level.data?.down].map(
             (c) =>
               c && (
@@ -273,6 +276,22 @@ function Fold({ count, children, expand = false }: { count: number; children: Re
   ) : null;
 }
 type TopicProps = { topic: TopicSection; actions: AreaPageActions; work: ReturnType<typeof useWork> };
+function ProjectOffer({ row, actions }: { row: NodeRow; actions: AreaPageActions }) {
+  const action = useAction();
+  return (
+    <div className="offer">
+      <b>All tasks are done.</b>
+      <p>Is “{row.title}” finished?</p>
+      <div className="btns">
+        <Button id={'keep-open-' + row.id} disabled={action.busy} onClick={() => actions.keepProjectOpen(row.id)}>Keep open</Button>
+        <Button id={'finish-project-' + row.id} className="pri" disabled={action.busy}
+          onClick={() => action.run(() => actions.finishProject(row.id))}>Finish project</Button>
+      </div>
+      {action.problem}
+    </div>
+  );
+}
+
 function Topic({ topic: t, actions, work }: TopicProps) {
   const { row } = t,
     options = useOptions(row, t.links),
@@ -311,6 +330,7 @@ function Topic({ topic: t, actions, work }: TopicProps) {
             <Notes body={t.prose} fields={t.fields} />
           </dl>
         )}
+        {t.finishOffer && <ProjectOffer row={row} actions={actions} />}
         {options.body}
       </div>
       {items.slice(0, limited ? 10 : undefined).map((r) => (
@@ -332,6 +352,25 @@ function Topic({ topic: t, actions, work }: TopicProps) {
     </section>
   );
 }
+function PinnedLists({ lists }: { lists: AreaPageData['pinnedLists'] }) {
+  const view = useListsView();
+  const labels = new Map(view.data?.lists.map((list) => [list.id, listRule(list)]));
+  return (
+    <>
+      {view.error && <ReadStatus view={view} label="list rules" />}
+      {lists.map((list) => (
+        <Link className="lineup entry" key={list.id} to={list.to}>
+          <div>
+            <b>{list.title}</b>
+            <div className="meta pinned-rule">{labels.get(list.id)}</div>
+          </div>
+          <Icon name="right" />
+        </Link>
+      ))}
+    </>
+  );
+}
+
 function Page({ data, actions }: { data: AreaPageData; actions: AreaPageActions }) {
   const { area: a, topics } = data,
     options = useOptions(a.row, data.links),
@@ -386,12 +425,7 @@ function Page({ data, actions }: { data: AreaPageData; actions: AreaPageActions 
         )}
         {options.body}
       </div>
-      {data.pinnedLists.map((l) => (
-        <Link className="lineup entry" key={l.id} to={l.to}>
-          <b>{l.title}</b>
-          <Icon name="right" />
-        </Link>
-      ))}
+      {!!data.pinnedLists.length && <PinnedLists lists={data.pinnedLists} />}
       {!!data.routines.length && work.mode !== 'order' && (
         <Card
           label="Routines"

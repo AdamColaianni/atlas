@@ -26,7 +26,7 @@ data class TreeState(
     val path: List<Choice>, val groups: Map<String, List<TreeEntry>>, val items: List<Row> = emptyList(),
     val reordering: Boolean = false,
 )
-data class AreasState(val groups: Map<String, List<AreaCard>>, val tree: TreeState? = null)
+data class AreasState(val groups: Map<String, List<AreaCard>>, val tree: TreeState? = null, val reordering: Boolean = false)
 data class AreaActions(
     val tree: (Boolean) -> Unit, val create: () -> Unit, val open: (String) -> Unit, val backTo: (Int) -> Unit,
     val finish: (Row) -> Unit, val order: (Boolean) -> Unit, val shift: (String, Int) -> Unit,
@@ -67,8 +67,8 @@ internal fun AreaMenu(groups: Map<String, List<AreaCard>>, open: (String) -> Uni
 internal fun AreasScreen(state: AreasState, actions: AreaActions) {
     val tree = state.tree
     val path = tree?.path.orEmpty()
-    val reorder = tree?.reordering == true
-    BackHandler(tree != null && (path.isNotEmpty() || reorder)) {
+    val reorder = tree?.reordering ?: state.reordering
+    BackHandler(path.isNotEmpty() || reorder) {
         if (reorder) actions.order(false) else actions.backTo(path.lastIndex)
     }
     Column(Modifier.fillMaxSize().padding(horizontal = gutter)) {
@@ -81,12 +81,19 @@ internal fun AreasScreen(state: AreasState, actions: AreaActions) {
                 item {
                     Words("Browse areas, topics and items.", color = colors.mute)
                     Space(10)
-                    Button("New area", icon = Mark.Plus, click = actions.create)
+                    Line {
+                        if (reorder || state.groups.values.any { it.size > 1 }) {
+                            Link(if (reorder) "Done" else "Reorder", modifier = Modifier.width(76.dp).heightIn(min = 48.dp)) { actions.order(!reorder) }
+                        }
+                        Button("New area", icon = Mark.Plus, click = actions.create)
+                    }
                     if (state.groups.isEmpty()) { Space(16); Panel { Empty("No areas yet.") } }
                 }
                 state.groups.forEach { (label, rows) ->
                     item { Section(label) }
-                    items(rows, key = { it.id }) { area ->
+                    if (reorder) itemsIndexed(rows, key = { _, area -> area.id }) { i, area ->
+                        Slice(i == 0, i == rows.lastIndex) { OrderLine(area.id, area.title, i, rows.size, actions.shift, private = area.private) }
+                    } else items(rows, key = { it.id }) { area ->
                         Panel(Modifier.clip(card).clickable { actions.open(area.id) }) {
                             Column(Modifier.padding(18.dp)) {
                                 Line {
@@ -117,7 +124,7 @@ internal fun AreasScreen(state: AreasState, actions: AreaActions) {
                     if (index == path.lastIndex) Words(choice.title, 13, colors.mute, modifier = Modifier.weight(1f, false))
                     else Link(choice.title, modifier = Modifier.weight(1f, false), size = 13) { actions.backTo(index + 1) }
                 }
-                if (path.isNotEmpty()) Link(if (reorder) "Done" else "Reorder", size = 13) { actions.order(!reorder) }
+                if (path.isNotEmpty() || reorder || tree.groups.values.any { it.size > 1 }) Link(if (reorder) "Done" else "Reorder", modifier = Modifier.width(76.dp).heightIn(min = 48.dp), size = 13) { actions.order(!reorder) }
             }
             Space(10)
             key(path) {
@@ -146,7 +153,7 @@ internal fun AreasScreen(state: AreasState, actions: AreaActions) {
                             }
                             itemsIndexed(entries, key = { _, entry -> entry.id }) { i, entry ->
                                 Slice(false, group == tree.groups.keys.last() && i == entries.lastIndex) {
-                                    if (reorder) OrderLine(entry.id, entry.title, i, entries.size, actions.shift)
+                                    if (reorder) OrderLine(entry.id, entry.title, i, entries.size, actions.shift, private = entry.private)
                                     else Line(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { actions.open(entry.id) }.padding(horizontal = 14.dp)) {
                                         if (entry.private) Glyph(Mark.Lock, label = "Private", size = 16)
                                         Words(entry.title, weight = 500, modifier = Modifier.weight(1f))
@@ -166,11 +173,12 @@ internal fun AreasScreen(state: AreasState, actions: AreaActions) {
 }
 
 @Composable
-internal fun OrderLine(id: String, title: String, index: Int, size: Int, shift: (String, Int) -> Unit, entry: Row? = null) {
+internal fun OrderLine(id: String, title: String, index: Int, size: Int, shift: (String, Int) -> Unit, entry: Row? = null, private: Boolean = entry?.locked != null) {
     Line(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 12.dp, end = 4.dp), 0) {
+        PrivacyMark(private)
         Column(Modifier.weight(1f)) { Words(title); if (entry != null) EntryDetails(entry) }
-        if (index > 0) TapIcon(Mark.Up, "Move $title up") { shift(id, -1) } else Space(44)
-        if (index < size - 1) TapIcon(Mark.Down, "Move $title down") { shift(id, 1) } else Space(44)
+        if (index > 0) TapIcon(Mark.Up, "Move $title up", size = 48.dp) { shift(id, -1) } else Space(48)
+        if (index < size - 1) TapIcon(Mark.Down, "Move $title down", size = 48.dp) { shift(id, 1) } else Space(48)
     }
 }
 
@@ -186,6 +194,7 @@ data class TopicState(
     val fields: List<Pair<String, String>> = emptyList(),
     val merged: List<MergedLine> = emptyList(),
     val routineLog: List<String> = emptyList(),
+    val singleItem: Boolean = false,
 )
 data class AreaState(
     val id: String, val title: String, val description: String, val kind: String, val reference: Boolean,
@@ -200,7 +209,7 @@ data class AreaState(
     val merged: List<MergedLine> = emptyList(),
     val routineLog: List<String> = emptyList(),
 )
-enum class BulkAction { Schedule, Move, List, Archive, Delete }
+enum class BulkAction { Schedule, Move, List, Archive, Delete, Next }
 data class SelectionActions(val select: (Boolean) -> Unit, val pick: (String) -> Unit, val bulk: (BulkAction) -> Unit)
 data class AreaPageActions(
     val all: () -> Unit, val createTopic: () -> Unit, val tree: () -> Unit, val open: (String) -> Unit,
@@ -229,6 +238,7 @@ internal fun SelectionBar(ids: Set<String>, actions: SelectionActions) {
                     Button("Make list", compact = true) { actions.bulk(BulkAction.List) }
                     Button("Move", compact = true) { actions.bulk(BulkAction.Move) }
                     Button("Schedule", compact = true) { actions.bulk(BulkAction.Schedule) }
+                    Button("+ Do next", Modifier.heightIn(min = 48.dp), compact = true) { actions.bulk(BulkAction.Next) }
                 }
             }
         }
@@ -408,7 +418,7 @@ internal fun AreaPage(state: AreaState, actions: AreaPageActions, scroll: LazyLi
             val hasArchive = topic.archive.isNotEmpty()
             item("topic-$id") {
                 Slice(true, rows.isEmpty() && !hasArchive) {
-                    if (order) OrderLine(id, topic.title, index, topics.size, actions.shift)
+                    if (order) OrderLine(id, topic.title, index, topics.size, actions.shift, private = !topic.privacy.readable)
                     else {
                         Column(Modifier.padding(12.dp)) {
                             Line {
@@ -423,7 +433,13 @@ internal fun AreaPage(state: AreaState, actions: AreaPageActions, scroll: LazyLi
                                         open == 1 -> "1 item"
                                         else -> "$open items"
                                     }
-                                    Words(listOfNotNull(count, topic.summary).joinToString(" · "), 13, colors.mute)
+                                    // Warnings arrive after the tree. Only the colours change then.
+                                    if (topic.rows.size == 1 && !topic.archived && !state.archived) Wrap(gap = 6) {
+                                        Pill(count,
+                                            if (topic.singleItem) colors.warn else colors.mute,
+                                            if (topic.singleItem) colors.warnBg else Color.Transparent)
+                                        topic.summary?.let { Words(it, 13, colors.mute) }
+                                    } else Words(listOfNotNull(count, topic.summary).joinToString(" · "), 13, colors.mute)
                                 }
                                 TapIcon(Mark.Settings, "Topic settings for ${topic.title}", colors.acc,
                                     if (id in expanded) colors.tint else Color.Transparent, selected = id in expanded) {

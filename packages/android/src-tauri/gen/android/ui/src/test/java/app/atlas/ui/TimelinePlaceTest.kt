@@ -86,6 +86,11 @@ class TimelinePlaceTest {
                 ready()
                 assertEquals("Where I left it", 4 to 9, scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset)
                 assertTrue(planning.placed)
+                compose.runOnIdle { planning.shiftMonths(-1) }
+                waitFor { (planning.timeline.value as? View.Ready)?.data?.state?.earlier == "August 2026" }
+                compose.runOnIdle { run++ }
+                ready()
+                assertEquals("August 2026", (planning.timeline.value as View.Ready).data.state.earlier)
             } finally {
                 scope.cancel()
             }

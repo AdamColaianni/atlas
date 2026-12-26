@@ -65,10 +65,14 @@ export type CommandId =
   | 'list.selectRange'
   | 'list.selectAll'
   | 'list.clear'
+  | 'list.reorder'
   | 'list.open'
   // On the selected row or rows
   | 'item.toggleDone'
+  | 'item.changeType'
+  | 'item.again'
   | 'item.rename'
+  | 'item.before'
   | 'item.schedule'
   | 'item.doNext'
   | 'item.move'
@@ -162,11 +166,15 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'list.extendNext', keys: [], label: 'Extend the selection down', group: 'Rows', repeats: true },
   { command: 'list.extendPrevious', keys: [], label: 'Extend the selection up', group: 'Rows', repeats: true },
   { command: 'list.selectAll', keys: [], label: 'Select every row', group: 'Rows' },
+  { command: 'list.reorder', keys: ['R'], label: 'Start or finish reordering', group: 'Rows' },
   { command: 'list.clear', keys: [], label: 'Clear the selection', group: 'Rows' },
   { command: 'fold.toggle', keys: ['z a'], label: 'Open or close a fold (settings, archived rows)', group: 'Rows' },
 
   { command: 'item.toggleDone', keys: ['Space'], label: 'Mark done, or reopen', group: 'Selected item' },
+  { command: 'item.before', keys: ['b'], label: 'Before an item’s date…', group: 'Selected item' },
   { command: 'item.schedule', keys: ['s'], label: 'Schedule', group: 'Selected item' },
+  { command: 'item.changeType', keys: ['t'], label: 'Change type', group: 'Selected item' },
+  { command: 'item.again', keys: ['a'], label: 'Do it again', group: 'Selected item' },
   { command: 'item.rename', keys: ['r'], label: 'Rename', group: 'Selected item' },
   { command: 'item.move', keys: ['m'], label: 'Move to another place', group: 'Selected item' },
   { command: 'item.moveDown', keys: ['J'], label: 'Move the row down in its order', group: 'Selected item' },
@@ -175,7 +183,7 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'item.demote', keys: ['<'], label: 'Make the topic an item', group: 'Selected item' },
   { command: 'item.trash', keys: ['d d'], label: 'Delete to the trash', group: 'Selected item' },
   { command: 'item.archive', keys: [], label: 'Archive', group: 'Selected item' },
-  { command: 'item.doNext', keys: [], label: 'Add to or remove from Do next', group: 'Selected item' },
+  { command: 'item.doNext', keys: ['D'], label: 'Add to or remove from Do next', group: 'Selected item' },
 
   { command: 'tree.left', keys: ['h', 'ArrowLeft'], label: 'Tree column to the left', group: 'Tree', repeats: true },
   { command: 'tree.right', keys: ['l', 'ArrowRight'], label: 'Tree column to the right', group: 'Tree', repeats: true },
@@ -184,7 +192,7 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'timeline.later', keys: [], label: 'Show later', group: 'Timeline', repeats: true },
   { command: 'timeline.today', keys: [], label: 'Back to today', group: 'Timeline' },
 
-  { command: 'capture.same', keys: ['Enter'], label: 'Same as the highlighted match', group: 'Capture', whileTyping: 'single-line' },
+  { command: 'capture.same', keys: ['Enter'], label: 'Same or put in the highlighted area or topic', group: 'Capture', whileTyping: 'single-line' },
   { command: 'capture.nextMatch', keys: ['Mod+j'], label: 'Highlight the next match', group: 'Capture', whileTyping: true, repeats: true },
   { command: 'capture.previousMatch', keys: ['Mod+k'], label: 'Highlight the match before', group: 'Capture', whileTyping: true, repeats: true },
   { command: 'capture.place', keys: ['Shift+Enter'], label: 'Place as new', group: 'Capture', whileTyping: 'single-line' },

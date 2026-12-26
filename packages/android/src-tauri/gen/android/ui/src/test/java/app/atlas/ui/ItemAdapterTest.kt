@@ -127,7 +127,7 @@ class ItemAdapterTest {
         add("Romy Green", "1992-05-08", birthday = true)
         add("Past start", "2024-04-13")
         add("Future start", "2026-12-28")
-        val flags = atlas.reads.answerOf(PlanQueries.flagsFrom(LocalDate.parse("2026-12-25")))
+        val flags = atlas.reads.answerOf(PlanQueries.timeline("2026-12-24")).flags
         assertTrue(flags.any { it.title == "Romy Green" && it.itemType == "person" && it.repeats == "yearly" })
         assertTrue(flags.any { it.title == "Past start" })
         until("the stored future date is offered") { shown()?.state?.schedule?.anchors?.any { it.title == "Future start" } == true }

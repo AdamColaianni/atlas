@@ -1,7 +1,8 @@
 import { Fragment, useState } from 'react';
 import { isRhythm, RHYTHM_LABELS } from '../index.js';
 import type { DetailActions, DetailData, LinkRow, LinkRows, ThoughtCard } from '../index.js';
-import { IconButton, Quiet, Yearly } from '../ui/controls.js';
+import { IconButton, Quiet, Yearly, typeLabel } from '../ui/controls.js';
+import { WindowLabel } from '../ui/row.js';
 import { useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { useVisit } from './Rows.js';
@@ -130,7 +131,7 @@ export function Merged({ data }: { data: DetailData }) {
       {data.mergedFrom.map(({ row, body, fields, mergedAt, droppedLinks }) => (
         <article key={row.id}>
           <Yearly row={row} />
-          <b>{row.title}</b> <span className="pill">{row.itemType ?? (row.isProject ? 'project' : row.kind)}</span>
+          <b>{row.title}</b> <span className="pill">{row.itemType ? typeLabel(row.itemType) : row.isProject ? 'project' : row.kind}</span>
           {mergedAt && <div className="meta">Merged {mergedAt.label}</div>}
           {(fields.length > 0 || body || row.window || row.deadline || row.rhythm || row.waitingOn) && (
             <dl className="node-notes">
@@ -151,7 +152,7 @@ export function Merged({ data }: { data: DetailData }) {
                 <>
                   <dt>Window</dt>
                   <dd>
-                    {row.window.label}
+                    <WindowLabel window={row.window} />
                     {(row.window.period || row.window.relative) && row.window.range && ' · ' + row.window.range}
                   </dd>
                 </>

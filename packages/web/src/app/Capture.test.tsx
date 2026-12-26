@@ -109,8 +109,8 @@ describe('after an answer', () => {
 
   it.each([
     ['Same', 'Counted as a repeat (×1). Nothing new was created.'],
-    ['Part of it', 'Added to the notes for “Replace the rear tire”.'],
-    ['Related', 'Created next to the related item, and linked to it.'],
+    ['Add to notes', 'Added to the notes for “Replace the rear tire”.'],
+    ['Link as new', 'Created next to the related item, and linked to it.'],
     ['Decide later in Inbox', 'Waiting in the Inbox.'],
   ])('%s says so, for a moment', async (label, message) => {
     const { world, router } = await openShell();

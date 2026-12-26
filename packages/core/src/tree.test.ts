@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { captureThought, resolveAsNew, resolveAsSame } from './capture.js';
-import { markDone } from './doing.js';
+import { markDone, setWaiting } from './doing.js';
 import { listEvents, selectRow, selectRows } from './events.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
 import { addLink, linkRelated } from './links.js';
@@ -144,13 +144,42 @@ describe('changing type', () => {
     expect(changeItemType(f.db, f.ctx, { itemId: f.items.walnutLoaf, itemType: 'fact' })).toMatchObject({ itemType: 'fact', status: null, doneAt: null });
   });
 
-  test('fields that no longer apply stay in history', () => {
+  test('the fields of the old type are kept, and changing back restores them', () => {
     const f = buildFixture();
-    editNode(f.db, f.ctx, { nodeId: f.items.watering, fields: { rhythm: 'weekly' } });
-    const changed = changeItemType(f.db, f.ctx, { itemId: f.items.watering, itemType: 'task' });
-    expect(changed.fields).toEqual({});
-    const event = listEvents(f.db, { entity: 'nodes', entityId: f.items.watering }).at(-1);
-    expect(JSON.parse(String(event?.before?.['fields']))).toEqual({ rhythm: 'weekly' });
+    const { id } = createItem(f.db, f.ctx, { topicId: f.topics.boatChandlery, title: 'Rope shop', itemType: 'link', fields: { url: 'https://rope.example' } });
+    expect(changeItemType(f.db, f.ctx, { itemId: id, itemType: 'task' }).fields).toEqual({ url: 'https://rope.example' });
+    expect(changeItemType(f.db, f.ctx, { itemId: id, itemType: 'routine', fields: { rhythm: 'weekly' } }).fields).toEqual({ url: 'https://rope.example', rhythm: 'weekly' });
+    expect(changeItemType(f.db, f.ctx, { itemId: id, itemType: 'link', fields: { rhythm: null } })).toMatchObject({ itemType: 'link', fields: { url: 'https://rope.example' } });
+  });
+
+  test('what it waits on stays while it is waiting, and goes with the waiting', () => {
+    const f = buildFixture();
+    setWaiting(f.db, f.ctx, { nodeId: f.items.plumber, waitingOn: 'the shop to call back' });
+    expect(changeItemType(f.db, f.ctx, { itemId: f.items.plumber, itemType: 'routine' })).toMatchObject({ status: 'waiting', fields: { waitingOn: 'the shop to call back' } });
+    expect(changeItemType(f.db, f.ctx, { itemId: f.items.plumber, itemType: 'task', fields: { rhythm: 'weekly' } })).toMatchObject({ status: 'waiting', fields: { waitingOn: 'the shop to call back' } });
+    expect(changeItemType(f.db, f.ctx, { itemId: f.items.plumber, itemType: 'fact' })).toMatchObject({ status: null, fields: { rhythm: 'weekly' } });
+    expect(getNode(f.db, f.items.plumber).node.fields).not.toHaveProperty('waitingOn');
+  });
+
+  test('a date item keeps its type while a window counts back from its date', () => {
+    const f = buildFixture();
+    const change = (ctx = f.ctx) => changeItemType(f.db, ctx, { itemId: f.items.lampfest, itemType: 'task' });
+    setWindow(f.db, f.ctx, { nodeId: f.items.mendMarionette, window: { kind: 'relative', nodeId: f.items.lampfest, days: 14 } });
+    expect(change).toThrow('The window of "Mend the marionette for Lampfest" counts back from the date of "Lampfest".');
+    expect(ruleCode(change)).toBe('wrong_type');
+    expect(getNode(f.db, f.items.mendMarionette).node.effectiveEnd).toBe('2025-09-19');
+    // One an agent may not see is not named to it.
+    editNode(f.db, f.ctx, { nodeId: f.items.mendMarionette, privacy: 'none' });
+    expect(ruleCode(() => change({ actor: 'agent:claude', now: f.ctx.now }))).toBe('private');
+
+    // Finished, it has no window to lose; and with a deadline, that is what windows count back from.
+    markDone(f.db, f.ctx, { nodeId: f.items.mendMarionette });
+    expect(change()).toMatchObject({ itemType: 'task', fields: { date: '2025-09-20' } });
+    changeItemType(f.db, f.ctx, { itemId: f.items.lampfest, itemType: 'date' });
+    setWindow(f.db, f.ctx, { nodeId: f.items.readCues, window: { kind: 'relative', nodeId: f.items.lampfest, days: 3 } });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.lampfest, deadline: '2025-09-18' });
+    change();
+    expect(getNode(f.db, f.items.readCues).node.effectiveEnd).toBe('2025-09-17');
   });
 
   test('only items have a type', () => {
@@ -160,6 +189,16 @@ describe('changing type', () => {
 });
 
 describe('promote and demote (rule 3)', () => {
+  test('an item private through its topic stays private as a topic beside it', () => {
+    const f = buildFixture();
+    editNode(f.db, f.ctx, { nodeId: f.topics.boatUpkeep, privacy: 'none' });
+    expect(promoteItem(f.db, f.ctx, { itemId: f.items.refreshVarnish })).toMatchObject({ kind: 'topic', privacy: 'none', effectivePrivacy: 'none' });
+    // Under a private area it goes on inheriting, and an open one gets nothing of its own.
+    editNode(f.db, f.ctx, { nodeId: f.areas.house, privacy: 'none' });
+    expect(promoteItem(f.db, f.ctx, { itemId: f.items.plumber })).toMatchObject({ privacy: null, effectivePrivacy: 'none' });
+    expect(promoteItem(f.db, f.ctx, { itemId: f.items.readCues })).toMatchObject({ privacy: null, effectivePrivacy: 'any' });
+  });
+
   function promoted() {
     const f = buildFixture();
     const id = f.items.mendMarionette;

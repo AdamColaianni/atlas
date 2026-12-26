@@ -4,7 +4,7 @@ import { planTreeDrop, planTreeReparent, planTreeStep, type DropPlan, type StepD
 import { useDropRunner, type DropResult } from '../interaction/use-drop.js';
 import type { Route } from '../routing/routes.js';
 import { useNodeActions, type NodeActions } from './actions.js';
-import { topicSection, type ItemRow, type TopicSection } from './areas.js';
+import { topicSection, useProjectAnchors, type ItemRow, type TopicSection } from './areas.js';
 import { useRowContext } from './context.js';
 import { missingView, rowOf, viewModel, type NodeRow, type ViewModel } from './shapes.js';
 
@@ -65,6 +65,7 @@ export function useTreeView(route: { readonly areaId?: string; readonly topicId?
   const warnings = useRead('getWarnings');
   const areaId = route.areaId ?? areas.data?.[0]?.area.id ?? null;
   const tree = useRead('getAreaTree', areaId === null ? SKIP : { areaId });
+  const scheduling = useProjectAnchors(tree.data);
   const nodeActions = useNodeActions();
   const dropper = useDropRunner();
 
@@ -84,7 +85,7 @@ export function useTreeView(route: { readonly areaId?: string; readonly topicId?
     const archived = areaRows.filter((row) => row.flags.archived);
     const chosenTopicId = route.topicId ?? tree.data?.topics[0]?.topic.id ?? null;
     const topicRow = (entry: Parameters<typeof topicSection>[0]): TreeTopicRow => ({
-      ...topicSection(entry, context, warnings.data),
+      ...topicSection(entry, context, warnings.data, { scheduling }),
       chosen: entry.topic.id === chosenTopicId,
       choose: { name: 'tree', areaId: entry.topic.areaId, topicId: entry.topic.id },
     });
@@ -106,7 +107,7 @@ export function useTreeView(route: { readonly areaId?: string; readonly topicId?
       },
       depth: route.topicId !== undefined ? 2 : route.areaId !== undefined ? 1 : 0,
     };
-  }, [context, areas.data, tree.data, warnings.data, areaId, route.areaId, route.topicId]);
+  }, [context, areas.data, tree.data, warnings.data, scheduling, areaId, route.areaId, route.topicId]);
 
   // The tree as it is now, for a drop whose rows were picked up before a change arrived.
   const latest = useRef<{ parents: ReadonlyMap<string, string | null>; data: TreeData | null }>({ parents: new Map(), data: null });

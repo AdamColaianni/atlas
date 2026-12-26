@@ -17,6 +17,14 @@ function shape(f: ReturnType<typeof buildFixture>, areaId: string): [string, str
 }
 
 describe('promote a topic to an area', () => {
+  test('one private through its area stays private, with everything in it', () => {
+    const f = buildFixture();
+    editNode(f.db, f.ctx, { nodeId: f.areas.boat, privacy: 'none' });
+    expect(promoteTopic(f.db, f.ctx, { topicId: f.topics.boatUpkeep }).area).toMatchObject({ privacy: 'none', effectivePrivacy: 'none' });
+    expect(getNode(f.db, f.items.refreshVarnish).node.effectivePrivacy).toBe('none');
+    expect(promoteTopic(f.db, f.ctx, { topicId: f.topics.workbench }).area.privacy).toBeNull();
+  });
+
   test('every item moves unchanged into General, and everything follows the id', () => {
     const f = buildFixture();
     const topicId = f.topics.workbench;

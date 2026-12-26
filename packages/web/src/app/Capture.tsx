@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
 import {
   choosePlace,
+  destinationOf,
+  formKey,
+  useFormDraft,
   useCapture,
   useCaptureCommands,
   useCommand,
   type CaptureData,
   type CaptureActions,
   type PlaceArea,
-  type PlaceChoice,
 } from '../index.js';
-import { Button, RowMarks } from '../ui/controls.js';
+import { Button, RowMarks, typeLabel } from '../ui/controls.js';
 import { Problem, ReadStatus, Toast } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Dialog, Editor } from '../ui/overlay.js';
+import { WindowLabel } from '../ui/row.js';
 import { ServerNote } from './NodeDetails.js';
 
 type BodyProps = { data: CaptureData; actions: CaptureActions };
@@ -30,20 +33,27 @@ export function NewPlace({
   created: (id: string) => void;
 }) {
   const { kinds, states } = data.newArea;
-  const [kind, setKind] = useState(kinds[0]);
-  const [state, setState] = useState(states[0]);
+  const draftKey = parent ? formKey.topic(parent.id) : formKey.area;
+  const { values } = useFormDraft(draftKey);
+  const [kind, setKind] = useState(kinds.find((k) => k.kind === values.kind) ?? kinds[0]);
+  const [state, setState] = useState(states.find((s) => s === values.state) ?? states[0]);
   const noun = parent ? 'topic' : 'area';
   return (
     <Editor
+      draftKey={draftKey}
+      fields={parent ? undefined : {
+        before: { kind: kinds[0]?.kind ?? '', state: states[0] ?? '' },
+        now: { kind: kind?.kind ?? '', state: state ?? '' },
+      }}
       title={'New ' + noun}
       submit={'Create ' + noun}
       close={close}
-      save={async (values) => {
+      save={async (values, _, options) => {
         const title = String(values.get('title')).trim();
         if (!state || !kind) return null;
         if (parent && !actions.newTopic) return null;
         const result =
-          parent && actions.newTopic ? await actions.newTopic(parent.id, title) : await actions.newArea({ title, kind: kind.kind, state });
+          parent && actions.newTopic ? await actions.newTopic(parent.id, title, options) : await actions.newArea({ title, kind: kind.kind, state }, options);
         if (result.ok && result.value) created(result.value.id);
         return result;
       }}
@@ -82,7 +92,8 @@ export function NewPlace({
 
 function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButtonElement> }) {
   const { matchesRead, placesRead, againRead } = data;
-  const [choice, choose] = useState<PlaceChoice>({});
+  const { choice } = data;
+  const { choose } = actions;
   const [creating, setCreating] = useState<'topic' | 'area' | null>(null);
   /** "+ New…" reached with the arrow keys: shown in the field, and opened with Enter. */
   const [offered, setOffered] = useState<'topic' | 'area' | null>(null);
@@ -151,10 +162,10 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
         <p className="note">You finished “{data.again.row.title}”.</p>
         {problem}
         <div className="btns">
+          <Button onClick={actions.declineAgain}>Keep as a repeat</Button>
           <Button ref={answer} className="pri" disabled={data.busy} onClick={() => actions.doAgain()}>
             Do it again
           </Button>
-          <Button onClick={actions.declineAgain}>No</Button>
         </div>
       </>
     );
@@ -173,14 +184,16 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
         <p className="note" role="status">
           Looking for matches…
         </p>
-      ) : (
+      ) : data.hasDestinations ? null : (
         <p className="note">
           {data.matches.length
-            ? 'Same counts a repeat. Part of it adds your words to the item’s notes. Related keeps a separate item.'
+            ? 'Same counts a repeat. Add to notes adds your words to the item’s notes. Link as new keeps a separate item.'
             : 'No matching items found.'}
         </p>
       )}
-      {data.matches.map(({ row, reasonLabel, done, doneAt, archived }) => {
+      {data.matches.map((match) => {
+        const { row, reasonLabel, done, doneAt, archived } = match;
+        const destination = destinationOf(data, match);
         const selected = highlighted === row.id;
         const button = (label: string, run: (id: string) => Promise<unknown>, primary = false) => (
           <Button
@@ -206,7 +219,7 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
             <div className="meta">
               <span className="why">{reasonLabel}</span>
               {done && 'Finished ' + (doneAt?.day.label ?? '')}
-              {archived && 'Archived'} {row.window?.label}
+              {archived && 'Archived'} {row.window && <WindowLabel window={row.window} />}
               {row.repeatCount > 0 && ' · repeated ×' + row.repeatCount}
             </div>
             <div>
@@ -216,18 +229,35 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
               </b>
               <p className="note">{row.homeLabel}</p>
             </div>
-            <div className="btns">
-              {done && button('Do it again', actions.again, true)}
-              {button('Same', actions.same, !done)}
-              {button('Part of it', actions.partOf)}
-              {button('Related', actions.related)}
-            </div>
+            {destination ? (
+              <div className="btns">
+                {destination.picked && destination.available ? (
+                  <span role="status" className="picked-home">
+                    {placesRead.status === 'loading' ? 'Loading…' : placesRead.error ? 'Destination unavailable'
+                      : !topic ? area?.topics.length ? 'Choose a topic below' : 'No topics here · Create a topic below'
+                      : 'Selected · ' + topic.title + ' · ' + typeLabel(itemType ?? '')}
+                  </span>
+                ) : (
+                  <Button id={'put-in-' + row.id} className="pri" disabled={!data.canAnswer || data.matching || !destination.available}
+                    onClick={() => { setOffered(null); choose(destination.choice); }}>
+                    {destination.label}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="btns">
+                {button('Link as new', actions.related)}
+                {button('Add to notes', actions.partOf)}
+                {button('Same', actions.same, !done)}
+                {done && button('Do it again', actions.again, true)}
+              </div>
+            )}
             {data.answered === row.id && problem}
           </section>
         );
       })}
       <div className="place">
-        <b>{data.matches.length ? 'Something different?' : 'Choose a home'}</b>
+        <b>{data.matches.length && !data.hasDestinations ? 'Something different?' : 'Choose a home'}</b>
         <ReadStatus view={placesRead} label="areas and topics" />
         <div className="rowf">
           <label>
@@ -276,15 +306,15 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
               onChange={(e) => choose({ ...choice, itemType: data.typeChoices.find((t) => t === e.target.value) })}
             >
               {data.typeChoices.map((t) => (
-                <option key={t}>{t}</option>
+                <option key={t} value={t}>{typeLabel(t)}</option>
               ))}
             </select>
           </label>
         </div>
         {!data.matches.some((m) => m.row.id === data.answered) && problem}
         <div className="btns">
-          <Button className="pri" disabled={!canPlace} onClick={place}>
-            Place as new
+          <Button data-cancel="" onClick={actions.cancel}>
+            Cancel
           </Button>
           <Button
             disabled={!data.canAnswer}
@@ -292,8 +322,8 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
           >
             Decide later in Inbox
           </Button>
-          <Button data-cancel="" onClick={actions.cancel}>
-            Cancel
+          <Button className="pri" disabled={!canPlace} onClick={place}>
+            Place as new
           </Button>
         </div>
       </div>
@@ -327,7 +357,7 @@ export function Capture({ placed }: { placed?: (id: string) => void }) {
       {data?.open && (data.text !== '' || data.againRead.status !== 'idle') && (
         <Dialog
           withClose
-          title={data.againRead.status !== 'idle' ? 'Do it again?' : data.matches.length ? 'Is this the same thing?' : 'New thought'}
+          title={data.againRead.status !== 'idle' ? 'Do it again?' : data.hasDestinations ? 'Matches' : data.matches.length ? 'Is this the same thing?' : 'New thought'}
           close={actions.cancel}
           initial={() => answer.current ?? document.querySelector<HTMLElement>('.cand.highlight') ?? document.querySelector<HTMLElement>('.th')}
         >

@@ -44,7 +44,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     val timeline = TimelineState("Thursday, December 24", listOf(bike), listOf(task), listOf(
         Month("December 2026", work.take(2), listOf(FlagLine("tomato", "Tue, Dec 29", "Start tomato seeds indoors", true))),
         Month("January 2027", listOf(work.first()), listOf(FlagLine("ride", "Sat, Jan 23", "Charity ride", false)), listOf(period)),
-    ), listOf(work.last().copy(finished = "Tue, Dec 22")), "Finished since October")
+    ), listOf(work.last().copy(finished = "Tue, Dec 22")), "Finished since October", earlier = "September 2026")
     screen("private-flags", Destination.Timeline) {
         val flags = listOf(FlagLine("tomato", "Tue, Dec 29", "Start tomato seeds indoors", true, true),
             FlagLine("ride", "Wed, Dec 30", "Charity ride", false, true))

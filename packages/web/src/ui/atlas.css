@@ -78,7 +78,9 @@ select {
 }
 :root {
   --hit: 34px;
-  --top: 76px;
+  --header: 76px;
+  --connection: 20px;
+  --top: calc(var(--header) + var(--connection));
   --pad: clamp(22px, 3vw, 52px);
 }
 button {
@@ -147,7 +149,7 @@ aside {
   gap: 8px;
 }
 .brand {
-  height: var(--top);
+  height: var(--header);
   padding: 0 8px;
   font-size: 23px;
   font-weight: 720;
@@ -267,8 +269,34 @@ main,
 .core {
   min-width: 0;
 }
+.connection-line {
+  position: sticky;
+  top: var(--header);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: var(--pad);
+  height: var(--connection);
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  color: var(--mute);
+  background: var(--bg);
+  font-size: 12px;
+}
+.connection-line a {
+  min-height: 0;
+  flex: none;
+}
+.connection-line svg {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
 .top {
-  height: var(--top);
+  height: var(--header);
   padding: 0 var(--pad);
   position: sticky;
   top: 0;
@@ -334,7 +362,7 @@ kbd {
 #view {
   --view-max: 1490px;
   --head-gap: 20px;
-  padding: 30px var(--pad) 80px;
+  padding: 10px var(--pad) 80px;
   width: 100%;
   max-width: var(--view-max);
   margin: 0 auto;
@@ -893,7 +921,7 @@ select {
 .place .btns {
   margin: 16px 0 0;
 }
-.place [data-cancel] {
+.place .pri {
   margin-left: auto;
 }
 
@@ -981,7 +1009,7 @@ select {
     --safe-l: env(safe-area-inset-left, 0px);
     --safe-r: env(safe-area-inset-right, 0px);
     --hit: 44px;
-    --top: calc(66px + var(--safe-t));
+    --header: calc(66px + var(--safe-t));
     --pad: 14px;
     --dock: calc(55px + var(--safe-b));
     scroll-padding-bottom: calc(var(--dock) + 14px);
@@ -1271,7 +1299,7 @@ html {
   }
   @media (max-height: 540px) {
     :root {
-      --top: calc(58px + var(--safe-t));
+      --header: calc(58px + var(--safe-t));
     }
   }
   .day .daily .tt small {
@@ -1844,7 +1872,7 @@ html {
   }
   .top:has(.signal:not(:empty)) {
     height: auto;
-    min-height: var(--top);
+    min-height: var(--header);
     flex-wrap: wrap;
     padding-top: calc(var(--safe-t) + 8px);
   }
@@ -2000,6 +2028,24 @@ html {
   overflow-wrap: anywhere;
   font-weight: 500;
   font-size: 15px;
+}
+.draft-conflict {
+  padding: 12px;
+  margin-bottom: 14px;
+  background: var(--soft);
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 15px;
+}
+.draft-conflict .meta {
+  margin-top: 8px;
+}
+.draft-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18dvh;
+  overflow: auto;
 }
 .editor .choices {
   overflow: auto;

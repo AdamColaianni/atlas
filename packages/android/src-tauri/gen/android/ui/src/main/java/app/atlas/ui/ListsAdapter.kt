@@ -16,11 +16,11 @@ import kotlinx.serialization.json.*
 internal object ListReads {
     /** `kind`: `manual`, `rule`, `period`, or `system` (Do next, which has its own screen). */
     @Serializable
-    data class Saved(val id: String, val title: String, val kind: String, val areaId: String? = null, val periodId: String? = null, val archivedAt: String? = null, val rule: Rule? = null)
+    data class Saved(val id: String, val title: String, val kind: String, val areaId: String? = null, val periodId: String? = null, val archivedAt: String? = null, val rule: Rule? = null, val titles: Map<String, String> = emptyMap())
 
     /** What a rule list holds, as far as the screens make one. */
     @Serializable
-    data class Rule(val linkedTo: String? = null, val itemType: String? = null, val status: String? = null, val kept: Boolean = false, val periodId: String? = null)
+    data class Rule(val linkedTo: String? = null, val itemType: String? = null, val status: String? = null, val kept: Boolean = false, val periodId: String? = null, val areaId: String? = null, val topicId: String? = null)
 
     /** `bucket`: `left`, `finished`, or `archived`. */
     @Serializable
@@ -79,11 +79,25 @@ internal data class ListsShown(val place: ListPlace, val view: View<ListsData>)
 /** How a list came by what is on it: "By hand", or its rule ("State · waiting"), in the words of `ruleLabel` in `packages/web/src/views/lists.ts`. */
 internal fun ListReads.Saved.made(context: RowContext): String = if (kind == "manual") "By hand" else listOfNotNull(
     rule?.periodId?.let { "Period · ${context.periods[it]?.title ?: "a period"}" },
-    rule?.linkedTo?.let { "Person" },
+    rule?.linkedTo?.let { "Person · ${titles[it] ?: "someone"}" },
     rule?.itemType?.let { "Type · ${it.replace('_', ' ')}" },
     rule?.status?.let { "State · ${if (it == "done") "finished" else it}" },
     if (rule?.kept == true) "State · kept" else null,
+    rule?.areaId?.let { "Area · ${titles[it] ?: "an area"}" },
+    rule?.topicId?.let { "Topic · ${titles[it] ?: "a topic"}" },
 ).joinToString(", ").ifEmpty { "Rule" }
+
+/** Resolve the names mentioned by rules even when a list is empty. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun Atlas.namedLists() = reads.watch(ListReads.all).flatMapLatest { read ->
+    val ids = read.data.orEmpty().flatMap { list -> list.rule?.run { listOfNotNull(linkedTo, areaId, topicId) }.orEmpty() }.distinct()
+    if (ids.isEmpty()) flowOf(read)
+    else combine(ids.chunked(ReviewReads.NODES_RUN).map(reads::nodes)) { parts ->
+        val names = parts.flatMap { it.data.orEmpty().values }.associate { it.id to it.title }
+        val lists = if (parts.any { it.data == null && it.error == null }) null else read.data?.map { it.copy(titles = names) }
+        ReadState(lists, read.error ?: parts.firstNotNullOfOrNull { it.error })
+    }
+}
 
 /** The name to look for in titles and notes: "Maria: alto section lead" is found by "Maria" (`people.ts`). */
 private fun nameOf(title: String) = title.split(Regex(":| — | – | - | \\(")).first().trim()
@@ -158,7 +172,7 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
     // --------------------------------------------------------- all lists
 
     private fun everything(): Flow<View<ListsData>> {
-        val lists = atlas.reads.watch(ListReads.all)
+        val lists = atlas.namedLists()
         val counted = lists.map { read -> read.data.orEmpty().filter { it.archivedAt == null && it.kind != "system" } }.distinctUntilChanged()
         val contents = counted.map { list -> list.map { it.id } }.distinctUntilChanged().flatMapLatest { ids ->
             if (ids.isEmpty()) flowOf(emptyMap()) else combine(ids.map { id -> atlas.reads.watch(ListReads.contents(id)).map { id to it } }) { it.toMap() }
@@ -174,8 +188,8 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
                 ListsData(
                     current.map { list ->
                         val entries = contents[list.id]?.data?.entries.orEmpty()
-                        EntryLine(list.id, list.title, "${home(list, titles)} · ${entries.count { it.bucket == "left" }} left · ${entries.count { it.bucket == "finished" }} finished", private = list.areaId in hidden)
-                    } + archived.map { EntryLine(it.id, it.title, home(it, titles), archived = true, private = it.areaId in hidden) },
+                        EntryLine(list.id, list.title, "${home(list, titles)} · ${list.made(context)} · ${entries.size} " + if (entries.size == 1) "entry" else "entries", private = list.areaId in hidden)
+                    } + archived.map { EntryLine(it.id, it.title, "${home(it, titles)} · ${it.made(context)}", archived = true, private = it.areaId in hidden) },
                     null,
                     counted.filter { it.kind == "period" }.mapNotNull { list -> contents[list.id]?.data?.let { page(it, context, titles) } },
                 )
@@ -188,8 +202,12 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
     // ---------------------------------------------------------- one list
 
     private fun saved(place: ListPlace.Saved): Flow<View<ListsData>> =
-        combine(atlas.rows, atlas.reads.watch(ListReads.contents(place.id)).leaving(place), atlas.reads.watch(Queries.areas)) { rows, list, areas ->
-            withRows(rows, list, areas) { context -> ListsData(emptyList(), page(list.data!!, context, areas.data!!.associate { it.area.id to it.area.title })) }
+        combine(atlas.rows, atlas.reads.watch(ListReads.contents(place.id)).leaving(place), atlas.reads.watch(Queries.areas), atlas.namedLists()) { rows, list, areas, named ->
+            withRows(rows, list, areas, named) { context ->
+                val contents = list.data!!
+                val saved = named.data!!.find { it.id == place.id } ?: contents.list
+                ListsData(emptyList(), page(contents.copy(list = saved), context, areas.data!!.associate { it.area.id to it.area.title }))
+            }
         }
 
     private fun page(contents: ListReads.Contents, context: RowContext, areas: Map<String, String>): ListPageData {
@@ -200,14 +218,18 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
         // In a period, what is no thing to do is no work left either (`periods.ts`).
         val (kept, left) = of("left").partition { period && !it.doable }
         val groups = buildList {
-            add(ListGroup("Left to do", left, "Nothing left to do."))
-            add(ListGroup("Finished", of("finished"), "Nothing finished yet."))
-            if (kept.isNotEmpty()) add(ListGroup("Lines kept as written", kept, ""))
+            if (period) {
+                add(ListGroup("Left to do", left, "Nothing left to do."))
+                add(ListGroup("Finished", of("finished"), "Nothing finished yet."))
+                if (kept.isNotEmpty()) add(ListGroup("Lines kept as written", kept, ""))
+            } else {
+                add(ListGroup("Entries", rows.filter { it.first != "archived" }.map { it.second }, "No entries."))
+            }
             // An archived entry stays with the list as its history. A period's list, as on the web, does not show it.
             of("archived").let { if (it.isNotEmpty() && !period) add(ListGroup("Archived", it, "")) }
         }
         return ListPageData(
-            ListState(list.id, list.title, groups, if (period) "Periods" else home(list, areas), manual = list.kind == "manual", archived = list.archivedAt != null, period = period, periodSummary = context.periods[list.periodId]?.let(context::summary)),
+            ListState(list.id, list.title, groups, if (period) "Periods" else "${home(list, areas)} · ${list.made(context)}", manual = list.kind == "manual", archived = list.archivedAt != null, period = period, periodSummary = context.periods[list.periodId]?.let(context::summary)),
             rows.map { it.second }, contents.entries.associate { it.node.id to it.node }, list,
         )
     }
@@ -276,7 +298,7 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
         return page.state.copy(
             settings = editing,
             selection = if (editing || page.state.archived) null else selection?.let { selected(page).toSet() },
-            // The arrows move an entry in the list's own order, which the groups do not show.
+            // Include archived entries in their original positions while editing.
             groups = if (editing && page.state.manual) listOf(ListGroup("Entries", page.all, "")) else page.state.groups,
         )
     }
@@ -338,12 +360,28 @@ internal class ListsAdapter(val atlas: Atlas, val change: (String, suspend () ->
     }
 
     /** One action for all that is selected, on whatever screen. `done` ends the selection of a screen that is not one of these. */
-    fun bulk(action: BulkAction, nodes: List<Node>, done: (() -> Unit)? = null) {
+    fun bulk(action: BulkAction, nodes: List<Node>, update: ((Set<String>?) -> Unit)? = null) {
         if (nodes.isEmpty()) return
+        val done = update?.let { changed -> { changed(null) } }
         when (action) {
             BulkAction.Schedule -> sheet = ListSheet.Schedule(atlas, nodes, done)
             BulkAction.Move -> sheet = ListSheet.Move(atlas, nodes, done = done)
             BulkAction.List -> sheet = ListSheet.Edit(atlas, chosen = nodes.map { it.id }, done = done)
+            BulkAction.Next -> together(done) {
+                val calls = nodes.map { "addToDoNext" to buildJsonObject { put("nodeId", it.id) } }
+                val summary = "Add ${things(nodes)} to Do next"
+                if (nodes.size == 1) return@together atlas.batch(summary, calls)
+                val added = mutableSetOf<String>()
+                val result = atlas.batch(summary, calls) {
+                    calls.forEachIndexed { i, (name, input) ->
+                        if (run(name, input) is Outcome.Applied) added += nodes[i].id
+                    }
+                }
+                if (result is Outcome.Failed && added.isNotEmpty()) {
+                    if (update != null) update(added) else selection = selection?.minus(added)
+                }
+                result
+            }
             BulkAction.Archive -> together(done) { archiveAll(nodes) }
             BulkAction.Delete -> together(done) { trashAll(nodes) }
         }

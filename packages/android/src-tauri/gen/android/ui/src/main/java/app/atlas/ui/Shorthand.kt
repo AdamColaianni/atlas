@@ -76,7 +76,7 @@ private fun ShorthandEditor(atlas: Atlas, aliases: List<Alias>, old: Alias?, clo
         save.run { atlas.saveShorthand(old, entry).also { if (it is Outcome.Applied) close() } }
     }
     Sheet(close, busy = save.busy, top = 84.dp, problem = if (tried) error ?: save.problem else null, footer = {
-        FormActions(if (old == null) "Add" else "Save", close, !save.busy, !save.busy, 48.dp, ::submit)
+        FormActions(if (old == null) "Add" else "Save", close, !save.busy, !save.busy, 48.dp, apply = ::submit)
     }) {
         Title(if (old == null) "Add shorthand" else "Change shorthand", 21)
         Space(14)

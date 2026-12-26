@@ -71,7 +71,11 @@ internal fun rhythmLabel(stored: String?): String = when (stored) {
 }
 
 /** What a row needs besides its node. */
-class RowContext(val format: Format, val periods: Map<String, Period>, private val forward: Map<String, Boolean>, private val privateAreas: Set<String>, private val offers: Map<String, (Boolean) -> Unit> = emptyMap()) {
+class RowContext(val format: Format, val periods: Map<String, Period>, private val forward: Map<String, Boolean>, private val privateAreas: Set<String>, private val offers: Map<String, (Boolean) -> Unit> = emptyMap(),
+    private val anchors: Map<String, Node> = emptyMap(),
+) {
+    internal fun anchor(node: Node) = anchors[node.relativeTo]
+
     /** What is on Do next. */
     internal val next: Set<String> get() = forward.keys
 
@@ -129,7 +133,7 @@ class RowContext(val format: Format, val periods: Map<String, Period>, private v
             "week" -> start?.let { "Week of ${format.range(it, it)}" } ?: "A week"
             "month" -> start?.let(format::month) ?: "A month"
             "period" -> periods[node.periodId]?.title ?: "A period"
-            "relative" -> "${node.relativeDays ?: 0} days before a date"
+            "relative" -> relativeOf(node, anchor(node))?.label
             "someday" -> "Someday"
             else -> null
         }

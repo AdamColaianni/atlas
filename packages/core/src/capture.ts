@@ -460,7 +460,7 @@ function finishedItem(tx: Tx, nodeId: string): NodeView {
   return previous;
 }
 
-/** A new open occurrence next to the finished one, linked to it. */
+/** A new open occurrence next to the finished one, linked to it, and as private: it holds the same title. */
 function occurrenceIn(tx: Tx, previous: NodeView): NodeView {
   if (previous.parentId === null) throw new Error('An item always has a parent.');
   const node = createItemIn(
@@ -471,6 +471,8 @@ function occurrenceIn(tx: Tx, previous: NodeView): NodeView {
       itemType: previous.itemType ?? undefined,
       place: { after: previous.id },
     }),
+    // Next to it, it inherits the same. Its own privacy is copied.
+    previous.privacy,
   );
   linkRelatedIn(tx, node.id, previous.id, DONE_AGAIN_LABEL);
   return node;

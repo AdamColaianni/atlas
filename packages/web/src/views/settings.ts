@@ -2,7 +2,7 @@ import { aliasInputSchema, knownSettings, type Alias, type DeviceKind, type Know
 import type { HostAgentTools, HostConnection } from '@atlas/sync/client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TIMELINE_OPENS } from '../core-values.js';
-import { THEMES, useThemePreference, type Theme } from '../data/device.js';
+import { THEMES, useOpenPlaced, useThemePreference, type Theme } from '../data/device.js';
 import { useAtlas, useRead, useRun, useSyncMark } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
 import type { DateValue, InstantValue } from '../format/dates.js';
@@ -90,6 +90,8 @@ export interface SettingsData {
   readonly devices: readonly DeviceRow[];
   /** Light or dark, kept on this device (`actions.setTheme`). */
   readonly theme: { readonly value: Theme; /** False while it follows the system. */ readonly chosen: boolean; readonly choices: readonly Theme[] };
+  /** "Open the new item after placing a thought": kept on this device (`actions.setOpenPlaced`), and on unless it was switched off here. */
+  readonly openPlaced: boolean;
   /** The connection line: "Connected", "Offline", "Update needed", or "Token rejected". */
   readonly connection: ConnectionValue;
   /** "Open timeline": the two choices, in the words the screen shows. */
@@ -152,6 +154,8 @@ export interface SettingsActions {
   removeShorthand(term: string, expansion: string): Promise<RunOutcome<'removeAlias'>>;
   /** Light or dark, on this device. Null follows the system again. */
   setTheme(theme: Theme | null): void;
+  /** "Open the new item after placing a thought", on this device. */
+  setOpenPlaced(open: boolean): void;
   /** Sets the server this copy syncs with, and connects again. Empty text clears it. The host checks the address and says why it refuses one. */
   setServerAddress(text: string): Promise<ActionResult>;
   /** Gives this device a new token, and connects again. The token goes to the host and is never read back. */
@@ -237,6 +241,7 @@ export function useSettingsView(): SettingsView {
   const theme = useThemePreference();
   const sync = useSyncMark();
   const setTheme = theme.set;
+  const [openPlaced, setOpenPlaced] = useOpenPlaced();
   const { connection, change } = useHostConnection();
   const runtime = useAtlas();
   const tools = useHostAgentTools();
@@ -276,6 +281,7 @@ export function useSettingsView(): SettingsView {
         }),
       removeShorthand: (term, expansion) => run('removeAlias', { term, expansion }),
       setTheme: (next) => setTheme(next),
+      setOpenPlaced,
       setServerAddress: (text) => change((runtime) => runtime.host('setServerUrl', { url: text.trim() === '' ? null : text.trim() })),
       replaceDeviceToken: (token) => change((runtime) => runtime.host('replaceDeviceToken', { token: token.trim() })),
       copyLocalSecret: () =>
@@ -284,7 +290,7 @@ export function useSettingsView(): SettingsView {
           (thrown: unknown): ActionResult => ({ ok: false, error: toFacadeError(thrown), uncertain: false }),
         ),
     };
-  }, [run, runBatchWith, setTheme, change, runtime]);
+  }, [run, runBatchWith, setTheme, setOpenPlaced, change, runtime]);
   return useMemo(
     () =>
       viewModel([...reads, settings, aliases, devices], actions, (): SettingsData | null => {
@@ -313,6 +319,7 @@ export function useSettingsView(): SettingsView {
             }),
           ),
           theme: { value: theme.theme, chosen: theme.chosen !== null, choices: THEMES },
+          openPlaced,
           connection: connectionOf(sync),
           timelineOpensLabels: { today: 'Around today', last: 'Where I left it' },
           server:
@@ -329,6 +336,6 @@ export function useSettingsView(): SettingsView {
               : { missing: false, running: tools.running, label: tools.running ? `Running · localhost:${tools.port}` : AGENT_TOOLS_STOPPED },
         };
       }),
-    [reads, context, settings, aliases, devices, actions, theme.theme, theme.chosen, sync, connection, tools],
+    [reads, context, settings, aliases, devices, actions, theme.theme, theme.chosen, openPlaced, sync, connection, tools],
   );
 }

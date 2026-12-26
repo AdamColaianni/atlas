@@ -96,7 +96,7 @@ const edit = defineTool({
     const nodeId = input.nodeId;
     let node: NodeView | null = null;
     if (input.title !== undefined) node = await call.write<NodeView>('PUT', path('nodes', nodeId, 'title'), { title: input.title });
-    // The type route replaces fields whole, so fields go through the edit below, which changes them key by key.
+    // The type route keeps the fields there are. New ones go through the edit below, which changes them key by key.
     if (input.itemType !== undefined) node = await call.write<NodeView>('PUT', path('items', nodeId, 'type'), { itemType: input.itemType });
     if (input.body !== undefined || input.fields !== undefined || input.defaultType !== undefined || input.areaKind !== undefined) {
       node = await call.write<NodeView>('PATCH', path('nodes', nodeId), {

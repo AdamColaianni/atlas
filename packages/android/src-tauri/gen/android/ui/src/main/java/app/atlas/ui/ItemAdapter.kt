@@ -39,8 +39,8 @@ internal sealed interface ItemOver {
     data class Edit(val nodeId: String, val type: String, val fields: List<ItemField>, val before: Map<String, String>, val now: Map<String, String> = before, override val problem: String? = null, val sent: Set<String> = emptySet()) : ItemOver
     data class Wording(val thoughtId: String, val before: String, val now: String = before, override val problem: String? = null, val sent: Boolean = false) : ItemOver
     data class Waiting(val nodeId: String, val reason: String = "", override val problem: String? = null) : ItemOver
-    data class NewPeriod(val nodeId: String, val title: String, val now: Map<String, String> = periodValues("", null, null), override val problem: String? = null) : ItemOver
-    data class Move(val nodeId: String, val title: String, val topicId: String?, val picked: Set<String> = emptySet(), override val problem: String? = null) : ItemOver
+    data class NewPeriod(val nodeId: String, val title: String, val now: Map<String, String> = periodValues("", null, null), override val problem: String? = null, val scheduled: () -> Unit = {}) : ItemOver
+    data class Move(val nodeId: String, val title: String, val parentId: String?, val hiddenByParent: Boolean, val topic: Boolean = false, val picked: Set<String> = emptySet(), override val problem: String? = null) : ItemOver
     data class Merge(val nodeId: String, val title: String, val kind: String, val picked: Set<String> = emptySet(), override val problem: String? = null) : ItemOver
     data class AddLink(val nodeId: String, val kind: LinkKind = LinkKind.Related, val text: String = "", override val problem: String? = null) : ItemOver
     data class Promote(val nodeId: String, val title: String, val kind: String, val effects: String, override val problem: String? = null) : ItemOver
@@ -51,14 +51,22 @@ internal sealed interface ItemOver {
     data class Erase(val originals: List<Original>, val chosen: String?, val checked: Set<String> = emptySet(), override val problem: String? = null) : ItemOver
 }
 
+private val ItemOver.Edit.key get() = if (type == "area" || type == "topic") FormKey.rename(nodeId) else FormKey.edit(nodeId)
+
 /** What a form keeps of itself while it is not saved: under which name, and what. Null for one in which nothing is typed. */
 private fun ItemOver.typed(): Pair<String, Map<String, String>>? = when (this) {
-    is ItemOver.Edit -> (if (type == "area" || type == "topic") FormKey.rename(nodeId) else FormKey.edit(nodeId)) to typedIn(before, now, sent)
+    is ItemOver.Edit -> key to typedIn(before, now, sent)
     is ItemOver.Wording -> FormKey.words(thoughtId) to typedIn(mapOf(WORDS to before), mapOf(WORDS to now), names(sent, WORDS))
     is ItemOver.Waiting -> FormKey.waiting(nodeId) to typedIn(mapOf(REASON to ""), mapOf(REASON to reason))
     is ItemOver.NewPeriod -> FormKey.periodFor(nodeId) to typedIn(periodValues("", null, null), now)
     is ItemOver.AddLink -> FormKey.link(nodeId) to if (text == "") emptyMap() else linkValues(kind, text)
     else -> null
+}
+
+private fun ItemOver.starting(): Map<String, String> = when (this) {
+    is ItemOver.Edit -> before
+    is ItemOver.Wording -> mapOf(WORDS to before)
+    else -> emptyMap()
 }
 
 private fun names(sent: Boolean, name: String) = if (sent) setOf(name) else emptySet()
@@ -271,7 +279,7 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
                     put(NOTES, item.detail.node.more.body.orEmpty())
                 }))
             }
-            NodeAction.Move -> show(ItemOver.Move(id, node.title, node.topicId))
+            NodeAction.Move -> show(ItemOver.Move(id, node.title, node.topicId, node.hiddenByParent))
             NodeAction.Promote -> show(ItemOver.Promote(id, node.title, "item", promoted(node)))
             NodeAction.Merge -> show(ItemOver.Merge(id, node.title, "item"))
             NodeAction.Wait -> show(ItemOver.Waiting(id))
@@ -284,6 +292,13 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
             NodeAction.Delete -> act(id, leaves = true) { run("trashNode") { put("nodeId", id) } }
             NodeAction.Resume -> act(id) { run("reopen") { put("nodeId", id) } }
             NodeAction.ToggleNext -> act(id) { if (item.state.row.onNext) atlas.removeFromDoNext(id) else atlas.addToDoNext(id) }
+            NodeAction.Again -> act(id) {
+                run("doAgain") { put("nodeId", id) }.also { result ->
+                    if (result is Outcome.Applied && atlas.opened.value == Opened.Item(id)) {
+                        result.answer?.node?.let { atlas.show(Opened.Item(it.id)) }
+                    }
+                }
+            }
             NodeAction.Log -> act(id) { run("logRoutine") { put("itemId", id) } }
             NodeAction.Demote -> Unit // An item is on the lowest level.
         }
@@ -302,6 +317,7 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
                     fields.forEach { put(it.label, it.text) }
                 })
             }
+            NodeAction.Move -> ItemOver.Move(id, node.title, node.areaId, node.hiddenByParent, topic = true)
             NodeAction.Merge -> ItemOver.Merge(id, node.title, node.kind)
             NodeAction.Wait -> ItemOver.Waiting(id)
             NodeAction.AddLink -> ItemOver.AddLink(id)
@@ -405,13 +421,21 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
         }
     }
 
+    fun newPeriod(node: Node, scheduled: () -> Unit) = show(ItemOver.NewPeriod(node.id, node.title, scheduled = scheduled))
+
     fun schedule(node: Node, change: ScheduleChange) {
-        val id = node.id
+        if (change == ScheduleChange.NewPeriod) show(ItemOver.NewPeriod(node.id, node.title))
+        else act(node.id) { applySchedule(node.id, change) }
+    }
+
+    suspend fun applySchedule(id: String, change: ScheduleChange): Outcome? = failing {
         when (change) {
-            is ScheduleChange.Window -> act(id) { failing { change.choice?.let { choice -> setWindow(id, choice).also { if (it is Outcome.Applied) atlas.relative.set(id, choice) } } ?: clearWindow(id) } }
-            is ScheduleChange.Day -> act(id) { failing { change.date?.let { setWindow(id, WindowChoice("", "day", it.toString())) } ?: clearWindow(id) } }
-            is ScheduleChange.Deadline -> act(id) { run("setDeadline") { put("nodeId", id); put("deadline", change.date?.toString()) } }
-            ScheduleChange.NewPeriod -> show(ItemOver.NewPeriod(id, node.title))
+            is ScheduleChange.Window -> change.choice?.let { choice ->
+                setWindow(id, choice).also { if (it is Outcome.Applied) atlas.relative.set(id, choice) }
+            } ?: clearWindow(id)
+            is ScheduleChange.Day -> change.date?.let { setWindow(id, WindowChoice("", "day", it.toString())) } ?: clearWindow(id)
+            is ScheduleChange.Deadline -> run("setDeadline") { put("nodeId", id); put("deadline", change.date?.toString()) }
+            ScheduleChange.NewPeriod -> error("New period needs a form")
         }
     }
 
@@ -447,17 +471,29 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
 
     /** Opens a form with what was typed in it when it was closed. */
     private fun show(next: ItemOver) {
-        if (!saving) over = next.typed()?.let { (key) -> atlas.forms.of(key) }?.let(next::with) ?: next
+        if (saving) return
+        val key = next.typed()?.first
+        atlas.forms.onErased = { erased -> if (erased == key) closeOver() }
+        review = key?.let { atlas.forms.review(it, next.starting()) }
+        over = key?.let(atlas.forms::of)?.let(next::with) ?: next
     }
+
+    var review by mutableStateOf<DraftReview?>(null)
+        private set
 
     /** Each key in a form. The form shows its own; this is for when it is opened again. */
     fun typing(now: ItemOver) {
         val (key, values) = now.typed() ?: return
-        atlas.forms.keep(key) { it.copy(values = values) }
+        atlas.forms.keep(key, now.starting()) { draft ->
+            // “Use saved” may have cleared a failed attempt on this field since the editor opened.
+            draft.copy(values = typedIn(now.starting(), values, draft.sent))
+        }
     }
 
     /** What was typed is there when it is opened again. */
     fun closeOver() {
+        atlas.forms.onErased = null
+        review = null
         over = null
     }
 
@@ -471,12 +507,12 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
      * wrong, and opens again with the same words if it was closed meanwhile.
      */
     private fun save(tried: (problem: String?) -> ItemOver, done: () -> Unit = {}, work: suspend () -> Outcome?) {
-        if (saving) return
+        if (saving || review?.ready == false) return
         saving = true
         val form = tried(null)
         over = form
         val key = form.typed()?.first
-        fun keep(problem: String?) = form.typed()?.let { (key, values) -> atlas.forms.keep(key) { it.copy(values = values, sent = form.sentNames(), problem = problem) } }
+        fun keep(problem: String?) = form.typed()?.let { (key, values) -> atlas.forms.keep(key, form.starting()) { it.copy(values = values, sent = form.sentNames(), problem = problem) } }
         keep(null)
         atlas.scope.launch {
             try {
@@ -486,7 +522,7 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
                     keep(outcome.words)
                 } else {
                     key?.let(atlas.forms::drop)
-                    over = null
+                    closeOver()
                     done()
                 }
             } finally {
@@ -496,8 +532,9 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
     }
 
     fun edit(form: ItemOver.Edit, now: Map<String, String>) {
-        val changed = now.filter { (label, text) -> form.before[label] != text || label in form.sent }
-        save({ form.copy(now = now, problem = it, sent = form.sent + changed.keys) }) { edited(form, changed) }
+        val sent = atlas.forms.of(form.key)?.sent.orEmpty()
+        val changed = now.filter { (label, text) -> form.before[label] != text || label in sent }
+        save({ form.copy(now = now, problem = it, sent = sent + changed.keys) }) { edited(form, changed) }
     }
 
     private suspend fun edited(form: ItemOver.Edit, changed: Map<String, String>): Outcome {
@@ -514,15 +551,18 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
     }
 
     fun words(original: Original) = show(ItemOver.Wording(original.id, original.words))
-    fun reword(form: ItemOver.Wording, text: String) = save({ form.copy(now = text, problem = it, sent = true) }) {
-        if (text == form.before && !form.sent) null else run("editThought") { put("thoughtId", form.thoughtId); put("text", text) }
+    fun reword(form: ItemOver.Wording, text: String) {
+        val sent = WORDS in atlas.forms.of(FormKey.words(form.thoughtId))?.sent.orEmpty()
+        save({ form.copy(now = text, problem = it, sent = true) }) {
+            if (text == form.before && !sent) null else run("editThought") { put("thoughtId", form.thoughtId); put("text", text) }
+        }
     }
 
     fun wait(form: ItemOver.Waiting, reason: String) = save({ form.copy(reason = reason, problem = it) }) {
         run("setWaiting") { put("nodeId", form.nodeId); put("waitingOn", reason) }
     }
 
-    fun move(form: ItemOver.Move, picked: Set<String>) = save({ form.copy(picked = picked, problem = it) }) {
+    fun move(form: ItemOver.Move, picked: Set<String>) = save({ form.copy(picked = picked, problem = it) }, { if (form.topic) moved(picked.single(), form.nodeId) }) {
         run("moveNode") { put("nodeId", form.nodeId); put("parentId", picked.single()) }
     }
 
@@ -575,7 +615,7 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
             }
             return
         }
-        save({ form.copy(now = now, problem = it) }) {
+        save({ form.copy(now = now, problem = it) }, form.scheduled) {
             val key = FormKey.periodFor(form.nodeId)
             var there = false
             val outcome = atlas.batch("Make a period and schedule to it", listOf(form.nodeId, name, start, end)) {
@@ -666,24 +706,26 @@ private fun Over(items: Items, over: ItemOver) {
                 // A date stored as other words stays text: a calendar could not show it.
                 dates = over.fields.filter { it.date && (it.text == "" || dayOrNull(it.text) != null) }.mapTo(HashSet()) { it.label },
                 rhythm = over.fields.find { it.name == "rhythm" }?.label,
-                kept = over.type == "area" || over.type == "topic", longText = setOf(NOTES), problem = over.problem, onDraft = { items.typing(over.copy(now = it)) }),
+                review = items.review, kept = over.type == "area" || over.type == "topic", longText = setOf(NOTES), problem = over.problem, onDraft = { items.typing(over.copy(now = it)) }),
             items::closeOver, { items.edit(over, it) }, items::cancelOver)
         is ItemOver.Wording -> EditSheet(
             EditorState("Edit original thought", "Save wording", mapOf(WORDS to over.now), items.today, longText = setOf(WORDS),
-                hint = "Earlier wording stays in History.", problem = over.problem, onDraft = { items.typing(over.copy(now = it.getValue(WORDS))) }),
+                review = items.review, hint = "Earlier wording stays in History.", problem = over.problem, onDraft = { items.typing(over.copy(now = it.getValue(WORDS))) }),
             items::closeOver, { items.reword(over, it.getValue(WORDS)) }, items::cancelOver)
         is ItemOver.Waiting -> {
             val people by items.people.collectAsStateWithLifecycle()
-            WaitingSheet(WaitingState(people, over.reason, over.problem) { items.typing(over.copy(reason = it)) }, items::closeOver, { items.wait(over, it) }, items::cancelOver)
+            WaitingSheet(WaitingState(people, over.reason, over.problem, items.review != null) { items.typing(over.copy(reason = it)) }, items::closeOver, { items.wait(over, it) }, items::cancelOver)
         }
         is ItemOver.NewPeriod -> PeriodEditor(
             periodDays(over.now).let { (start, end) ->
-                PeriodEditorState(items.today, periodName(over.now), start, end, forItem = over.title, problem = over.problem,
+                PeriodEditorState(items.today, periodName(over.now), start, end, forItem = over.title, problem = over.problem, review = items.review,
                     onDraft = { name, from, to -> items.typing(over.copy(now = periodValues(name, from?.toString(), to?.toString()))) })
             },
             items::closeOver, archive = {}, { name, start, end -> items.makePeriod(over, name, start, end) }, items::cancelOver)
         is ItemOver.Move -> Places(items) { places, failed ->
-            ChooseSheet(ChooseState("Move to a topic", "Move", places.topics.filter { it.id != over.topicId }, over.title, picked = over.picked, problem = over.problem ?: failed),
+            val options = if (over.topic) places.areas else places.topics
+            ChooseSheet(ChooseState(if (over.topic) "Move to another area" else "Move to a topic", "Move",
+                options.filter { it.id != over.parentId }.map { it.destination(over.hiddenByParent) }, over.title, picked = over.picked, problem = over.problem ?: failed),
                 items::closeOver) { items.move(over, it) }
         }
         is ItemOver.Merge -> Places(items) { places, failed ->
@@ -692,7 +734,7 @@ private fun Over(items: Items, over: ItemOver) {
                 picked = over.picked, problem = over.problem ?: failed), items::closeOver) { items.merge(over, it) }
         }
         is ItemOver.AddLink -> Places(items) { places, failed ->
-            LinkSheet(LinkEditorState(places.items.filter { it.id != over.nodeId }, over.kind, over.problem ?: failed, over.text) { kind, text -> items.typing(over.copy(kind = kind, text = text)) },
+            LinkSheet(LinkEditorState(places.items.filter { it.id != over.nodeId }, over.kind, over.problem ?: failed, over.text, items.review != null) { kind, text -> items.typing(over.copy(kind = kind, text = text)) },
                 items::closeOver, { kind, value -> items.link(over, kind, value) }, items::cancelOver)
         }
         is ItemOver.Promote -> LevelSheet(

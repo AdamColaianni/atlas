@@ -77,6 +77,22 @@ class TimelineAdapterTest {
     }
 
     @Test
+    fun `past months exclude alerts and share the current month with upcoming work`() = with {
+        scope.launch { planning.timeline.collect {} }
+        val slip = slipped().values.first()
+        val due = atlas.reads.answerOf(PlanQueries.openTasks).first { it.windowKind == null && it.id != slip.id }
+        atlas.run("setDeadline", buildJsonObject { put("nodeId", due.id); put("deadline", "2026-12-19") })
+        atlas.run("createPeriod", buildJsonObject { put("title", "Market"); put("startDate", "2026-12-01"); put("endDate", "2026-12-08") })
+        fun state() = (planning.timeline.value as? View.Ready)?.data?.state
+        until("the period and alerts are read") {
+            state()?.let { time -> time.overdue.any { it.id == due.id } && (time.months + time.past).any { m -> m.periods.any { it.title == "Market" } } } == true
+        }
+        val months = state()!!.run { months + past }
+        assertEquals(1, months.count { it.name == "December 2026" })
+        assertFalse(months.any { month -> month.work.any { it.id == slip.id } || month.flags.any { it.id == due.id } })
+    }
+
+    @Test
     fun `a period keeps what was typed when it is refused or unanswered, and is made once`() = with { engine ->
         scope.launch { planning.periods.collect {} }
         until("the periods are read") { planning.periods.value is View.Ready }

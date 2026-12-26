@@ -43,7 +43,7 @@ data class ThoughtState(val original: Original, val privacy: Privacy, val histor
     val trashed: Boolean = false, val problem: String? = null,
 )
 
-enum class NodeAction { Edit, Move, Promote, Demote, Merge, Archive, Restore, Delete, Wait, Resume, AddLink, ToggleNext, Log }
+enum class NodeAction { Edit, Move, Promote, Demote, Merge, Archive, Restore, Delete, Wait, Resume, AddLink, ToggleNext, Log, Again }
 data class DetailActions(
     val close: () -> Unit, val undo: (() -> Unit)?, val privacy: (Boolean) -> Unit, val editWords: (String) -> Unit,
     val erase: () -> Unit, val undoBatch: (String) -> Unit,
@@ -88,6 +88,7 @@ internal fun NodeControls(kind: String, archived: Boolean, routine: Boolean = fa
     Wrap(gap = 12) {
         if (kind != "item") Link("Edit details", modifier = Modifier.heightIn(min = 48.dp)) { act(NodeAction.Edit) }
         if (kind == "item") Link("Move…") { act(NodeAction.Move) }
+        if (kind == "topic") Link("Move to another area", modifier = Modifier.heightIn(min = 48.dp)) { act(NodeAction.Move) }
         if (kind != "area" && !routine) Link(if (kind == "item") "Make this a topic" else "Make area…") { act(NodeAction.Promote) }
         if (kind != "item") Link(if (kind == "topic") "Make item…" else "Make topic…") { act(NodeAction.Demote) }
         Link("Merge…") { act(NodeAction.Merge) }
@@ -378,6 +379,7 @@ internal fun ItemSheet(state: ItemState, actions: ItemActions) {
                     else Link("Clear waiting", size = 13) { actions.act(NodeAction.Resume) }
                 }
             }
+            if (row.done) Button("Do it again", Modifier.heightIn(min = 48.dp)) { actions.act(NodeAction.Again) }
             if (showNext) Button(if (row.onNext) "− Do next" else "+ Do next",
                 modifier = Modifier.semantics { contentDescription = if (row.onNext) "Remove from Do next" else "Add to Do next" },
                 filled = !row.onNext) { actions.act(NodeAction.ToggleNext) }
@@ -412,8 +414,10 @@ internal fun ItemSheet(state: ItemState, actions: ItemActions) {
         if (row.routine == null) row.deadline?.let { Property("Deadline") { Words(it, color = if (row.overdue) colors.warn else colors.ink) } }
         Property("On lists") { Words(state.lists.joinToString(", ").ifBlank { "None" }) }
         Space(9); Rule(); Space(8)
-        key(row.id) { Schedule(state.schedule.copy(warning = null), showDeadline = row.routine == null, change = actions.schedule) }
-        Space(20); Rule(); Space(14)
+        if (!row.done) {
+            key(row.id) { Schedule(state.schedule.copy(warning = null), showDeadline = row.routine == null, change = actions.schedule) }
+            Space(20); Rule(); Space(14)
+        }
         Links(state.links, { actions.act(NodeAction.AddLink) }, actions.follow, actions.unlink)
         key(row.id) {
             Merged(state.merged)

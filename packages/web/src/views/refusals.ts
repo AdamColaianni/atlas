@@ -60,6 +60,7 @@ const BY_ACTION = {
     already_undone: 'This batch was already undone.',
   },
   schedule: { invalid_input: 'That date has already passed. Choose a later one.' },
+  scheduleBefore: { invalid_input: 'That date can’t be counted back from any more. Choose another item.' },
   logRoutine: { invalid_input: 'That day hasn’t come yet. Choose today or an earlier one.' },
   doNextLimit: { invalid_input: 'Choose a whole number from 1 to 50.' },
 } as const satisfies Readonly<Record<string, Partial<Record<KnownCode, string>>>>;
@@ -83,6 +84,12 @@ export function explained<O extends RunOutcome | BatchOutcome>(outcome: O, actio
   return outcome.ok ? outcome : { ...outcome, error: explainedError(outcome.error, action) };
 }
 
+/** What is said of the rest after a refusal in the middle of several changes. The Android app says the same (`Outcome.Failed.worded`). */
+export function othersChanged(count: number): string {
+  if (count === 0) return '';
+  return count === 1 ? ' The other 1 was changed.' : ` The other ${count} were changed.`;
+}
+
 /** A ULID, as core writes its ids. */
 const AN_ID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/i;
 
@@ -90,6 +97,8 @@ const AN_ID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/i;
 export function refusalText(error: Pick<FacadeError, 'code' | 'message' | 'details'>): string {
   if (error.details[PLAIN] === true) return error.message;
   if (error.details['loggedSince'] === true) return 'This routine was logged again after that. Undo the later one first.';
+  // Core names the thing whose window would lose its date, and no id.
+  if (error.details['countsBack'] === true) return error.message;
   const known = (REFUSALS as Partial<Record<string, string>>)[error.code];
   if (known !== undefined) return known;
   return AN_ID.test(error.message) ? 'That couldn’t be done.' : error.message;

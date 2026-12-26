@@ -146,6 +146,7 @@ describe('the route list', () => {
       isTimeZone: 'helper',
       isRhythm: 'helper',
       anchorDateOf: 'helper',
+      holdsErased: 'helper: what an app asks of its own drafts before a scrub',
       monthBounds: 'helper',
       tokenize: 'helper',
       editDistance: 'helper',
@@ -224,6 +225,7 @@ describe('the route list', () => {
       // Reads the screens make through the facade on a device's own copy; no HTTP route yet.
       listChangesBetween: 'facade read; no route yet',
       getDueDays: 'facade read; no route yet',
+      listWindowAnchors: 'facade read; no route yet',
       searchPage: 'facade read; over HTTP GET /search takes an offset',
       listRemovedSteps: 'facade read; no route yet',
       listProjects: 'facade read; no route yet',

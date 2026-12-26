@@ -218,6 +218,7 @@ function inputsFor(name: ReadName): unknown[] {
     getTimeline: [near, hiddenTime],
     timelineFlags: [near, hiddenTime],
     getDueDays: [undefined, { days: 366 }],
+    listWindowAnchors: [undefined, { inUse: true }],
     listPeriods: [undefined, { includeArchived: true }],
     getList: each('listId'),
     listLists: [undefined, { includeArchived: true }],

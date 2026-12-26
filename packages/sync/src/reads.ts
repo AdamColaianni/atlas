@@ -46,6 +46,7 @@ import {
   listVisibleEvents,
   listVisibleEventsForNode,
   listWaiting,
+  listWindowAnchors,
   parseInput,
   RuleError,
   search,
@@ -53,6 +54,7 @@ import {
   searchPage,
   timelineFlags,
   timelineInputSchema,
+  windowAnchorsInputSchema,
   type AtlasDb,
   type AtlasEvent,
   type Batch,
@@ -171,6 +173,8 @@ export const reads = {
   ),
   getTimeline: read(timelineInputSchema, (c, i) => getTimeline(c.db, i, options(c))),
   timelineFlags: read(timelineInputSchema, (c, i) => timelineFlags(c.db, i, options(c))),
+  // What a relative window can count back from, or what those there are do count back from.
+  listWindowAnchors: read(windowAnchorsInputSchema.optional(), (c, i) => listWindowAnchors(c.db, i ?? {}, options(c))),
   // What falls on each coming day, for the phone's daily notification.
   getDueDays: read(dueDaysInputSchema.optional(), (c, i) => getDueDays(c.db, i ?? {}, options(c))),
   // Periods are not private, so they take no reader.

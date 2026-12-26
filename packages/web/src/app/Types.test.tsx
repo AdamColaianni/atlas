@@ -23,6 +23,7 @@ it('marks the chosen type and the Cards view as current', async () => {
   try {
     await openShell({ world, at: { name: 'types' } });
     expect(screen.getByRole('link', { name: /^person/, current: 'page' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /^secret pointer / })).toBeTruthy();
     expect(within(document.getElementById('view')!).getAllByRole('link', { current: 'page' })).toHaveLength(1);
     cleanup();
     await openShell({ world, at: { name: 'areas' } });

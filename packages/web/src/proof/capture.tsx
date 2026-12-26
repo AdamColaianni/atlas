@@ -46,8 +46,8 @@ function CaptureBody(): ReactNode {
             <Act label="Same" disabled={!data.canAnswer} run={() => actions.same(match.row.id)} />
             {data.highlighted?.row.id === match.row.id ? ' (highlighted) ' : ' '}
             {match.done && <Act label="Do it again" disabled={!data.canAnswer} run={() => actions.again(match.row.id)} />}
-            <Act label="Part of it" disabled={!data.canAnswer} run={() => actions.partOf(match.row.id)} />
-            <Act label="Related" disabled={!data.canAnswer} run={() => actions.related(match.row.id)} />
+            <Act label="Add to notes" disabled={!data.canAnswer} run={() => actions.partOf(match.row.id)} />
+            <Act label="Link as new" disabled={!data.canAnswer} run={() => actions.related(match.row.id)} />
           </li>
         ))}
       </ul>

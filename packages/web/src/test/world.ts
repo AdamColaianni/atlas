@@ -4,6 +4,7 @@ import { MemoryTransport, SyncClient, serveFacade, type FacadeHost, type FacadeH
 import { closeAll, device, untilLive, type TestDevice } from '../../../sync/src/test/harness.js';
 import { TestServer, settle as settleTransport } from '../../../sync/src/test/server.js';
 import { seed, type SeedIds } from '../../dev/seed.ts';
+import { forgetDevicePreferences } from '../data/device.js';
 import { AtlasRuntime, type RunOutcome } from '../data/runtime.js';
 import { createFacadeClient, type Facade } from '../facade/client.js';
 import { createMemoryChannel, type MemoryChannel } from '../facade/memory-channel.js';
@@ -59,6 +60,8 @@ export interface WorldOptions {
 }
 
 export function createWorld(options: WorldOptions = {}): World {
+  // Another device: nothing an earlier test chose or typed is on it. (Its storage, where a test gives it one, is the test's own.)
+  forgetDevicePreferences();
   const start = options.now ?? NOW;
   const db = openDatabase(':memory:', { now: start, timeZone: 'UTC' });
   prepareDeviceCopy(db, TOKEN, { kind: 'desktop', now: start });

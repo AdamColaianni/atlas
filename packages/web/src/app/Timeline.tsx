@@ -1,9 +1,11 @@
-import { useRef, useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useState, useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
 import {
   Link,
   useNavigation,
   useOverlay,
   useCommand,
+  useRoutineState,
+  type NodeRow,
   daysBetween,
   useTimelineRange,
   useTimelineView,
@@ -11,11 +13,12 @@ import {
   type TimelineGroup,
   type TimelineActions,
 } from '../index.js';
-import { Button, Quiet, IconButton, Lock, RowLock, Card, yearlyLabel } from '../ui/controls.js';
+import { Quiet, IconButton, Lock, RowLock, Card, yearlyLabel } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
-import { Deadline } from '../ui/row.js';
-import { ReadStatus, CopyStatus } from '../ui/feedback.js';
-import { Entry, useVisit, useRowKeys } from './Rows.js';
+import { Deadline, WindowLabel } from '../ui/row.js';
+import { ReadStatus, CopyStatus, useAction } from '../ui/feedback.js';
+import { Entries, Entry, finishOf, useVisit, useRowKeys } from './Rows.js';
+import { useCommandWithin } from './row-focus.js';
 import { Undo } from './Undo.js';
 
 const DAY = 11;
@@ -52,48 +55,101 @@ function Track({ children, width, height, label, name }: { children: ReactNode; 
 }
 /** A mark's accessible name: what it shows, its dates, and its lock. */
 const said = (...parts: (string | false | null)[]) => parts.filter(Boolean).join(' · ');
-function AreaTrack({ group, x, width, grid }: { group: TimelineGroup; x: (day: string) => number; width: number; grid: ReactNode }) {
+type ChartActions = { actions: TimelineActions; action: ReturnType<typeof useAction> };
+
+function Mark({ row, children, actions, action, label, bar, title }: ChartActions & {
+  row: NodeRow; children: ReactNode; label?: string; bar: boolean; title?: string;
+}) {
+  const visit = useVisit();
+  const routine = useRoutineState(row.itemType === 'routine' ? row.node : null).data;
+  const finish = finishOf(row, routine, actions, action.run);
+  const titleRef = useRef<HTMLButtonElement>(null);
+  useCommandWithin(titleRef, 'item.toggleDone', () => finish?.(), !!finish);
+  return (
+    <>
+      {finish && (
+        <button className="box" id={(bar ? 'finish-bar-' : 'finish-due-') + row.id}
+          aria-label={(row.rhythm ? 'Log ' : row.done ? 'Reopen ' : 'Finish ') + row.title} onClick={finish} disabled={action.busy}>
+          <Icon name={row.rhythm ? 'routine' : row.done ? 'done' : 'task'} />
+        </button>
+      )}
+      {routine?.doneToday && <Icon name="done" />}
+      <button ref={titleRef} data-cursor="" data-bar={bar ? row.id : undefined} className="mark-title" title={title} aria-label={label}
+        onClick={() => visit(row)}
+        onKeyDown={(event) => {
+          if (event.key === ' ' && finish && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+            event.preventDefault();
+            if (!event.repeat) finish();
+          }
+        }}>
+        {children}
+      </button>
+    </>
+  );
+}
+
+function AreaTrack({ group, x, width, grid, ...controls }: ChartActions & { group: TimelineGroup; x: (day: string) => number; width: number; grid: ReactNode }) {
   const { area } = group,
-    { navigate, selected } = useNavigation(),
+    { selected } = useNavigation(),
+    [expanded, expand] = useState<ReadonlySet<string>>(new Set()),
     visit = useVisit(),
     plan = lanes(),
     done = lanes();
-  const bars = group.bars.map((bar) => {
+  // Expanded items use the same lanes, keyboard commands and finish controls as other bars.
+  const visible = group.bars.flatMap((bar) => {
+    if (bar.kind === 'single' || !expanded.has(bar.key)) return [bar];
+    return [bar, ...bar.spans.map((span) => ({
+      kind: 'single' as const, key: span.row.id, title: span.row.title, span,
+      start: span.start, end: span.end, range: bar.range, slipped: span.slipped, to: span.row.to,
+    }))];
+  });
+  const bars = visible.map((bar) => {
     const left = Math.max(0, x(bar.start)),
       duration = x(bar.end) + DAY - left,
       short = duration < 160;
-    const length = short ? duration + widthOf(bar.title) : duration;
+    const relative = bar.kind === 'single' && bar.span.row.window?.relative ? bar.span.row.window : null;
+    const length = short ? duration + widthOf(bar.title) + (bar.kind === 'single' ? 38 : 0) + (relative ? 230 : 0) : duration;
     const top = 10 + 40 * plan.place(left, length + 6),
       grouped = bar.kind === 'period-group';
     const active = grouped ? bar.spans.some((s) => s.row.id === selected) : bar.span.row.id === selected;
+    const title = said(bar.slipped && 'Slipped', bar.title, bar.range);
     return (
-      <button
-        key={bar.key}
-        data-cursor=""
-        data-bar={grouped ? undefined : bar.span.row.id}
+      <div key={bar.key}
         className={'bar' + (grouped ? ' agg' : '') + (short ? ' short' : '') + (bar.slipped ? ' slip' : '') + (active ? ' selected' : '')}
-        style={spanStyle(left, length, top, duration)}
-        title={said(bar.slipped && 'Slipped', bar.title, bar.range)}
-        aria-label={said(bar.slipped && 'Slipped', bar.title, bar.range, bar.kind === 'single' && bar.span.row.privateLabel)}
-        onClick={() => (grouped ? navigate(bar.to.route) : visit(bar.span.row))}
-      >
+        style={spanStyle(left, length, top, duration)}>
         <span>
-          {grouped ? <Icon name="stack" /> : bar.slipped ? <Icon name="slip" /> : null}
-          {!grouped && <RowLock row={bar.span.row} />}
-          <em>{bar.title}</em>
+          {grouped ? (
+            <button className="mark-title" data-cursor="" title={title} aria-label={title} aria-expanded={expanded.has(bar.key)}
+              onClick={() => expand((current) => {
+                const next = new Set(current);
+                if (!next.delete(bar.key)) next.add(bar.key);
+                return next;
+              })}>
+              <Icon name={expanded.has(bar.key) ? 'down' : 'right'} /><em>{bar.title}</em>
+            </button>
+          ) : (
+            <Mark {...controls} bar row={bar.span.row} title={title} label={said(title, bar.span.row.privateLabel)}>
+              {bar.slipped && <Icon name="slip" />}
+              <RowLock row={bar.span.row} />
+              <em>{bar.title}</em>
+              {relative && <WindowLabel window={relative} />}
+            </Mark>
+          )}
         </span>
-      </button>
+      </div>
     );
   });
   const deadlines = group.deadlines.map(({ row, date, overdue }) => {
     const left = x(date.date),
-      top = 10 + 40 * plan.place(left, Math.min(374, widthOf(row.title) + 168));
+      top = 10 + 40 * plan.place(left, 400);
     return (
-      <button data-cursor="" key={row.id} className={'deadpoint' + (overdue ? ' late' : '')} style={{ left, top }} onClick={() => visit(row)}>
-        {row.deadline && <Deadline value={row.nextDue ?? row.deadline} />}
-        <RowLock row={row} />
-        <em>· {row.title}</em>
-      </button>
+      <div key={row.id} className={'deadpoint' + (overdue ? ' late' : '')} style={{ left, top }}>
+        <Mark {...controls} row={row} bar={false}>
+          {row.deadline && <Deadline value={row.nextDue ?? row.deadline} />}
+          <RowLock row={row} />
+          <em>· {row.title}</em>
+        </Mark>
+      </div>
     );
   });
   const finished = group.finished.map(({ row, day }) => {
@@ -141,10 +197,10 @@ function Manage({ data }: { data: TimelineData }) {
     </Link>
   );
 }
-function Chart({ data }: { data: TimelineData }) {
+function Chart({ data, actions }: { data: TimelineData; actions: TimelineActions }) {
   const { select, navigate } = useNavigation(),
-    visit = useVisit(),
-    { range, slippedJump, overdue } = data;
+    action = useAction(),
+    { range } = data;
   const x = (day: string) => daysBetween(range.from, day) * DAY,
     width = x(range.to) + DAY;
   const periodLanes = lanes(),
@@ -222,28 +278,6 @@ function Chart({ data }: { data: TimelineData }) {
             Deadline
           </span>
         </div>
-        {overdue.first && (
-          <Button className="action" onClick={() => overdue.first && visit(overdue.first)}>
-            <Icon name="deadline" />
-            {overdue.count} overdue
-          </Button>
-        )}
-        {slippedJump.first && (
-          <Button
-            onClick={() => {
-              if (slippedJump.first) {
-                const first = slippedJump.first;
-                Array.from(document.querySelectorAll<HTMLElement>('[data-bar]'))
-                  .find((b) => b.dataset.bar === first.id)
-                  ?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
-                visit(first);
-              }
-            }}
-          >
-            <i className="key late" />
-            {slippedJump.count} slipped
-          </Button>
-        )}
         <span className="free">{data.unscheduledLabel}</span>
       </div>
       <div className="tlwrap" id="tlw" role="region" tabIndex={0} aria-label="Tasks by area and date">
@@ -271,6 +305,8 @@ function Chart({ data }: { data: TimelineData }) {
             <AreaTrack
               key={g.area.id}
               group={g}
+              action={action}
+              actions={actions}
               x={x}
               width={width}
               grid={
@@ -282,6 +318,11 @@ function Chart({ data }: { data: TimelineData }) {
             />
           ))}
         </div>
+      </div>
+      {action.problem}
+      <div id="timeline-attention" className="timeline-attention">
+        {!!data.overdueRows.length && <Entries title="Overdue" rows={data.overdueRows} actions={actions} />}
+        {!!data.slipped.length && <Entries title="Slipped" rows={data.slipped} actions={actions} />}
       </div>
     </>
   );
@@ -414,7 +455,7 @@ export default function Timeline({ phone, full, setFull }: { phone: boolean; ful
       </div>
       {full && <CopyStatus />}
       <ReadStatus view={view} label="timeline" />
-      {data && (phone ? <Agenda data={data} actions={view.actions} /> : <Chart data={data} />)}
+      {data && (phone ? <Agenda data={data} actions={view.actions} /> : <Chart data={data} actions={view.actions} />)}
     </>
   );
 }

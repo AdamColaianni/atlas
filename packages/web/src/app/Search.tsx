@@ -1,5 +1,5 @@
 import { SEARCH_PAGE, useSearchView, useNavigation } from '../index.js';
-import { Card, Lock, Empty, Yearly } from '../ui/controls.js';
+import { Card, Lock, Empty, Yearly, typeLabel } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { usePaging } from './paging.js';
 import { ServerNote } from './NodeDetails.js';
@@ -26,7 +26,7 @@ export default function Search() {
                 {hit.kind === 'thought' ? hit.thought.text : hit.matched === 'notes' ? hit.snippet.map((s) => s.text).join('') : hit.row.title}
                 {hit.kind === 'thought' && <ServerNote thought={hit.thought} />}
                 <span className="meta">
-                  {hit.kindLabel}
+                  {typeLabel(hit.kindLabel)}
                   {hit.archived && ' · Archived'} · {hit.where}
                 </span>
               </span>

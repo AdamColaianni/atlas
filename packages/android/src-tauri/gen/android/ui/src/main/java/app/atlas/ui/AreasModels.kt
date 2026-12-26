@@ -36,7 +36,7 @@ data class AreaListed(val area: AreaNode, val counts: AreaCounts)
 data class AreaItem(val node: Node)
 
 @Serializable
-data class AreaTopic(val topic: Node, val items: List<AreaItem>, val archivedItems: List<AreaItem>, val links: NodeLinks = NodeLinks())
+data class AreaTopic(val topic: Node, val items: List<AreaItem>, val archivedItems: List<AreaItem>, val mayBeFinished: Boolean, val links: NodeLinks = NodeLinks())
 
 @Serializable
 data class WholeArea(val area: AreaNode, val topics: List<AreaTopic>, val archivedTopics: List<AreaTopic>, val links: NodeLinks = NodeLinks())

@@ -116,14 +116,14 @@ export interface WindowValue {
   /** The dates in effect, after following a period or an anchor. Null for someday, and for a relative window whose anchor has no date. */
   readonly start: DateValue | null;
   readonly end: DateValue | null;
-  /** "Wed, Mar 10", "Week of Mar 8", "March 2027", "Spring 2027", "21 days before a date", "Someday". */
+  /** "Wed, Mar 10", "Week of Mar 8", "March 2027", "Spring 2027", "21 days before Trip" ("before a date" when what it counts back from cannot be named), "Someday". */
   readonly label: string;
   /** "Mar 8 – 14", or null when there are no dates. */
   readonly range: string | null;
   /** For a period window. */
   readonly period: { readonly id: string; readonly title: string } | null;
-  /** For a relative window: how many days, and the node it counts back from. */
-  readonly relative: { readonly days: number; readonly anchorId: string | null } | null;
+  /** For a relative window: how many days, and the node it counts back from, with its title and its date. Both are null until they are read, and when it is gone or has no date. */
+  readonly relative: { readonly days: number; readonly anchorId: string | null; readonly title: string | null; readonly date: DateValue | null } | null;
   /** For an inherited window: the project topic it comes from. */
   readonly fromTopicId: string | null;
   /** Today falls inside it. */
@@ -152,7 +152,12 @@ export interface RowContext {
   readonly doNext: ReadonlyMap<string, typeof PULLED_FORWARD | null>;
   /** Areas hidden from agents, for naming what a row is private through. Null until they are read. */
   readonly privateAreas: ReadonlySet<string> | null;
+  /** What the relative windows there are count back from, by id, for naming it. Null until it is read. */
+  readonly anchors?: ReadonlyMap<string, { readonly title: string; readonly date: string }> | null;
 }
+
+/** "5 days before Trip". */
+export const beforeLabel = (days: number, title: string | null | undefined): string => `${days} ${days === 1 ? 'day' : 'days'} before ${title ?? 'a date'}`;
 
 export function windowOf(node: NodeView, context: RowContext): WindowValue | null {
   const { format } = context;
@@ -178,6 +183,7 @@ export function windowOf(node: NodeView, context: RowContext): WindowValue | nul
   }
   const base = dated(node.effectiveStart, node.effectiveEnd);
   const period = node.periodId === null ? null : (context.periods.get(node.periodId) ?? null);
+  const anchor = node.windowKind !== 'relative' || node.relativeTo === null ? undefined : context.anchors?.get(node.relativeTo);
   let label: string;
   switch (node.windowKind) {
     case 'day':
@@ -193,7 +199,7 @@ export function windowOf(node: NodeView, context: RowContext): WindowValue | nul
       label = period?.title ?? 'A period';
       break;
     case 'relative':
-      label = `${node.relativeDays ?? 0} days before a date`;
+      label = beforeLabel(node.relativeDays ?? 0, anchor?.title);
       break;
     case 'someday':
       label = 'Someday';
@@ -204,7 +210,7 @@ export function windowOf(node: NodeView, context: RowContext): WindowValue | nul
     ...base,
     label,
     period: period === null ? null : { id: period.id, title: period.title },
-    relative: node.windowKind === 'relative' ? { days: node.relativeDays ?? 0, anchorId: node.relativeTo } : null,
+    relative: node.windowKind === 'relative' ? { days: node.relativeDays ?? 0, anchorId: node.relativeTo, title: anchor?.title ?? null, date: anchor === undefined ? null : format.date(anchor.date) } : null,
     fromTopicId: null,
   };
 }

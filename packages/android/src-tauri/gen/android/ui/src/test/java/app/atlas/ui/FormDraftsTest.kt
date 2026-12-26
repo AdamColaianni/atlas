@@ -49,13 +49,14 @@ class FormDraftsTest {
 
         /** The next operation of this name reaches the engine, and nothing it says is heard after that. */
         var lose: String? = null
+        val drafts = MemoryDrafts()
         val sent = mutableListOf<Pair<String, Boolean>>()
         val scope = CoroutineScope(SupervisorJob() + main)
         val atlas = Atlas({ text ->
             if (text.startsWith("""{"kind":"run"""")) sent += name(text) to (file.kept != null)
             if (lose != null && """"name":"$lose"""" in text) engine.deaf = true
             engine.post(text)
-        }, MemoryDrafts(), scope, last = last?.let(::LastScreen), elapsed = { clock }, forms = file)
+        }, drafts, scope, last = last?.let(::LastScreen), elapsed = { clock }, forms = file)
         private val change: (String, suspend () -> Outcome) -> Unit = { _, work -> scope.launch { work() } }
         val items = Items(atlas, {}, { _, _ -> })
         val areas = Areas(atlas, scope, change, {})
@@ -362,6 +363,86 @@ class FormDraftsTest {
         assertEquals(sheet, lists.sheet)
         assertEquals(typed, sheet.draft)
         assertEquals(sheet.problem, atlas.forms.of(FormKey.LIST)!!.problem)
+    }
+
+    @Test
+    fun `a draft remembers the starting text across restart and requires a choice for each changed field`() = with {
+        val task = task("Fix the squeaky brake")
+        val start = mapOf(NAME to task.title, NOTES to "")
+        items.typing(ItemOver.Edit(task.id, "task", emptyList(), start, mapOf(NAME to "Fit new pads", NOTES to "Front brake")))
+        val second = next()
+        try {
+            second.atlas.run("renameNode", buildJsonObject { put("nodeId", task.id); put("title", "Replace brake") })
+            second.atlas.run("editNode", buildJsonObject { put("nodeId", task.id); put("body", "Rear brake") })
+            val edits = second.items
+            edits.ask(task.id, NodeAction.Edit)
+            second.until("the edit opens") { edits.over is ItemOver.Edit }
+            val form = edits.over as ItemOver.Edit
+            val review = edits.review!!
+            assertEquals(setOf(NAME, NOTES), review.pending.keys)
+            assertEquals(ChangedField("Fit new pads", "Replace brake"), review.pending[NAME])
+            edits.edit(form, form.now)
+            assertTrue(edits.over === form)
+            review.decide(NAME, true)
+            assertFalse(review.ready)
+            edits.closeOver()
+            edits.ask(task.id, NodeAction.Edit)
+            second.until("the choice is remembered") { edits.over is ItemOver.Edit }
+            assertEquals(setOf(NOTES), edits.review!!.pending.keys)
+            edits.review!!.decide(NOTES, false)
+            val again = edits.over as ItemOver.Edit
+            edits.edit(again, again.now + (NOTES to "Rear brake"))
+            second.until("mine and the saved text are both kept") { edits.over == null }
+            assertEquals("Rear brake", second.task("Fit new pads").body)
+        } finally {
+            second.scope.cancel()
+        }
+    }
+
+    @Test
+    fun `scrub removes old wordings in capture and all matching drafts including starting values and retries`() = with {
+        val thought = atlas.reads.answerOf(Queries.inbox).first { it.text != ERASED }
+        val task = task("True the front wheel")
+        val old = "Blue cupboard\nLocker number 37"
+        fun wording(text: String) = buildJsonObject { put("thoughtId", thought.id); put("text", text) }
+        atlas.run("editThought", wording(old))
+        atlas.run("editThought", wording(task.title))
+        val place = atlas.reads.answerOf(ItemQueries.traces(thought.id)).first { it.place == task.id }
+        val scrub = buildJsonObject { put("thoughtId", thought.id); putJsonArray("also") { add(place.ref) } }
+        val forms = atlas.forms
+        forms.keep(FormKey.waiting(task.id)) { it.copy(values = mapOf("why" to "a call")) }
+        forms.keep(FormKey.AREA, mapOf(NAME to old)) { it.copy(values = mapOf(NAME to "Kitchen")) }
+        forms.keep(FormKey.LIST) { it.copy(attempt = FormTry(ulid(), mapOf(NAME to old))) }
+        forms.keep(FormKey.PERIOD) { it.copy(values = mapOf(NAME to "Holiday")) }
+        forms.keep(FormKey.words(thought.id)) { it.copy(values = mapOf(NAME to "something else")) }
+        atlas.capture.type("Check the BLUE CUPBOARD tomorrow")
+        atlas.leaving()
+        file.stays = true
+        assertTrue(atlas.run("scrubThought", scrub) is Outcome.Failed)
+        assertEquals("Check the BLUE CUPBOARD tomorrow", drafts.kept.text)
+        assertEquals(5, forms.keys.size)
+        file.stays = false
+        assertTrue(atlas.run("scrubThought", scrub) is Outcome.Applied)
+        assertEquals(setOf(FormKey.PERIOD), forms.keys)
+        assertNull(file.kept)
+        assertEquals("", atlas.capture.state.value.draft)
+        assertEquals(Draft(), drafts.kept)
+        assertEquals(ERASED, atlas.reads.answerOf(ItemQueries.thought(thought.id)).text)
+    }
+
+    @Test
+    fun `a remote scrub closes the editor and discards a draft started from the erased value`() = with {
+        val task = task("True the front wheel")
+        items.ask(task.id, NodeAction.Edit)
+        until("the editor opens") { items.over is ItemOver.Edit }
+        val form = items.over as ItemOver.Edit
+        items.typing(form.copy(now = form.now + (NAME to "Wheel alignment")))
+        atlas.leaving()
+        assertTrue(file.kept!!.contains(task.title))
+        atlas.run("renameNode", buildJsonObject { put("nodeId", task.id); put("title", ERASED) })
+        engine.say("""{"kind":"change","opId":null,"wrote":true,"reads":null}""")
+        until("the old title is gone") { items.over == null && file.kept == null }
+        assertNull(atlas.forms.of(FormKey.edit(task.id)))
     }
 
     @Test

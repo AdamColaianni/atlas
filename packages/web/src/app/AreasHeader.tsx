@@ -4,7 +4,7 @@ import { Button } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { NewPlace } from './Capture.js';
 
-type Props = { page: 'areas'; view: AreasView } | { page: 'tree'; view: TreeView; reorder: ReactNode };
+type Props = { page: 'areas'; view: AreasView; reorder: ReactNode } | { page: 'tree'; view: TreeView; reorder: ReactNode };
 
 export function AreasHeader(props: Props) {
   const { navigate, selected } = useNavigation();
@@ -19,7 +19,7 @@ export function AreasHeader(props: Props) {
           <p className="lede">{tree ? [path?.area?.title, path?.topic?.title].filter(Boolean).join(' › ') : 'Browse areas, topics and items.'}</p>
         </div>
         <div className="btns area-actions">
-          {props.page === 'tree' && props.reorder}
+          {props.reorder}
           <div className="btns area-switch">
             <Button disabled={!props.view.data} onClick={() => setOpen(true)}>
               <Icon name="plus" />

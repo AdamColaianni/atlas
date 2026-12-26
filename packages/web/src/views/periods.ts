@@ -1,12 +1,13 @@
 import type { List, ListView as CoreListView, Period } from '@atlas/core/browser';
 import { useMemo } from 'react';
+import { WAS_MADE } from '../data/form-drafts.js';
 import { SKIP, useAtlas, useRead, useReadMany, useRun } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
 import type { ReadSnapshot } from '../data/store.js';
 import { toFacadeError } from '../facade/client.js';
 import { isDate, type DateValue } from '../format/dates.js';
 import type { Route } from '../routing/routes.js';
-import { actionResult, useNodeActions, type ActionResult, type NodeActions } from './actions.js';
+import { actionResult, useNodeActions, type ActionResult, type MakeOptions, type NodeActions } from './actions.js';
 import { useRowContext } from './context.js';
 import { listEntryRows, type ListEntryRow } from './lists.js';
 import { missingView, viewModel, type RowContext, type ViewModel } from './shapes.js';
@@ -86,14 +87,15 @@ export interface PeriodForm {
 
 export interface PeriodActions {
   /** Makes a period. Core makes its list with it. */
-  create(form: PeriodForm): Promise<RunOutcome<'createPeriod'>>;
+  create(form: PeriodForm, options?: MakeOptions): Promise<RunOutcome<'createPeriod'>>;
   /**
    * "Create and select": makes the period and schedules the node to it, as
    * one batch undone with one action. When the period is made and the
    * scheduling is refused, the result says so and the period stays (undo
-   * takes it back). A slipped thing's slip is counted, as by any other choice.
+   * takes it back). Tried again with the same `opId`, it goes on with that
+   * period. A slipped thing's slip is counted, as by any other choice.
    */
-  createAndSelect(nodeId: string, form: PeriodForm): Promise<ActionResult>;
+  createAndSelect(nodeId: string, form: PeriodForm, options?: MakeOptions): Promise<ActionResult>;
   /** Renames it or moves its dates. Everything scheduled to it moves with the dates. */
   edit(periodId: string, changes: Partial<PeriodForm>): Promise<RunOutcome<'editPeriod'>>;
   /** Takes it out of the window choices. Its list and its place on the timeline stay. */
@@ -123,23 +125,32 @@ export function usePeriodActions(): PeriodActions {
   const runtime = useAtlas();
   return useMemo(
     (): PeriodActions => ({
-      create: (form) => run('createPeriod', { title: form.title, startDate: form.startDate, endDate: form.endDate }),
-      createAndSelect: async (nodeId, form) => {
+      create: (form, options) => run('createPeriod', { title: form.title, startDate: form.startDate, endDate: form.endDate }, options),
+      createAndSelect: async (nodeId, form, options = {}) => {
         const lost: { result: ActionResult | null } = { result: null };
+        let there = false;
         const outcome = await runBatchWith('Make a period and schedule to it', async (step) => {
-          const made = await step({ name: 'createPeriod', input: { title: form.title, startDate: form.startDate, endDate: form.endDate } });
+          const create = { name: 'createPeriod', input: { title: form.title, startDate: form.startDate, endDate: form.endDate } } as const;
+          let made = await step(create, options.opId);
           if (!made.ok) return;
           let periodId = (made.value as Period | null)?.id;
           if (periodId === undefined) {
-            // Made, and the answer lost on the way: the log says which period it is.
+            // Made, now or by an earlier try, and the answer lost on the way: the log says which period it is.
             try {
               [periodId] = await runtime.rowsWrittenBy(made.opId, 'periods');
+              if (!(await runtime.read('listPeriods', { includeArchived: true })).some((one) => one.id === periodId)) {
+                // Taken back since: this is another one.
+                made = await step(create);
+                if (!made.ok) return;
+                periodId = (made.value as Period | null)?.id;
+              }
             } catch (error) {
               lost.result = { ok: false, error: toFacadeError(error), uncertain: true };
               return;
             }
           }
           if (periodId === undefined) return;
+          there = true;
           try {
             for (const call of await countSlips(runtime.reads, [windowCall(nodeId, { kind: 'period', periodId })])) await step(call);
           } catch (error) {
@@ -147,7 +158,8 @@ export function usePeriodActions(): PeriodActions {
             lost.result = { ok: false, error: toFacadeError(error), uncertain: false };
           }
         });
-        return lost.result ?? actionResult(outcome);
+        const result = lost.result ?? actionResult(outcome);
+        return result.ok || !there ? result : { ...result, error: { ...result.error, details: { ...result.error.details, [WAS_MADE]: true } } };
       },
       edit: (periodId, changes) =>
         run('editPeriod', {

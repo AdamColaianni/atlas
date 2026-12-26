@@ -111,7 +111,7 @@ internal class AreasSeen(private val place: AreasPlace, val view: View<AreasShow
 }
 
 /** The sheet for a new area, or for a new topic of `area`. */
-internal data class AreaDraft(val area: Choice?, val forCapture: Boolean, val name: String = "", val problem: String? = null, val kind: String? = null, val reference: Boolean = false) {
+internal data class AreaDraft(val area: Choice?, val forCapture: Boolean, val name: String = "", val problem: String? = null, val kind: String? = null, val reference: Boolean = false, val restored: Boolean = false) {
     val key get() = if (area == null) FormKey.AREA else FormKey.topic(area.id)
 }
 
@@ -164,7 +164,7 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     /** The lists pinned to the area, by its id, each with how many entries it has. They come with the page, so it does not jump. Null until they are read. */
     private val pinned: Flow<Pair<String?, List<Pair<ListReads.Saved, Int>>?>> = whole.map { it.id }.distinctUntilChanged().flatMapLatest { id ->
         (if (id == null) flowOf(emptyList())
-        else atlas.reads.watch(ListReads.all).map { read -> if (read.data == null && read.error == null) null else read.data.orEmpty().filter { it.areaId == id && it.archivedAt == null && it.kind != "system" } }.distinctUntilChanged().flatMapLatest { lists ->
+        else atlas.namedLists().map { read -> if (read.data == null && read.error == null) null else read.data.orEmpty().filter { it.areaId == id && it.archivedAt == null && it.kind != "system" } }.distinctUntilChanged().flatMapLatest { lists ->
             when {
                 lists == null -> flowOf(null)
                 lists.isEmpty() -> flowOf(emptyList())
@@ -176,8 +176,8 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     }
 
     /** The engine's own signal, which comes a moment later than the page. */
-    private val crowded: Flow<Set<String>> = page.flatMapLatest { id ->
-        if (id == null) flowOf(emptySet()) else atlas.reads.watch(PlanQueries.warnings).map { read -> read.data?.crowdedAreas.orEmpty().mapTo(HashSet()) { it.area.id } }
+    private val warnings: Flow<Warnings?> = page.flatMapLatest { id ->
+        if (id == null) flowOf(null) else atlas.reads.watch(PlanQueries.warnings).map { it.data }
     }.distinctUntilChanged()
 
     /** Where the page's area and each of its topics came from, and what became of it, by id. Read once the page is there. */
@@ -211,12 +211,12 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     /** What a project's window can count back from. */
     private val anchors: Flow<List<EntryLine>?> = page.flatMapLatest { id -> if (id == null) flowOf(emptyList()) else atlas.anchors() }
 
-    private class Beside(val pinned: Pair<String?, List<Pair<ListReads.Saved, Int>>?>, val crowded: Set<String>, val asked: Set<String>, val anchors: List<EntryLine>?)
+    private class Beside(val pinned: Pair<String?, List<Pair<ListReads.Saved, Int>>?>, val warnings: Warnings?, val asked: Set<String>, val anchors: List<EntryLine>?)
 
-    private val area: Flow<Pair<String?, View<AreaState>>> = combine(atlas.rows, whole, links, combine(pinned, crowded, atlas.projectsAsked.ids, anchors, ::Beside), sources) { rows, read, links, beside, sources ->
+    private val area: Flow<Pair<String?, View<AreaState>>> = combine(atlas.rows, whole, links, combine(pinned, warnings, atlas.projectsAsked.ids, anchors, ::Beside), sources) { rows, read, links, beside, sources ->
         val (of, lists) = beside.pinned
         read.id to if (lists == null || of != read.id) View.Loading else withRows(rows, read.state) { context ->
-            areaOf(read.state.data!!, context, links, lists, beside.crowded, sources, beside.anchors) { id -> if (id in beside.asked) null else finishing.getOrPut(id) { { yes -> finished(id, yes) } } }
+            areaOf(read.state.data!!, context, links, lists, beside.warnings, sources, beside.anchors) { id -> if (id in beside.asked) null else finishing.getOrPut(id) { { yes -> finished(id, yes) } } }
         }
     }
 
@@ -231,7 +231,7 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
 
     val seen: StateFlow<AreasSeen> = combine(now, cards, area) { place, cards, (id, area) ->
         AreasSeen(place, when {
-            place.wanted == null -> cards.shaped { AreasShown.Top(AreasState(it, if (place.tree) treeOf(it) else null), if (place.tree) "tree" else "cards", 0) }
+            place.wanted == null -> cards.shaped { AreasShown.Top(AreasState(it, if (place.tree) treeOf(it).copy(reordering = place.ordering) else null, place.ordering), if (place.tree) "tree" else "cards", 0) }
             id != place.wanted -> View.Loading
             place.page != null -> area.shaped { state ->
                 val held = state.topics.flatMapTo(HashSet()) { topic -> (topic.rows + topic.archive).map { it.id } }
@@ -263,7 +263,7 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     fun openArea(id: String, topicId: String? = null, followed: Boolean = false) = now.update { it.copy(page = id, selection = null, ordering = false, at = topicId, followed = followed) }
 
     /** The current page is as one opened here: there is nowhere to return to from it. */
-    fun settle() = now.update { it.copy(followed = false) }
+    fun settle() = now.update { it.copy(followed = false, ordering = false) }
 
     /** The user came back, and it is not known yet whether what they were at is still there. */
     private var returned = false
@@ -295,7 +295,7 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     /** Areas chosen again in the navigation: the top of it. */
     fun home() = now.update { AreasPlace(tree = it.tree) }
 
-    fun endSelection() = now.update { it.copy(selection = null) }
+    fun endSelection(added: Set<String>? = null) = now.update { state -> state.copy(selection = added?.let { state.selection?.minus(it) }) }
 
     val actions = AreaActions(
         tree = { on -> now.update { it.copy(tree = on, ordering = false) } },
@@ -388,7 +388,7 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
             }
             BulkAction.Archive -> together { settle("Archive ${things(ids)}", ids.map { on("archiveNode", it) }) }
             BulkAction.Delete -> together { atlas.batch("Move ${things(ids)} to the trash", ids.map { on("trashNode", it) }) }
-            BulkAction.Move, BulkAction.List -> {
+            BulkAction.Move, BulkAction.List, BulkAction.Next -> {
                 val held = whole.value.state.data?.run { topics + archivedTopics }.orEmpty().flatMap { it.items + it.archivedItems }.associate { it.node.id to it.node }
                 ask(AreasAsk.OfSelection(ids.mapNotNull(held::get), action))
             }
@@ -472,16 +472,23 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     private val turns = Mutex()
 
     private fun shift(id: String, by: Int) {
-        val areaId = now.value.wanted ?: return
+        val areaId = now.value.wanted
         change("move ${ulid()}") {
             turns.withLock {
-                val area = try {
-                    atlas.reads.answerOf(AreaQueries.area(areaId))
+                val order = try {
+                    if (areaId == null) {
+                        // The three sections stay distinct, just as in the menu.
+                        grouped(atlas.reads.answerOf(AreaQueries.areas)).values.firstOrNull { group -> group.any { it.id == id } }.orEmpty().map { it.id }
+                    } else {
+                        val area = atlas.reads.answerOf(AreaQueries.area(areaId))
+                        val topics = area.topics + area.archivedTopics
+                        val groups = listOf(area.topics, area.archivedTopics).map { group -> group.map { it.topic.id } } +
+                            topics.flatMap { listOf(it.items, it.archivedItems) }.map { group -> group.map { it.node.id } }
+                        groups.find { id in it }.orEmpty()
+                    }
                 } catch (error: EngineError) {
                     return@withLock Outcome.Failed(error, uncertain = false)
                 }
-                val topics = area.topics + area.archivedTopics
-                val order = (listOf(area.topics, area.archivedTopics).map { group -> group.map { it.topic.id } } + topics.flatMap { listOf(it.items, it.archivedItems) }.map { group -> group.map { it.node.id } }).find { id in it }.orEmpty()
                 val beside = order.getOrNull(order.indexOf(id) + by)
                 if (id !in order || beside == null) return@withLock Outcome.Applied(null, "") // It is at the end already.
                 atlas.run("reorderNode", buildJsonObject { put("nodeId", id); putJsonObject("place") { put(if (by < 0) "before" else "after", beside) } })
@@ -524,10 +531,10 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
     private fun begin(blank: AreaDraft) {
         val kept = atlas.forms.of(blank.key)
         val now = blank.blank() + kept?.values.orEmpty()
-        draft = blank.copy(name = now.getValue(NAME), problem = kept?.problem, kind = now.getValue(AREA_KIND).ifEmpty { null }, reference = now[AREA_REFERENCE] == "true")
+        draft = blank.copy(restored = kept != null, name = now.getValue(NAME), problem = kept?.problem, kind = now.getValue(AREA_KIND).ifEmpty { null }, reference = now[AREA_REFERENCE] == "true")
     }
 
-    private fun keep(form: AreaDraft, now: NewNode) = atlas.forms.keep(form.key) { it.copy(values = typedIn(form.blank(), now.values())) }
+    private fun keep(form: AreaDraft, now: NewNode) = atlas.forms.keep(form.key, form.blank()) { it.copy(values = typedIn(form.blank(), now.values())) }
 
     /** Each key in the sheet. */
     fun typing(now: NewNode) {
@@ -655,8 +662,9 @@ private fun AreasShown.after(last: AreasShown): AreasShown {
     }))
 }
 
-private fun areaOf(whole: WholeArea, context: RowContext, links: Map<String, WithLinks>, pinned: List<Pair<ListReads.Saved, Int>>, crowded: Set<String>, sources: Map<String, Sourced>, anchors: List<EntryLine>?, finishing: (id: String) -> ((Boolean) -> Unit)?): AreaState {
+private fun areaOf(whole: WholeArea, context: RowContext, links: Map<String, WithLinks>, pinned: List<Pair<ListReads.Saved, Int>>, warnings: Warnings?, sources: Map<String, Sourced>, anchors: List<EntryLine>?, finishing: (id: String) -> ((Boolean) -> Unit)?): AreaState {
     val area = whole.area
+    val single = warnings?.singleItemTopics.orEmpty().mapTo(HashSet()) { it.topic.id }
     return AreaState(
         id = area.id,
         title = area.title,
@@ -668,19 +676,19 @@ private fun areaOf(whole: WholeArea, context: RowContext, links: Map<String, Wit
         kind = area.areaKind.orEmpty(),
         reference = area.areaState == "reference",
         privacy = Privacy(area.effectivePrivacy != "none"),
-        topics = (whole.topics + whole.archivedTopics).map { topicOf(it, area, context, links[it.topic.id], sources[it.topic.id], anchors, finishing) },
+        topics = (whole.topics + whole.archivedTopics).map { topicOf(it, area, it.topic.id in single, context, links[it.topic.id], sources[it.topic.id], anchors, finishing) },
         archived = area.archivedAt != null,
         pinned = pinned.map { (list, entries) ->
             EntryLine(list.id, list.title, "Pinned to ${area.title} · ${list.made(context)} · $entries " + if (entries == 1) "entry" else "entries", private = area.effectivePrivacy == "none")
         },
-        crowded = area.id in crowded,
+        crowded = warnings?.crowdedAreas?.any { it.area.id == area.id } == true,
         originals = sources[area.id]?.originals.orEmpty(),
         history = sources[area.id]?.history.orEmpty(),
         loadingSources = area.id !in sources,
     )
 }
 
-private fun topicOf(entry: AreaTopic, area: AreaNode, context: RowContext, links: WithLinks?, sources: Sourced?, anchors: List<EntryLine>?, finishing: (id: String) -> ((Boolean) -> Unit)?): TopicState {
+private fun topicOf(entry: AreaTopic, area: AreaNode, single: Boolean, context: RowContext, links: WithLinks?, sources: Sourced?, anchors: List<EntryLine>?, finishing: (id: String) -> ((Boolean) -> Unit)?): TopicState {
     val topic = entry.topic
     val row = context.row(topic)
     val project = topic.isProject == true
@@ -689,6 +697,7 @@ private fun topicOf(entry: AreaTopic, area: AreaNode, context: RowContext, links
         title = topic.title,
         privacy = Privacy(topic.effectivePrivacy != "none", area.title.takeIf { area.privacy == "none" }),
         rows = entry.items.map { context.row(it.node) },
+        singleItem = single,
         project = project,
         schedule = if (project && !row.done) scheduleOf(topic, context, links?.anchor, anchors) else null,
         summary = if (project) summaryOf(row) else null,
@@ -703,12 +712,9 @@ private fun topicOf(entry: AreaTopic, area: AreaNode, context: RowContext, links
         originals = sources?.originals.orEmpty(),
         history = sources?.history.orEmpty(),
         loadingSources = sources == null,
-        finishOffer = if (project && !row.done && topic.archivedAt == null && area.archivedAt == null && entry.tasksDone) finishing(topic.id) else null,
+        finishOffer = if (entry.mayBeFinished) finishing(topic.id) else null,
     )
 }
-
-/** What core goes by when it says that a project may be finished (`projectMayBeFinished` of `markDone`): its tasks that are not archived, and no routine. */
-private val AreaTopic.tasksDone get() = items.filter { it.node.itemType == "task" }.let { tasks -> tasks.isNotEmpty() && tasks.all { it.node.status == "done" } }
 
 /** A project's window or what it waits on, and its deadline, in the words of the rows' own badges. */
 private fun summaryOf(row: Row): String? = listOfNotNull(
@@ -716,7 +722,7 @@ private fun summaryOf(row: Row): String? = listOfNotNull(
     row.deadline?.let { if (row.overdue) "Overdue · $it" else "Due $it" },
 ).joinToString(" · ").ifEmpty { null }
 
-private fun scheduleOf(node: Node, context: RowContext, anchor: Node?, anchors: List<EntryLine>?): ScheduleState {
+internal fun scheduleOf(node: Node, context: RowContext, anchor: Node?, anchors: List<EntryLine>?): ScheduleState {
     val choices = context.windows
     val value = when (node.windowKind) {
         "week" -> node.effectiveStart
@@ -727,7 +733,7 @@ private fun scheduleOf(node: Node, context: RowContext, anchor: Node?, anchors: 
     return ScheduleState(
         choices = choices,
         today = LocalDate.parse(context.format.today),
-        selected = relativeOf(node, anchor) ?: choices.find { it.kind == node.windowKind && it.value == value },
+        selected = relativeOf(node, anchor ?: context.anchor(node)) ?: choices.find { it.kind == node.windowKind && it.value == value },
         day = node.effectiveStart?.takeIf { node.windowKind == "day" }?.let(LocalDate::parse),
         deadline = node.deadline?.let(LocalDate::parse),
         anchors = anchors?.filter { it.id != node.id },
@@ -821,6 +827,6 @@ internal fun AreasInMenu(host: AreasHost, open: (String) -> Unit) {
 @Composable
 internal fun AreasSheets(host: AreasHost) {
     val areas = host.areas
-    areas.draft?.let { CreateSheet(CreateState(it.area, if (it.area == null) AREA_STARTERS else emptyMap(), it.name, it.problem, it.kind, it.reference, areas::typing), areas::closeDraft, areas::create, areas::cancelDraft) }
+    areas.draft?.let { CreateSheet(CreateState(it.area, if (it.area == null) AREA_STARTERS else emptyMap(), it.name, it.problem, it.kind, it.reference, areas::typing, it.restored), areas::closeDraft, areas::create, areas::cancelDraft) }
     areas.scheduling?.let { BulkScheduleSheet(it, areas::stopScheduling, areas::scheduleSelected) }
 }

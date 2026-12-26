@@ -2499,10 +2499,10 @@ describe('direct calls keep their refusals; only the sync path relaxes them', ()
     expect(ruleCode(() => editNode(f.db, f.ctx, { nodeId: area, fields: { wasTopic: null } }))).toBe('invalid_input');
   });
 
-  test('changeItemType still replaces fields', () => {
+  test('changeItemType sets the fields given over the ones there are', () => {
     const f = buildFixture();
     changeItemType(f.db, f.ctx, { itemId: f.items.lampfest, itemType: 'fact', fields: { source: 'flyer' } });
-    expect(getNode(f.db, f.items.lampfest).node.fields).toEqual({ source: 'flyer' });
+    expect(getNode(f.db, f.items.lampfest).node.fields).toEqual({ date: '2025-09-20', source: 'flyer' });
   });
 });
 

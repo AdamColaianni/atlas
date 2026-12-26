@@ -2,7 +2,7 @@ import { resolveClock } from './clock.js';
 import { DO_NEXT_LIST_ID } from './database.js';
 import { PENDING_SEQ_BASE, TRASHED_THOUGHT, getRow, isTableName, keyOf, selectRow, selectRows, type AtlasDb } from './events.js';
 import type { OperationName } from './operations.js';
-import { RESERVED_FIELD_KEYS, resolveNodeId } from './rows.js';
+import { resolveNodeId } from './rows.js';
 import type { ParsedInput } from './sync-text.js';
 import { windowColumns, type WindowInput } from './time.js';
 import type { JsonObject, Row } from './types.js';
@@ -180,10 +180,7 @@ export const asAskedOf: { readonly [N in OperationName]: AsAsked<N> } = {
     const row = own(db, input.itemId);
     if (row === undefined || row['item_type'] !== input.itemType) return false;
     const { fields } = input;
-    if (fields === undefined) return true;
-    // Fields given with a type replace the old ones, so one left over is not what was asked.
-    const stored = fieldsOf(row);
-    return fieldsHold(stored, fields) && Object.keys(stored).every((key) => Object.hasOwn(fields, key) || RESERVED_FIELD_KEYS.includes(key));
+    return fields === undefined || fieldsHold(fieldsOf(row), fields);
   },
   promoteItem: ({ db, input }) => own(db, input.itemId)?.['kind'] === 'topic',
   demoteTopic: ({ db, input }) => {

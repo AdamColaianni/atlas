@@ -1,6 +1,6 @@
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
-import { useCommands, type NodeRow, type SlippedRow, type RoutineState, type WindowValue, type DeadlineValue, type NextDueValue } from '../index.js';
-import { RowLock, Yearly } from './controls.js';
+import { useRead, useCommands, type NodeRow, type SlippedRow, type RoutineState, type WindowValue, type DeadlineValue, type NextDueValue } from '../index.js';
+import { RowLock, Yearly, typeLabel } from './controls.js';
 import { Icon } from './icons.js';
 
 export function PeriodBadge({
@@ -21,13 +21,25 @@ export function PeriodBadge({
   );
 }
 
+// The shared row has the anchor id even on screens without the full scheduling form.
+function RelativeLabel({ relative }: { relative: NonNullable<WindowValue['relative']> }) {
+  const { anchorId, days } = relative;
+  const { data } = useRead('getNodes', { ids: anchorId ? [anchorId] : [] });
+  const anchor = anchorId ? data?.[anchorId] : null;
+  const text = days + (days === 1 ? ' day before ' : ' days before ') + (anchor?.title ?? 'a date');
+  return <span className="relative-label" title={text}>{text}</span>;
+}
+export function WindowLabel({ window }: { window: WindowValue }) {
+  return window.relative?.anchorId ? <RelativeLabel relative={window.relative} /> : window.label;
+}
+
 export function WindowBadge({ window, slipped = false }: { window: WindowValue; slipped?: boolean }) {
   if (window.period) return <PeriodBadge period={window.period} slipped={slipped} range={window.range} />;
   return (
     <span className={'w' + (slipped ? ' slip' : window.kind === 'someday' ? ' some' : '')} title={window.range ?? undefined}>
       <Icon name={slipped ? 'slip' : 'date'} />
       {slipped && 'Slipped · '}
-      {window.label}
+      <WindowLabel window={window} />
     </span>
   );
 }
@@ -102,7 +114,7 @@ export function Row({
         </span>
       )}
       <button className="core" data-cursor="" aria-expanded={selected} onClick={open} onKeyDown={space} onKeyUp={space}>
-        <span className="ty">{row.itemType ?? (row.isProject ? 'project' : row.kind)}</span>
+        <span className="ty">{row.itemType ? typeLabel(row.itemType) : row.isProject ? 'project' : row.kind}</span>
         <span className="tt">
           <RowLock row={row} />
           {row.title}

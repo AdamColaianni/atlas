@@ -1,11 +1,11 @@
 import type { AreaKind, AreaState, EditNodeInput, ItemType, NodeKind, Placement, SlipDecision, WindowInput } from '@atlas/core/browser';
 import { useMemo } from 'react';
 import { useAtlas, useRun } from '../data/hooks.js';
-import type { BatchOutcome, OperationCall, RunOutcome } from '../data/runtime.js';
+import type { BatchOutcome, OperationCall, RunOptions, RunOutcome } from '../data/runtime.js';
 import type { ReadStore } from '../data/store.js';
 import { facadeError, toFacadeError, type FacadeError } from '../facade/client.js';
 import { blockedDemotion } from './levels.js';
-import { explained } from './refusals.js';
+import { explained, othersChanged, plainError, refusalText } from './refusals.js';
 import { countSlips, windowCall } from './slips.js';
 
 /**
@@ -28,6 +28,27 @@ export function actionResult(outcome: RunOutcome | BatchOutcome): ActionResult {
   if (outcome.ok) return { ok: true, batchId: null };
   return { ok: false, error: outcome.error, uncertain: 'uncertain' in outcome ? outcome.uncertain : false };
 }
+
+/** A batch that put several things on Do next, and which of them it did put there. */
+export type ManyToDoNext = BatchOutcome & {
+  /** Now on Do next because of this. Take them out of the selection. */
+  readonly added: readonly string[];
+  /** Not added: refused, or it is not known. They stay selected. */
+  readonly notAdded: readonly string[];
+};
+
+/** Which were added, and refusals that also say how many others were: "Do next is full. Finish or remove one first. The other 2 were changed." */
+function manyToDoNext(nodeIds: readonly string[], outcome: BatchOutcome): ManyToDoNext {
+  if (!outcome.ok) return { ...outcome, added: [], notAdded: nodeIds };
+  const added = nodeIds.filter((_, at) => outcome.outcomes[at]?.ok === true);
+  const outcomes = outcome.outcomes.map((one) =>
+    one.ok || one.uncertain ? one : { ...one, error: plainError(one.error.code, refusalText(one.error) + othersChanged(added.length), one.error.details) },
+  );
+  return { ...outcome, outcomes, added, notAdded: nodeIds.filter((id) => !added.includes(id)) };
+}
+
+/** For an action that makes something from a form: the id `useFormDraft(…).submit` gives, so that trying again never makes a second one. */
+export type MakeOptions = Pick<RunOptions, 'opId'>;
 
 /** What "Edit details" changes at once. Leave out what did not change. */
 export interface DetailsEdit {
@@ -75,6 +96,8 @@ export interface NodeActions {
   /** "Or a single date": the window becomes that one day. */
   setSingleDate(nodeId: string, date: string): Promise<ActionResult>;
   clearWindow(nodeId: string): Promise<ActionResult>;
+  /** The window becomes the `days` days (1 to 3,660) that end the day before `anchorId`'s date, and moves with it. The same as `schedule` with `{ kind: 'relative', nodeId: anchorId, days }`. */
+  scheduleBefore(nodeId: string, anchorId: string, days: number): Promise<ActionResult>;
   /** Null clears the deadline. The deadline is separate from the window. */
   setDeadline(nodeId: string, deadline: string | null): Promise<RunOutcome<'setDeadline'>>;
   /** The one decision a slipped item asks for: do now, a new window, someday, or archive. */
@@ -98,8 +121,8 @@ export interface NodeActions {
 
   createArea(input: { title: string; areaKind: AreaKind; areaState?: AreaState; starterTopics?: boolean }): Promise<RunOutcome<'createArea'>>;
   /** The New area form: a name, a state, and a kind. The area starts with its kind's topics (`AreasData.newArea` previews them). */
-  newArea(input: { title: string; state: AreaState; kind: AreaKind }): Promise<RunOutcome<'createArea'>>;
-  createTopic(areaId: string, title: string, extra?: { isProject?: boolean; defaultType?: ItemType }): Promise<RunOutcome<'createTopic'>>;
+  newArea(input: { title: string; state: AreaState; kind: AreaKind }, options?: MakeOptions): Promise<RunOutcome<'createArea'>>;
+  createTopic(areaId: string, title: string, extra?: { isProject?: boolean; defaultType?: ItemType } & MakeOptions): Promise<RunOutcome<'createTopic'>>;
   createItem(topicId: string, title: string, extra?: { itemType?: ItemType; place?: Placement }): Promise<RunOutcome<'createItem'>>;
 
   /** An item to another topic, or a topic to another area. */
@@ -138,9 +161,10 @@ export interface NodeActions {
   /** `schedule` for each: a slip among them is counted. */
   scheduleMany(nodeIds: readonly string[], window: WindowInput): Promise<BatchOutcome>;
   moveMany(nodeIds: readonly string[], parentId: string): Promise<BatchOutcome>;
-  addManyToDoNext(nodeIds: readonly string[]): Promise<BatchOutcome>;
+  /** One batch, in order. When Do next fills up part way, the ones before that are added and the rest refused; the result says which. */
+  addManyToDoNext(nodeIds: readonly string[]): Promise<ManyToDoNext>;
   /** "Make a list" from a selection: one operation, undone with one action. */
-  makeList(title: string, nodeIds: readonly string[], areaId?: string): Promise<RunOutcome<'createList'>>;
+  makeList(title: string, nodeIds: readonly string[], areaId?: string, options?: MakeOptions): Promise<RunOutcome<'createList'>>;
 }
 
 const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
@@ -180,7 +204,7 @@ export function useNodeActions(): NodeActions {
         return { ok: false, error: toFacadeError(error), uncertain: false };
       }
       const [only] = calls;
-      return actionResult(explained(calls.length === 1 && only !== undefined ? await runCall(only) : await runBatch('Clear a slipped window', calls), 'schedule'));
+      return actionResult(explained(calls.length === 1 && only !== undefined ? await runCall(only) : await runBatch('Clear a slipped window', calls), call.name === 'setWindow' && call.input.window.kind === 'relative' ? 'scheduleBefore' : 'schedule'));
     };
     const settleMany = async (summary: string, calls: readonly OperationCall[]): Promise<BatchOutcome> => {
       try {
@@ -207,6 +231,7 @@ export function useNodeActions(): NodeActions {
       setWindow: schedule,
       setSingleDate: (nodeId, date) => schedule(nodeId, { kind: 'day', date }),
       clearWindow: (nodeId) => schedule(nodeId, null),
+      scheduleBefore: (nodeId, anchorId, days) => schedule(nodeId, { kind: 'relative', nodeId: anchorId, days }),
       setDeadline: (nodeId, deadline) => run('setDeadline', { nodeId, deadline }),
       resolveSlip: (nodeId, decision) => run('resolveSlip', { nodeId, decision }),
 
@@ -236,8 +261,8 @@ export function useNodeActions(): NodeActions {
       setPrivate: (nodeId, isPrivate) => run('editNode', { nodeId, privacy: isPrivate ? 'none' : null }),
 
       createArea: (input) => run('createArea', input),
-      newArea: (input) => run('createArea', { title: input.title, areaKind: input.kind, areaState: input.state, starterTopics: true }),
-      createTopic: (areaId, title, extra = {}) => run('createTopic', { areaId, title, ...extra }),
+      newArea: (input, options) => run('createArea', { title: input.title, areaKind: input.kind, areaState: input.state, starterTopics: true }, options),
+      createTopic: (areaId, title, { opId, ...extra } = {}) => run('createTopic', { areaId, title, ...extra }, opId === undefined ? {} : { opId }),
       createItem: (topicId, title, extra = {}) => run('createItem', { topicId, title, ...extra }),
 
       move: (nodeId, parentId, place) => run('moveNode', { nodeId, parentId, ...(place !== undefined ? { place } : {}) }),
@@ -266,8 +291,9 @@ export function useNodeActions(): NodeActions {
       trashMany: (nodeIds) => many(`Move ${plural(nodeIds.length, 'thing')} to the trash`, nodeIds, (nodeId) => ({ name: 'trashNode', input: { nodeId } })),
       scheduleMany: (nodeIds, window) => settleMany(`Schedule ${plural(nodeIds.length, 'thing')}`, nodeIds.map((nodeId) => windowCall(nodeId, window))),
       moveMany: (nodeIds, parentId) => many(`Move ${plural(nodeIds.length, 'thing')}`, nodeIds, (nodeId) => ({ name: 'moveNode', input: { nodeId, parentId } })),
-      addManyToDoNext: (nodeIds) => many(`Add ${plural(nodeIds.length, 'thing')} to Do next`, nodeIds, (nodeId) => ({ name: 'addToDoNext', input: { nodeId } })),
-      makeList: (title, nodeIds, areaId) => run('createList', { title, nodeIds: [...nodeIds], ...(areaId !== undefined ? { areaId } : {}) }),
+      addManyToDoNext: async (nodeIds) =>
+        manyToDoNext(nodeIds, await many(`Add ${plural(nodeIds.length, 'thing')} to Do next`, nodeIds, (nodeId) => ({ name: 'addToDoNext', input: { nodeId } }))),
+      makeList: (title, nodeIds, areaId, options) => run('createList', { title, nodeIds: [...nodeIds], ...(areaId !== undefined ? { areaId } : {}) }, options),
     };
   }, [run, runCall, runBatch, reads]);
 }

@@ -41,6 +41,7 @@ it('leaves old entry notes off the list, the item and its merged details', async
 
 it('removes a pointer without deleting its task after retry and reconnect', async () => {
   await enter(world, errands(), <Lists />);
+  expect(screen.getByText('By hand')).toBeTruthy();
   click('List settings');
   fireEvent.click(screen.getByLabelText('Remove Buy a hose splitter'));
   await waitFor(() => expect(screen.getAllByText('Remove')).toHaveLength(1));

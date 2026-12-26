@@ -1,5 +1,8 @@
 package app.atlas.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.util.concurrent.FutureTask
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineDispatcher
@@ -55,8 +58,27 @@ internal data class FormTry(val opId: String, val of: Map<String, String>)
 internal data class FormDraft(
     val values: Map<String, String> = emptyMap(), val sent: Set<String> = emptySet(),
     val attempt: FormTry? = null, val problem: String? = null,
+    val began: Map<String, String> = emptyMap(),
 ) {
     val empty get() = values.isEmpty() && sent.isEmpty() && attempt == null
+}
+
+internal data class ChangedField(val typed: String, val saved: String)
+
+/** One opening of a restored form. A choice settles only that field, against this saved value. */
+class DraftReview internal constructor(
+    fields: Map<String, ChangedField>,
+    private val choose: (String, String, Boolean) -> Unit,
+) {
+    internal var pending by mutableStateOf(fields)
+        private set
+    internal val ready get() = pending.isEmpty()
+
+    internal fun decide(name: String, mine: Boolean) {
+        val field = pending[name] ?: return
+        choose(name, field.saved, mine)
+        pending = pending - name
+    }
 }
 
 /** What a form keeps of its values: those that are not as they were `before`, and those `sent`. */
@@ -78,7 +100,7 @@ private data class Written(val key: String, val draft: FormDraft)
  * For the main thread. Nothing in it is logged.
  */
 internal class FormDrafts(private val store: PrivateStore?, private val scope: CoroutineScope, private val work: CoroutineDispatcher = Dispatchers.IO) {
-    private val found = FutureTask {
+    private var found: FutureTask<Written?>? = FutureTask {
         // Another version's, or cut short: then there is none.
         runCatching { store?.read()?.let { json.decodeFromString<Written>(it) } }.getOrNull()
     }.also { thread(name = "form-draft", block = it::run) }
@@ -86,21 +108,53 @@ internal class FormDrafts(private val store: PrivateStore?, private val scope: C
     /** The one whose draft is in the file. */
     private var last: String? = null
     private val kept: HashMap<String, FormDraft> by lazy {
-        HashMap<String, FormDraft>().apply { found.get()?.let { put(it.key, it.draft); last = it.key } }
+        HashMap<String, FormDraft>().apply {
+            found?.get()?.let { put(it.key, it.draft); last = it.key }
+            found = null // The startup read must not retain a discarded or scrubbed draft.
+        }
     }
     val keys: Set<String> get() = kept.keys.toSet()
 
     fun of(key: String): FormDraft? = kept[key]
 
-    /** Changes one draft. One with nothing in it is none. */
-    fun keep(key: String, change: (FormDraft) -> FormDraft) {
+    fun review(key: String, saved: Map<String, String>): DraftReview? {
+        val draft = of(key) ?: return null
+        val fields = buildMap {
+            for ((name, typed) in draft.values) {
+                val current = saved[name] ?: continue
+                if (current != typed && current != draft.began[name].orEmpty()) put(name, ChangedField(typed, current))
+            }
+        }
+        return DraftReview(fields) { name, current, mine ->
+            keep(key) {
+                if (mine) it.copy(began = it.began + (name to current))
+                else it.copy(values = it.values - name, sent = it.sent - name)
+            }
+        }
+    }
+
+    /** Only a newly typed field starts from today's saved value. Reopening never rebases a pending choice. */
+    fun keep(key: String, before: Map<String, String> = emptyMap(), change: (FormDraft) -> FormDraft) {
         val was = kept[key]
-        val draft = change(was ?: FormDraft())
+        val updated = change(was ?: FormDraft())
+        val draft = updated.copy(began = updated.values.keys.associateWith { name ->
+            if (was != null && name in was.values) updated.began[name].orEmpty() else before[name].orEmpty()
+        })
         if (draft == was) return
         if (draft.empty) return drop(key)
         kept[key] = draft
         last = key
         soon()
+    }
+
+    /** If another device erased what an open editor is holding, close that editor too. */
+    var onErased: ((String) -> Unit)? = null
+
+    fun dropErased(key: String) {
+        val inFile = last == key
+        drop(key)
+        if (inFile) flush()
+        onErased?.invoke(key)
     }
 
     /** Saved, or Cancel was pressed. */
@@ -138,7 +192,7 @@ internal class FormDrafts(private val store: PrivateStore?, private val scope: C
      * thing goes on in its form, since the thing may not be scheduled to it yet.
      */
     internal suspend fun settle(reads: ReadStore) {
-        withContext(work) { found.get() }
+        found?.let { read -> withContext(work) { read.get() } }
         for ((key, draft) in kept.toMap()) {
             val attempt = draft.attempt ?: continue
             if (key == FormKey.periodFor(FormKey.nodeOf(key).orEmpty()) || draft.values.any { (name, text) -> attempt.of[name] != text }) continue
@@ -199,18 +253,31 @@ internal class FormDrafts(private val store: PrivateStore?, private val scope: C
 
     /**
      * A scrub, or an emptying of the trash. The file is gone before it is sent, and is not written until it is over.
-     * What is typed stays here, and goes to the file again when nothing was erased, or once more is typed.
+     * Matching drafts stay out of the store unless the engine confirms that nothing was erased.
      */
-    suspend fun <T> erasing(change: suspend () -> T): T {
+    suspend fun <T> erasing(reach: ScrubReach? = null, change: suspend () -> T): T {
         erasing++
         soon?.cancel()
+        val removed = if (reach == null) emptyMap() else kept.filter { (key, draft) -> reach.matches(key, draft) }
+        val previous = last
+        removed.keys.forEach(::drop)
+        var refused = false
         try {
             if (!write(erasing = true)) throw EngineError("file_stays", FILE_STAYS)
             return change()
         } catch (error: EngineError) {
-            if (!Outcome.Failed(error, error.code in UNCERTAIN).mayBeThere) unwritten = true
+            refused = error.definitelyRefused
+            if (refused) {
+                removed.forEach { (key, draft) -> kept.putIfAbsent(key, draft) }
+                if (last == null && previous in kept) last = previous
+                unwritten = true
+            }
             throw error
         } finally {
+            if (!refused && reach != null) {
+                removed.keys.forEach { key -> if (key !in kept) onErased?.invoke(key) }
+                keys.forEach { key -> if (reach.matches(key, kept.getValue(key))) dropErased(key) }
+            }
             erasing--
             if (erasing == 0 && unwritten) soon()
         }

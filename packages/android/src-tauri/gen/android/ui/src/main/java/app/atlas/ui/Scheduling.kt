@@ -28,7 +28,7 @@ data class ScheduleState(
     val day: LocalDate? = null, val deadline: LocalDate? = null, val warning: String? = null,
     val anchors: List<EntryLine>? = null, val relativeDraft: RelativeDraft? = null,
     val onRelativeDraft: (RelativeDraft?) -> Unit = {},
-    val outsideProject: String? = null,
+    val outsideProject: String? = null, val review: DraftReview? = null,
 )
 
 sealed interface ScheduleChange {
@@ -69,32 +69,35 @@ internal fun Chips(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, change: (ScheduleChange) -> Unit) {
+internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, minSize: Dp = target, change: (ScheduleChange) -> Unit) {
     var relative by remember { mutableStateOf(false) }
+    val touch = Modifier.sizeIn(minWidth = minSize, minHeight = minSize)
     val selectedRelative = state.selected?.takeIf { it.kind == "relative" }
     Line(Modifier.fillMaxWidth(), 12) {
         Title("When will you get to it?", 15, Modifier.weight(1f))
-        Link("New period", Mark.Plus) { change(ScheduleChange.NewPeriod) }
+        Link("New period", Mark.Plus, touch) { change(ScheduleChange.NewPeriod) }
     }
     Space(10)
     Chips {
         state.choices.forEach { option ->
             val selected = option == state.selected
-            Button(option.label, Modifier.semantics { this.selected = selected }, filled = selected, compact = true) {
+            Button(option.label, touch.semantics { this.selected = selected }, filled = selected, compact = true) {
                 relative = false
                 change(ScheduleChange.Window(option))
             }
         }
         if (state.anchors != null) {
-            Button(selectedRelative?.label ?: "Before an item’s date…", Modifier.semantics { selected = selectedRelative != null },
+            Button(selectedRelative?.label ?: "Before an item’s date…", touch.semantics { selected = selectedRelative != null },
                 filled = selectedRelative != null, compact = true) { relative = !relative }
         }
-        Button("Clear", compact = true) { relative = false; change(ScheduleChange.Window(null)) }
+        Button("Clear", touch, compact = true) { relative = false; change(ScheduleChange.Window(null)) }
     }
     if (relative && state.anchors != null) {
         val initial = state.relativeDraft ?: RelativeDraft(selectedRelative?.days?.toString().orEmpty(), selectedRelative?.value)
         Space(10)
-        RelativeWindow(state.anchors, initial, state.onRelativeDraft, close = { relative = false }) {
+        val review = remember { state.review }
+        val restored = remember { state.relativeDraft != null }
+        RelativeWindow(state.anchors, initial, state.onRelativeDraft, review, restored, close = { relative = false }) {
             relative = false
             change(ScheduleChange.Window(it))
         }
@@ -112,10 +115,10 @@ internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, change
     val compact = state.anchors != null
     Space(if (compact) 8 else 20)
     Rule()
-    DateLine("Or a single date", state.day, state.today, compact) { relative = false; change(ScheduleChange.Day(it)) }
+    DateLine("Or a single date", state.day, state.today, compact, minSize) { relative = false; change(ScheduleChange.Day(it)) }
     if (showDeadline) {
         Rule()
-        DateLine("Deadline", state.deadline, state.today, compact, deadline = true) { change(ScheduleChange.Deadline(it)) }
+        DateLine("Deadline", state.deadline, state.today, compact, minSize, deadline = true) { change(ScheduleChange.Deadline(it)) }
     }
     state.warning?.let { Problem(it) }
 }
@@ -123,7 +126,7 @@ internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, change
 @Composable
 private fun RelativeWindow(
     anchors: List<EntryLine>, initial: RelativeDraft, onDraft: (RelativeDraft?) -> Unit,
-    close: () -> Unit, apply: (WindowChoice) -> Unit,
+    review: DraftReview?, restored: Boolean, close: () -> Unit, apply: (WindowChoice) -> Unit,
 ) {
     var draft by remember { mutableStateOf(initial) }
     var filter by remember { mutableStateOf("") }
@@ -131,7 +134,7 @@ private fun RelativeWindow(
     val days = draft.days.toIntOrNull()?.takeIf { it in 1..3660 }
     val anchor = anchors.find { it.id == draft.anchorId }
     Sheet(close, top = 64.dp, footer = {
-        FormActions("Set window", { onDraft(null); close() }, days != null && anchor != null) {
+        FormActions("Set window", { onDraft(null); close() }, review?.ready != false && days != null && anchor != null, restored = restored) {
             if (days != null && anchor != null) {
                 val unit = if (days == 1) "day" else "days"
                 apply(WindowChoice("$days $unit before ${anchor.title}", "relative", anchor.id, days))
@@ -139,6 +142,11 @@ private fun RelativeWindow(
         }
     }) {
         Title("Before an item’s date", 21)
+        DraftChoices(review, label = { if (it == DAYS) "Days before" else "Item" }, display = { name, text ->
+            if (name == DAYS || text.isEmpty()) text else anchors.find { it.id == text }?.title ?: "Unavailable date"
+        }) { name, text ->
+            update(if (name == DAYS) draft.copy(days = text) else draft.copy(anchorId = text.ifEmpty { null }))
+        }
         Space(10)
         Words("The window moves with the item’s date or deadline.", 14, colors.mute)
         Space(10)
@@ -157,16 +165,16 @@ private fun RelativeWindow(
 }
 
 @Composable
-private fun DateLine(label: String, date: LocalDate?, today: LocalDate, compact: Boolean, deadline: Boolean = false, change: (LocalDate?) -> Unit) {
+private fun DateLine(label: String, date: LocalDate?, today: LocalDate, compact: Boolean, minSize: Dp, deadline: Boolean = false, change: (LocalDate?) -> Unit) {
     Line(Modifier.padding(vertical = if (compact) 8.dp else 14.dp)) {
         Column(Modifier.weight(.42f)) {
             Line(gap = 4) {
                 if (deadline) Glyph(Mark.Deadline, colors.acc, 16)
                 Words(label, 14, colors.mute, 500)
             }
-            if (deadline && date != null) Link("Clear", size = 13) { change(null) }
+            if (deadline && date != null) Link("Clear", modifier = Modifier.sizeIn(minWidth = minSize, minHeight = minSize), size = 13) { change(null) }
         }
-        Column(Modifier.weight(.58f)) { DateField(label, date, today, false, change = change) }
+        Column(Modifier.weight(.58f)) { DateField(label, date, today, false, minHeight = minSize, change = change) }
     }
 }
 
@@ -301,6 +309,7 @@ data class PeriodEditorState(
     val today: LocalDate, val name: String = "", val start: LocalDate? = null, val end: LocalDate? = null,
     val scheduled: Int? = null, val archived: Boolean = false, val forItem: String? = null,
     val problem: String? = null,
+    val review: DraftReview? = null,
     val onDraft: (String, LocalDate?, LocalDate?) -> Unit = { _, _, _ -> },
 )
 
@@ -313,9 +322,21 @@ internal fun PeriodEditor(state: PeriodEditorState, close: () -> Unit, archive: 
     val valid = start != null && end != null && !end!!.isBefore(start)
     Sheet(close, problem = state.problem, top = 64.dp, footer = {
         FormActions(if (editing) "Save changes" else if (state.forItem != null) "Create and select" else "Create period",
-            cancel, name.isNotBlank() && valid) { save(name, start!!, end!!) }
+            cancel, state.review?.ready != false && name.isNotBlank() && valid, restored = state.review != null) { save(name, start!!, end!!) }
     }) {
         Title(if (editing) "Edit period" else "New period", 21)
+        DraftChoices(state.review, label = { when (it) {
+            PERIOD_START -> "Start date"
+            PERIOD_END -> "End date"
+            else -> "Name"
+        } }) { field, saved ->
+            when (field) {
+                PERIOD_START -> start = dayOrNull(saved)
+                PERIOD_END -> end = dayOrNull(saved)
+                else -> name = saved
+            }
+            state.onDraft(name, start, end)
+        }
         Space(14)
         state.forItem?.let { Words("Schedule “$it” for this period.", color = colors.mute); Space(12) }
         Input("Name", name, { name = it; state.onDraft(name, start, end) })

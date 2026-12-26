@@ -51,6 +51,24 @@ class AreasAdapterTest {
     }
 
     @Test
+    fun `a project is offered once when the engine reports its tasks finished`() = app {
+        val garden = card("Garden")!!.id
+        areas.openArea(garden)
+        val project = whole(garden).topics.single { it.topic.isProject == true }
+        check(!project.mayBeFinished)
+        until("the project is shown") { area()?.topics?.any { it.id == project.topic.id } == true }
+        fun offer() = area()?.topics?.find { it.id == project.topic.id }?.finishOffer
+        check(offer() == null)
+        for (task in project.items.map { it.node }.filter { it.itemType == "task" && it.status != "done" }) {
+            check(atlas.toggleDone((atlas.rows.value as View.Ready).data.row(task)) is Outcome.Applied)
+        }
+        until("the project can be finished") { offer() != null }
+        check(whole(garden).topics.single { it.topic.id == project.topic.id }.mayBeFinished)
+        offer()!!(false)
+        until("the question is answered") { offer() == null }
+    }
+
+    @Test
     fun `a new place keeps its name when refused, is made once, and is chosen in capture with the draft kept`() = app {
         val capture = atlas.capture
         capture.begin()

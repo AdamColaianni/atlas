@@ -1,6 +1,6 @@
 import { useId, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { CommandScope, useOverlay, type OverlayOptions } from '../index.js';
+import { useFormDraft, type MakeOptions, CommandScope, useOverlay, type OverlayOptions } from '../index.js';
 import { Button, IconButton } from './controls.js';
 import { CopyStatus, useAction, type Outcome } from './feedback.js';
 
@@ -99,11 +99,25 @@ export function Editor({
   disabled = false,
   unsaved = false,
   choosing = false,
+  draftKey,
+  saved,
+  fields,
 }: {
   title: string;
   submit: string;
+  /** Only opted-in editors store a draft. Controlled choices supply their own saved and current values. */
+  draftKey?: string;
+  /** The latest values from the copy, if it can refresh while the form is open. */
+  saved?: Changed;
+  fields?: {
+    before: Changed;
+    now: Changed;
+    /** Controlled fields apply the saved choice in their own state, and show names for ids. */
+    restore?: (name: string, value: string) => void;
+    display?: (name: string, value: string) => string;
+  };
   /** `changed` is what a form over something that exists sends: the rest may have been changed elsewhere since it opened. */
-  save: (values: FormData, changed: Changed) => Promise<Outcome>;
+  save: (values: FormData, changed: Changed, options: MakeOptions) => Promise<Outcome>;
   done?: () => void;
   footer?: ReactNode;
   disabled?: boolean;
@@ -113,19 +127,73 @@ export function Editor({
   choosing?: boolean;
 } & OverlayProps) {
   const action = useAction();
+  const draft = useFormDraft(draftKey ?? '');
   const form = useRef<HTMLFormElement>(null);
+  const snapshot = (element: HTMLFormElement) => ({ ...values(element), ...fields?.now });
+  const last = useRef('');
+  const keep = () => {
+    if (!draftKey || !form.current || action.busy) return;
+    const now = snapshot(form.current);
+    const text = JSON.stringify(now);
+    if (text === last.current) return;
+    last.current = text;
+    draft.keep(opened.current.values, now);
+  };
   const opened = useRef<{ contents: string; values: Changed }>({ contents: '', values: {} });
+  const [restored] = useState(!!draftKey && draft.kept);
   const [changed, setChanged] = useState(false);
+  const labels = useRef(new Map<string, string>());
+  const conflicts = draftKey && opened.current.contents
+    ? Object.entries(draft.fields({ ...opened.current.values, ...saved })).filter(([, field]) => field.changedSince)
+    : [];
+  const display = (name: string, value: string) => (fields?.display?.(name, value) ?? value) || '—';
+  function decide(name: string, saved: string, mine: boolean) {
+    // A later change to the same field must be reviewed again.
+    opened.current.values = { ...opened.current.values, [name]: saved };
+    if (mine) {
+      draft.keepTyped(name, saved);
+      return;
+    }
+    if (fields && name in fields.now) {
+      fields.restore?.(name, saved);
+      return;
+    }
+    const input = form.current?.elements.namedItem(name);
+    if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) {
+      input.value = saved;
+      keep();
+      compare();
+    }
+  }
   const [asked, setAsked] = useState(false);
   const compare = useCallback(() => {
-    const now = !choosing && (unsaved || (!!form.current && contents(form.current) !== opened.current.contents));
+    const now = !choosing && (unsaved || (!!draftKey && draft.kept) || (!!form.current && contents(form.current) !== opened.current.contents));
     setChanged(now);
     if (!now) setAsked(false);
     return now;
-  }, [choosing, unsaved]);
+  }, [choosing, unsaved, draftKey, draft.kept]);
   useLayoutEffect(() => {
-    if (form.current) opened.current = { contents: contents(form.current), values: values(form.current) };
+    const element = form.current;
+    if (!element || opened.current.contents) return;
+    // Compare saves with the original values, including when the form opens with a draft.
+    opened.current = { contents: contents(element), values: { ...values(element), ...fields?.before } };
+    if (!draftKey) return;
+    for (const field of element.elements) {
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement) {
+        const label = field.labels?.[0]?.firstChild?.textContent?.trim();
+        if (label) labels.current.set(field.name, label);
+      }
+    }
+    for (const [name, value] of Object.entries(draft.values)) {
+      if (fields && name in fields.now) continue;
+      const input = element.elements.namedItem(name);
+      if (input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement ||
+          (input instanceof HTMLInputElement && input.type !== 'radio' && input.type !== 'checkbox')) input.value = value;
+    }
+    last.current = JSON.stringify(snapshot(element));
+    compare();
   }, []);
+  useLayoutEffect(keep);
   // A field can come, go, or be filled in by a press on something that is not a field.
   useEffect(() => void compare());
   return (
@@ -139,16 +207,34 @@ export function Editor({
       <form
         ref={form}
         className="confirm period-form editor"
-        onChange={compare}
+        onChange={() => { keep(); compare(); }}
         onSubmit={(e) => {
           e.preventDefault();
+          if (conflicts.length) return;
           const { currentTarget } = e;
           const before = opened.current.values;
-          const changes = Object.fromEntries(Object.entries(values(currentTarget)).filter(([name, value]) => before[name] !== value));
+          const now = snapshot(currentTarget);
+          const changes = Object.fromEntries(Object.entries(now).filter(([name, value]) => before[name] !== value));
           const form = new FormData(currentTarget);
-          void action.run(() => save(form, changes), done ?? close);
+          void action.run(() => draftKey
+            ? draft.submit(now, (opId) => save(form, changes, { opId }))
+            : save(form, changes, {}), done ?? close);
         }}
       >
+        {conflicts.map(([name, field]) => (
+          <section className="draft-conflict" key={name} aria-label={'Choose a version · ' + (labels.current.get(name) ?? 'Item')}>
+            <b>{labels.current.get(name) ?? 'Item'}</b>
+            <div>This was changed since you started typing.</div>
+            <div className="meta">Your draft</div>
+            <div className="draft-text" tabIndex={0}>{display(name, field.typed)}</div>
+            <div className="meta">Saved text</div>
+            <div className="draft-text" tabIndex={0}>{display(name, field.saved)}</div>
+            <div className="btns">
+              <Button onClick={() => decide(name, field.saved, true)}>Keep mine</Button>
+              <Button onClick={() => decide(name, field.saved, false)}>Use saved</Button>
+            </div>
+          </section>
+        ))}
         {children}
         {action.problem}
         {asked && changed && !action.uncertain && (
@@ -157,8 +243,8 @@ export function Editor({
           </p>
         )}
         <div className="btns">
-          <Button onClick={close}>{changed ? 'Discard' : 'Cancel'}</Button>
-          <Button className="pri" disabled={disabled || action.busy} type="submit">
+          <Button onClick={() => { if (draftKey) draft.drop(); close(); }}>{changed || restored ? 'Discard' : 'Cancel'}</Button>
+          <Button className="pri" disabled={disabled || !!conflicts.length || action.busy} type="submit">
             {submit}
           </Button>
         </div>

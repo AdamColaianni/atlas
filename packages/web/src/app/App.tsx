@@ -165,7 +165,6 @@ function Header({ frame, menu, showMenu, phone, sheet }: { frame: FrameView; men
     if (searching) q.current?.focus();
     else if (phone && document.activeElement === q.current) cap.current?.focus();
   }, [searching, phone]);
-  const connection = frame.data?.connection;
   return (
     <div className={'top' + (phone && searching ? ' searching' : '')}>
       <IconButton className="phone" name="menu" label="Navigation" id="menu" aria-controls="sidebar" aria-expanded={menu} onClick={showMenu} />
@@ -216,21 +215,6 @@ function Header({ frame, menu, showMenu, phone, sheet }: { frame: FrameView; men
       </form>
       <IconButton name={searching ? 'close' : 'search'} label="Toggle search" aria-pressed={searching} className="phone" onClick={() => search(!searching)} />
       {!sheet && <Undo />}
-      {connection?.shown && (
-        <div className="signal" role="status">
-          {connection.settings ? (
-            <Link to={connection.settings}>
-              <Icon name="offline" />
-              {connection.message}
-            </Link>
-          ) : (
-            <>
-              <Icon name="offline" />
-              <span>{connection.message}</span>
-            </>
-          )}
-        </div>
-      )}
       <CopyStatus header />
       {capture.error && !capture.data?.open && !frame.error && <ReadStatus view={capture} label="capture" />}
     </div>
@@ -270,6 +254,7 @@ export function Shell() {
   // Once the first screen is up, fetch the rest, so no later screen opens on "Loading…".
   useEffect(() => warm([...Object.values(screens), item, thought]), []);
   const frame = useFrame();
+  const connection = frame.data?.connection;
   const { theme } = useThemePreference();
   const { route, selected, select } = useNavigation();
   const phone = useSyncExternalStore(listen, isPhone);
@@ -320,6 +305,16 @@ export function Shell() {
         <Sidebar frame={frame} menu={menu} close={closeMenu} />
         <main>
           <Header frame={frame} menu={menu} showMenu={() => setMenu(true)} phone={phone} sheet={sheet || full} />
+          <div className="connection-line" role="status">
+            {connection?.shown && (
+              <>
+                <Icon name="offline" />
+                {connection.settings ? (
+                  <Link to={connection.settings}>{connection.message}</Link>
+                ) : connection.state === 'offline' ? 'Offline · Saved here' : connection.message}
+              </>
+            )}
+          </div>
           <div className="body">
             <div id="view">
               {frame.error && <ReadStatus label="navigation" view={frame} />}

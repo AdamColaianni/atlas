@@ -4,7 +4,7 @@ import {
   useCommand,
   useCommandWhen,
   useNodePicker,
-  moveDestinations,
+  moveTargets,
   useWindowChoices,
   actionResult,
   SHORTCUTS,
@@ -26,12 +26,7 @@ type BulkProps = { rows: readonly NodeRow[]; actions: NodeActions; close: () => 
 function Move({ rows, actions, close, done }: BulkProps) {
   const picker = useNodePicker(),
     [ids, set] = useState<string[]>([]);
-  const choices = picker.data
-    ? moveDestinations(
-        picker.data,
-        rows.map((r) => r.node),
-      )
-    : [];
+  const choices = picker.data ? moveTargets(picker.data, rows) : [];
   const target = choices.find((p) => p.id === ids[0]);
   return (
     <Editor
@@ -113,6 +108,7 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
     action = useAction(),
     ids = selection.ids;
   const done = () => {
+    action.clear();
     selection.clear();
     show(null);
     set(null);
@@ -147,8 +143,17 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
     !!items.length,
   );
   useCommand('list.clear', done, !!mode);
+  useCommand('list.reorder', () => set(mode === 'order' ? null : 'order'), reorder && mode !== 'select');
   useCommand('item.schedule', () => show('schedule'), !!ids.length);
   useCommand('item.move', () => show('move'), !!ids.length);
+  const add = () => void action.run(async () => {
+    const result = await actions.addManyToDoNext(ids);
+    if (result.added.length && result.notAdded.length) {
+      selection.dispatch({ type: 'prune', order: result.notAdded });
+    }
+    return actionResult(result);
+  }, done);
+  useCommand('item.doNext', add, !!ids.length);
   const apply = (remove: boolean) => {
     void action.run(async () => actionResult(await (remove ? actions.trashMany(ids) : actions.archiveMany(ids))), done);
   };
@@ -161,9 +166,10 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
         <b>{mode === 'order' ? 'Reorder' : ids.length + ' selected'}</b>
         {!!ids.length && (
           <>
-            <Button onClick={() => show('schedule')}>Schedule</Button>
-            <Button onClick={() => show('move')}>Move</Button>
             <Button onClick={() => show('list')}>Make list</Button>
+            <Button onClick={() => show('move')}>Move</Button>
+            <Button onClick={() => show('schedule')}>Schedule</Button>
+            <Button id="selected-do-next" disabled={action.busy} onClick={add}>+ Do next</Button>
             <Button disabled={action.busy} onClick={() => apply(false)}>
               Archive
             </Button>
@@ -181,7 +187,7 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
     </>
   ) : (
     <div className="actions">
-      {!!items.length && <Quiet onClick={() => set('select')}>Select</Quiet>}
+      {!!items.length && <Quiet id="select-items" onClick={() => set('select')}>Select</Quiet>}
       {reorder && <Quiet onClick={() => set('order')}>Reorder</Quiet>}
     </div>
   );
@@ -201,6 +207,7 @@ export function Ordered({
   drag,
   step,
   drop,
+  link,
   children,
 }: {
   row: NodeRow;
@@ -210,6 +217,7 @@ export function Ordered({
   /** Left out, the row has its arrows and is not dragged. */
   drag?: Drag;
   drop?: (moving: NodeRow, at: 'before' | 'after') => Promise<DropResult>;
+  link?: ReactNode;
   children?: ReactNode;
 }) {
   const handle = useRef<HTMLDivElement>(null),
@@ -240,7 +248,7 @@ export function Ordered({
     const at = document.activeElement;
     if (at && at !== document.body && !row.contains(at)) return;
     const arrows = from.arrow ? Array.from(row.querySelectorAll<HTMLButtonElement>('[data-arrow]:not(:disabled)')) : [];
-    (arrows.find((one) => one.dataset.arrow === from.arrow) ?? arrows[0] ?? row).focus();
+    (arrows.find((one) => one.dataset.arrow === from.arrow) ?? arrows[0] ?? row.querySelector<HTMLElement>('[data-cursor]') ?? row).focus();
   }, [index, action.busy]);
   useCommandWithin(handle, 'item.moveUp', () => move('up'));
   useCommandWithin(handle, 'item.moveDown', () => move('down'));
@@ -266,20 +274,20 @@ export function Ordered({
         onDragOver={(e) => draggable && e.preventDefault()}
         onDrop={draggable ? receive : undefined}
         ref={handle}
-        tabIndex={0}
-        data-cursor=""
+        tabIndex={link ? -1 : 0}
+        data-cursor={link ? undefined : ''}
         role="group"
         aria-label={row.title}
         title={REORDER_HINT}
       >
         {draggable && <Icon name="grip" />}
         <span>
-          <RowMarks row={row} />
-          {row.title}
+          {link ?? <><RowMarks row={row} />{row.title}</>}
         </span>
         <div className="arrows">
-          <IconButton name="up" data-arrow="up" label={'Move ' + row.title + ' up'} disabled={!index || action.busy} onClick={() => move('up', true)} />
+          <IconButton id={'up-' + row.id} name="up" data-arrow="up" label={'Move ' + row.title + ' up'} disabled={!index || action.busy} onClick={() => move('up', true)} />
           <IconButton
+            id={'down-' + row.id}
             name="down"
             data-arrow="down"
             label={'Move ' + row.title + ' down'}
@@ -293,13 +301,16 @@ export function Ordered({
     </>
   );
 }
-export function OrderRows({ rows, actions, drag }: { rows: readonly NodeRow[]; actions: AreaPageActions; drag: Drag }) {
+export function OrderRows<T extends NodeRow>({ rows, actions, drag, link }: {
+  rows: readonly T[]; actions: Pick<AreaPageActions, 'step' | 'drop'>; drag: Drag; link?: (row: T) => ReactNode;
+}) {
   return rows.map((row, index) => (
     <Ordered
       key={row.id}
       row={row}
       index={index}
       count={rows.length}
+      link={link?.(row)}
       drag={drag}
       step={(d) => actions.step(row.node, d)}
       drop={(moving, at) => actions.drop([moving.node], { at: moving.kind === row.kind ? at : 'inside', node: row.node })}

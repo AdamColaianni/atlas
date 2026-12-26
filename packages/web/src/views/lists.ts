@@ -2,13 +2,14 @@ import type { ItemType, List, ListKind, ListRule, ListView as CoreListView, List
 import type { ReadResult } from '@atlas/sync/client';
 import { useMemo, useRef, type RefObject } from 'react';
 import { ITEM_TYPES } from '../core-values.js';
+import { formKey } from '../data/form-drafts.js';
 import { useRead, useReadMany, useRun } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
 import type { InstantValue } from '../format/dates.js';
 import { planListDrop, planListStep, type StepDirection } from '../interaction/drop.js';
 import { useDropRunner, type DropResult } from '../interaction/use-drop.js';
 import type { Route } from '../routing/routes.js';
-import { actionResult, useNodeActions, type ActionResult, type NodeActions } from './actions.js';
+import { actionResult, useNodeActions, type ActionResult, type MakeOptions, type NodeActions } from './actions.js';
 import { useRowContext } from './context.js';
 import { rowOf, viewModel, type NodeRow, type RowContext, type ViewModel } from './shapes.js';
 
@@ -96,8 +97,8 @@ export interface ListsData {
 }
 
 export interface ListsActions extends NodeActions {
-  create(title: string, options?: { areaId?: string; nodeIds?: readonly string[] }): Promise<RunOutcome<'createList'>>;
-  createRule(title: string, rule: ListRule, options?: { areaId?: string }): Promise<RunOutcome<'createList'>>;
+  create(title: string, options?: { areaId?: string; nodeIds?: readonly string[] } & MakeOptions): Promise<RunOutcome<'createList'>>;
+  createRule(title: string, rule: ListRule, options?: { areaId?: string } & MakeOptions): Promise<RunOutcome<'createList'>>;
   renameList(listId: string, title: string): Promise<RunOutcome<'renameList'>>;
   archiveList(listId: string): Promise<RunOutcome<'archiveList'>>;
   /** Brings an archived list back. A period's list brings its archived period back too. */
@@ -181,6 +182,26 @@ function listDetail(card: ListCard, view: CoreListView, context: RowContext): Li
   };
 }
 
+/** The draft key of the list form, by what it is open for: a list's own settings, a selection, or a new list. */
+export function listFormKey(target: { readonly listId?: string | undefined; readonly selected?: readonly string[] | undefined }): string {
+  if (target.listId !== undefined) return formKey.listSettings(target.listId);
+  return target.selected === undefined ? formKey.list : formKey.listOf(target.selected);
+}
+
+/**
+ * The entries picked in a form that can still go on a list: those among the
+ * candidates (`listCandidates`), in the order picked. A draft can hold one
+ * that was trashed or archived since; it could not be unticked, and the list
+ * would be refused because of it. Null while the candidates are read.
+ */
+export function entriesStillThere(chosen: readonly string[], candidates: readonly { readonly id: string }[] | null): readonly string[] | null {
+  if (candidates === null) return null;
+  const there = new Set(candidates.map((row) => row.id));
+  return chosen.filter((id) => there.has(id));
+}
+
+const made = ({ opId }: MakeOptions): MakeOptions => (opId === undefined ? {} : { opId });
+
 type Orders = ReadonlyMap<string, readonly string[]>;
 const NO_ORDERS: Orders = new Map();
 
@@ -193,8 +214,8 @@ function useListActions(orders?: RefObject<Orders>): ListsActions {
     (): ListsActions => ({
       ...nodeActions,
       create: (title, options = {}) =>
-        run('createList', { title, ...(options.areaId !== undefined ? { areaId: options.areaId } : {}), nodeIds: [...(options.nodeIds ?? [])] }),
-      createRule: (title, rule, options = {}) => run('createList', { title, kind: 'rule', rule, ...(options.areaId !== undefined ? { areaId: options.areaId } : {}) }),
+        run('createList', { title, ...(options.areaId !== undefined ? { areaId: options.areaId } : {}), nodeIds: [...(options.nodeIds ?? [])] }, made(options)),
+      createRule: (title, rule, options = {}) => run('createList', { title, kind: 'rule', rule, ...(options.areaId !== undefined ? { areaId: options.areaId } : {}) }, made(options)),
       renameList: (id, title) => run('renameList', { listId: id, title }),
       archiveList: (id) => run('archiveList', { listId: id }),
       restoreList: (id) => run('restoreList', { listId: id }),

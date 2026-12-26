@@ -37,10 +37,13 @@ internal fun PreferenceEditor(
     }
 }
 
+internal const val OPEN_NEW_ITEM = "openNewItem"
+
 internal data class PreferencesState(
     val host: View<HostConnection>, val connection: Connection, val dark: Boolean,
     val saving: Boolean = false, val error: String? = null,
     val addressDraft: String? = null, val onDraft: (String?) -> Unit = {},
+    val openNew: Boolean = false, val onOpenNew: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -63,6 +66,7 @@ internal fun PreferencesScreen(
                 }
                 Loaded(state.host, reload) { host ->
                     val saved = host.serverUrl.orEmpty()
+                    val restored = remember(saved) { state.addressDraft != null }
                     var address by remember(saved) { mutableStateOf(state.addressDraft ?: saved) }
                     var replacing by remember(saved) { mutableStateOf(false) }
                     val changed = address.trim() != saved
@@ -75,7 +79,7 @@ internal fun PreferencesScreen(
                     }
                     PreferenceEditor(address != saved, buttons = {
                         ActionRow {
-                            Button("Cancel", enabled = !state.saving) { edit(saved); focus.clearFocus() }
+                            Button(if (restored) "Discard" else "Cancel", enabled = !state.saving) { edit(saved); focus.clearFocus() }
                             Button("Save address", filled = true, enabled = changed && !state.saving, click = ::save)
                         }
                     }) {
@@ -131,6 +135,8 @@ internal fun PreferencesScreen(
                 Column(Modifier.padding(12.dp)) {
                     PairChoice("Theme", "Light", "Dark", state.dark, theme)
                 }
+                SwitchLine("Open the new item after placing a thought", state.openNew,
+                    modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp), fill = true, change = state.onOpenNew)
                 extra()
             }
             devices()

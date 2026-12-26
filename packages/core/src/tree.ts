@@ -24,7 +24,6 @@ import { notesKeptUnseen, rescueUnseen, trashedUnseen, writeKeptNote } from './t
 import {
   hiddenNodeTest,
   isUserActor,
-  keepReservedFields,
   loadNode,
   followMergedAnchor,
   mergeFields,
@@ -35,6 +34,7 @@ import {
   requireNode,
   requireUserForPrivacy,
   resolveNodeId,
+  selectNodes,
 } from './rows.js';
 import {
   DOABLE_ITEM_TYPES,
@@ -51,9 +51,10 @@ import {
   type NodeView,
   type OperationContext,
   type Placement,
+  type Privacy,
   type Row,
 } from './types.js';
-import { checkRepeats } from './yearly.js';
+import { checkRepeats, storedDateOf } from './yearly.js';
 
 /**
  * Tree operations: creating, renaming, editing, moving, reordering, changing
@@ -255,7 +256,8 @@ export const createItemInputSchema = z.object({
 });
 export type CreateItemInput = z.input<typeof createItemInputSchema>;
 
-export function createItemIn(tx: Tx, input: z.output<typeof createItemInputSchema>): NodeView {
+/** `keptPrivacy`: what an item made from another one takes from it. It is no privacy edit, so whoever may make the item may make it so. */
+export function createItemIn(tx: Tx, input: z.output<typeof createItemInputSchema>, keptPrivacy: Privacy | null = null): NodeView {
   guardNewPrivacy(tx, input.privacy);
   refuseReservedFields(input.fields);
   const topic = requireNode(tx.db, input.topicId, tx);
@@ -278,7 +280,7 @@ export function createItemIn(tx: Tx, input: z.output<typeof createItemInputSchem
     item_type: itemType,
     fields: JSON.stringify(input.fields ?? {}),
     status: isDoable(itemType) ? 'open' : null,
-    privacy: input.privacy ?? null,
+    privacy: input.privacy ?? keptPrivacy,
     created_at: tx.now,
     updated_at: tx.now,
   });
@@ -454,14 +456,29 @@ export function reorderNode(db: AtlasDb, ctx: OperationContext, input: ReorderNo
 export const changeItemTypeInputSchema = z.object({
   itemId: idSchema,
   itemType: itemTypeSchema,
-  /** Fields for the new type, replacing the old ones, which stay in history. */
+  /** Fields for the new type, set over the ones it has. A key sent as null is deleted. */
   fields: jsonObjectSchema.optional(),
 });
 export type ChangeItemTypeInput = z.input<typeof changeItemTypeInputSchema>;
 
 /**
+ * The first thing whose window counts back from a date item's own date, by
+ * its place in the tree, or null. Its deadline, when it has one, is what
+ * windows count back from instead, and it stays. What is in the trash or
+ * finished has no window to lose. Those hidden from the actor are not named:
+ * a change to their dates is refused by the dates rule.
+ */
+function countsBackFrom(tx: Tx, item: NodeView): NodeView | null {
+  if (item.itemType !== 'date' || item.deadline !== null || storedDateOf(item) === null) return null;
+  return selectNodes(tx.db, `v.relative_to = :id AND v.merged_into IS NULL AND v.is_trashed = 0 AND v.status IS NOT 'done'`, { id: item.id }, tx)[0] ?? null;
+}
+
+/**
  * Changes an item's type. Becoming a task or routine gives it an open
- * status; becoming something that is only kept clears the status.
+ * status; becoming something that is only kept clears the status. The fields
+ * the old type had are kept, so changing back restores them; whom or what it
+ * waits on stays only while it is waiting. A date item that another window
+ * counts back from keeps its type.
  */
 export function changeItemType(db: AtlasDb, ctx: OperationContext, input: ChangeItemTypeInput): NodeView {
   refuseUnsafeFieldKeys((input as { fields?: unknown } | null | undefined)?.fields);
@@ -470,10 +487,18 @@ export function changeItemType(db: AtlasDb, ctx: OperationContext, input: Change
     const item = requireNode(tx.db, parsed.itemId, tx, { kind: 'item', ...editable() });
     if (item.itemType === parsed.itemType && parsed.fields === undefined) return item;
     if (parsed.itemType === 'date') checkRepeats(parsed.fields);
-    const patch: Row = { item_type: parsed.itemType };
-    if (item.itemType !== parsed.itemType || parsed.fields !== undefined) {
-      patch['fields'] = JSON.stringify(keepReservedFields(item.fields, parsed.fields ?? {}));
+    const counting = parsed.itemType === 'date' ? null : countsBackFrom(tx, item);
+    if (counting !== null) {
+      throw new RuleError(
+        'wrong_type',
+        `The window of "${counting.title}" counts back from the date of "${item.title}". Give it another window first.`,
+        { nodeId: item.id, countingId: counting.id, countsBack: true },
+      );
     }
+    const patch: Row = { item_type: parsed.itemType };
+    const fields = { ...item.fields };
+    if (item.status !== 'waiting' || !isDoable(parsed.itemType)) delete fields['waitingOn'];
+    patch['fields'] = JSON.stringify(mergeFields(fields, parsed.fields ?? {}));
     if (!isDoable(parsed.itemType)) {
       patch['status'] = null;
       patch['done_at'] = null;
@@ -530,6 +555,9 @@ function promoteItemIn(tx: Tx, item: NodeView): NodeView {
     deleteRow(tx, 'steps', { id: stepId });
   }
 
+  // Outside its topic it would lose the privacy the topic gave it.
+  const topicPrivate = item.effectivePrivacy === 'none' && item.privacy !== 'none' && loadNode(tx.db, item.areaId, tx).effectivePrivacy !== 'none';
+
   // Place the new topic right after the topic the item lived in.
   const topics = nodeSiblings(tx.db, item.areaId);
   const wasDoable = item.status !== null;
@@ -540,6 +568,7 @@ function promoteItemIn(tx: Tx, item: NodeView): NodeView {
     item_type: null,
     is_project: wasDoable ? 1 : 0,
     default_type: wasDoable ? 'task' : null,
+    ...(topicPrivate ? { privacy: 'none' } : {}),
     fields: JSON.stringify({ ...item.fields, promotedFromType: item.itemType, promotedFromTopic: formerTopicId }),
   });
 

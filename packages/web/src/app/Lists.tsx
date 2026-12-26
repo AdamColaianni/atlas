@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useNavigation, useListsView, useOverlay, type ListDetail, type ListsActions, type ListCard } from '../index.js';
-import { Button, Card, Quiet } from '../ui/controls.js';
+import { Button, Card, Quiet, listRule } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Entries } from './Rows.js';
@@ -13,7 +13,7 @@ function ListLink({ list }: { list: ListCard & { entryCount?: number } }) {
       <div>
         <b>{list.title}</b>
         <div className="meta">
-          {list.placeLabel} · {list.ruleLabel}
+          {list.placeLabel} · {listRule(list)}
           {list.entryCount !== undefined && ' · ' + list.entryCount + (list.entryCount === 1 ? ' entry' : ' entries')}
         </div>
       </div>
@@ -34,7 +34,7 @@ function Detail({ list, actions }: { list: ListDetail; actions: ListsActions }) 
   return (
     <div className="book" ref={ref}>
       <div className="crumb">
-        <Link to={{ name: 'lists' }}>Lists</Link> › {list.placeLabel}
+        <Link to={{ name: 'lists' }}>Lists</Link> › {list.placeLabel} · <span>{listRule(list)}</span>
       </div>
       <div className="head">
         <h1>{list.title}</h1>
@@ -89,7 +89,7 @@ function Detail({ list, actions }: { list: ListDetail; actions: ListsActions }) 
       ) : (
         <>
           {!list.archived && work.bar}
-          <Entries title={list.computed ? list.ruleLabel : 'Entries'} rows={entries} actions={actions} selection={work.selection} />
+          <Entries title="Entries" rows={entries} actions={actions} selection={work.selection} />
           {!!list.archivedEntries.length && <Entries title="Archived" rows={list.archivedEntries} actions={actions} />}
         </>
       )}
