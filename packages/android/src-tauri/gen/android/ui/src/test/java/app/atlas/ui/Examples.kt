@@ -99,7 +99,8 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         "long" to FrameState(Destination.Next, notice = placed, undo = true),
     )) put("feedback-$name") {
         Frame(frame, emptyFrame) {
-            DoNextScreen(View.Ready(data.copy(entries = work)), rememberLazyListState(), {}, { _, _ -> })
+            val recurring = task.copy(id = "gloves", title = "Buy gardening gloves", window = null, slipped = false)
+            DoNextScreen(View.Ready(data.copy(entries = work, returning = listOf(recurring))), rememberLazyListState(), {}, { _, _ -> })
         }
     }
     for (ready in listOf(false, true)) {
@@ -258,7 +259,8 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         ).mapIndexed { i, title ->
             InboxEntry("m$i", title, "Thu, Dec 24, 3:21 PM", false, i == 3, null, if (i == 4) "Buy a hose splitter" else null)
         }
-        Frame(FrameState(Destination.Inbox, connection = connectionOf("offline"), inbox = thoughts.size, undo = true), emptyFrame) {
+        Frame(FrameState(Destination.Inbox, connection = connectionOf("offline"), inbox = thoughts.size,
+            undo = true, notice = "Placed in Garden › To buy."), emptyFrame) {
             InboxScreen(View.Ready(thoughts), rememberLazyListState(1, 155), {}, {}, {}, {})
         }
     }

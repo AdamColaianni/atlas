@@ -163,9 +163,8 @@ internal fun TaskRow(
     row.routineOffer?.let { RoutineOffer(row.title, true, it) }
 }
 
-// The frame reserves space for the pencil and Undo. Only taller notices need extra scroll range.
-internal val toolSpace = 64.dp
-internal val pageTail = 104.dp - toolSpace
+// Keep the last row clear of the tools without changing the viewport when feedback appears.
+internal val pageTail = 104.dp
 internal val pagePadding = PaddingValues(start = gutter, end = gutter, top = 18.dp, bottom = pageTail)
 
 // Draw a continuous card around separately composed lazy rows, including very long queues.

@@ -2,13 +2,18 @@ package app.atlas.ui
 
 import android.graphics.*
 import android.view.WindowInsets
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
 import kotlinx.coroutines.*
@@ -48,6 +53,29 @@ class ScreensTest {
     // Set the device density for the activity and every dialog window. 393 × 877 dp at 365 dpi gives 896 × 2000 px.
     @Test @Config(qualifiers = "w393dp-h877dp-365dpi")
     fun phonePixels() = pictures("896x2000")
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun onlyVisibleFeedbackBlocksTapsBesideThePencil() {
+        var undo by mutableStateOf(false)
+        var taps = 0
+        compose.setContent {
+            AtlasTheme {
+                Frame(FrameState(Destination.Next, undo = undo), FrameActions({}, {}, {}, {}, {}, {})) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        Button("Under tools") { taps++ }
+                    }
+                }
+            }
+        }
+        val button = compose.onNodeWithText("Under tools")
+        val position = button.fetchSemanticsNode().boundsInRoot
+        for ((show, count) in listOf(false to 1, true to 1, false to 2)) {
+            compose.runOnIdle { undo = show }
+            check(button.fetchSemanticsNode().boundsInRoot == position)
+            button.performTouchInput { click() }
+            compose.runOnIdle { check(taps == count) }
+        }
+    }
 
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
     fun areaDrawsFromTreeWithoutSourcesOrBatches() {
@@ -114,15 +142,30 @@ class ScreensTest {
         }
     }
 
+    // performScrollTo stops at the viewport edge, which can be behind Undo.
+    private fun SemanticsNodeInteraction.scrollAboveTools(tag: String = "bottom-tools"): SemanticsNodeInteraction {
+        performScrollTo()
+        val band = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().singleOrNull() ?: return this
+        val node = fetchSemanticsNode()
+        val overlap = node.boundsInWindow.bottom - band.boundsInWindow.top
+        if (overlap > 0) {
+            val target = SemanticsMatcher("control behind tools") { it.id == node.id }
+            compose.onAllNodes(hasScrollAction() and hasAnyDescendant(target)).onLast()
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, overlap) }
+            check(fetchSemanticsNode().boundsInWindow.bottom <= band.boundsInWindow.top)
+        }
+        return this
+    }
+
     private fun settingsScreens(
         app: Atlas, engine: SampleEngine, phone: NotificationsTest.Phone,
         waitFor: (() -> Boolean) -> Unit, shot: (String) -> Unit, keyboard: (Int) -> Unit,
     ) {
         fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         fun text(label: String) = compose.onNodeWithText(label)
-        fun tap(label: String) = text(label).performScrollTo().performClick()
+        fun tap(label: String) = text(label).scrollAboveTools().performClick()
         fun field(label: String) = compose.onNode(hasContentDescription(label) and hasSetTextAction())
-        fun press(label: String) = compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+        fun press(label: String) = compose.onNodeWithContentDescription(label).scrollAboveTools().performClick()
         fun run(work: suspend () -> Unit) {
             val job = app.scope.async { work() }
             waitFor { job.isCompleted }
@@ -241,7 +284,7 @@ class ScreensTest {
             }, quiet = true) is Outcome.Applied)
         }
         waitFor { shows("greenhouse") }
-        compose.onAllNodesWithContentDescription("Change gh").onFirst().performScrollTo().performClick()
+        compose.onAllNodesWithContentDescription("Change gh").onFirst().scrollAboveTools().performClick()
         field("What it stands for").assertTextEquals("github").performTextClearance()
         text("Save").performClick()
         text("Enter what the shorthand stands for.").assertIsDisplayed()
@@ -251,7 +294,7 @@ class ScreensTest {
         text("Save").performClick()
         waitFor { shows("garden hose") && shows("greenhouse") && !shows("github") && !shows("Change shorthand") }
 
-        val daily = text("Daily notification").performScrollTo().assertIsOff()
+        val daily = text("Daily notification").scrollAboveTools().assertIsOff()
         text("Deadlines today").assertDoesNotExist()
         shot("daily-off")
         val at = daily.fetchSemanticsNode().positionInWindow
@@ -1008,13 +1051,17 @@ class ScreensTest {
                     val bottom = compose.onAllNodesWithTag("dock").fetchSemanticsNodes().singleOrNull()
                     if (bottom != null) {
                         check(bottom.boundsInWindow.bottom == height - nav.toFloat()) { "$name ${bottom.boundsInWindow}" }
+                        val viewport = compose.onNodeWithTag("page").fetchSemanticsNode().boundsInRoot
+                        // Settings pins its save and cancel buttons below the page while typing.
+                        if (ime == 0) check(viewport.bottom == bottom.boundsInRoot.top) { "$name $size left a gap above the dock" }
                         val page = hasAnyAncestor(hasTestTag("page"))
                         val controls = page and (hasClickAction() or hasScrollAction())
                         val undo = compose.onAllNodes(hasText("Undo") and hasAnyAncestor(hasTestTag("bottom-tools")))
                             .fetchSemanticsNodes().singleOrNull()
                         if (undo != null) {
                             check(undo.size.height >= 48 && undo.boundsInRoot.left == gutterPx)
-                            check(compose.onNodeWithTag("page").fetchSemanticsNode().boundsInRoot.bottom <= undo.boundsInRoot.top)
+                            val band = compose.onNodeWithTag("bottom-tools").fetchSemanticsNode().boundsInRoot
+                            check(band.bottom == viewport.bottom && band.width == viewport.width && band.top <= undo.boundsInRoot.top)
                         }
                         for (node in compose.onAllNodes(controls).fetchSemanticsNodes()) {
                             check(node.boundsInRoot.isEmpty || node.boundsInRoot.bottom <= bottom.boundsInRoot.top) {
@@ -1119,7 +1166,15 @@ class ScreensTest {
                             check(bounds.top == maxOf(status, 36) + 6f && bounds.bottom == height - 6f - maxOf(ime, nav)) { "$name $bounds" }
                             if (name == "capture-places" || name == "capture-found") fixed("capture", hasText("Same"))
                         }
+                        name == "preferences" -> {
+                            check(pencil == null)
+                            compose.onNodeWithTag("bottom-tools").assertDoesNotExist()
+                        }
+                        name.startsWith("next-end-") -> fixed("next-end", hasText("Buy gardening gloves"))
                         name.startsWith("feedback-") -> {
+                            val tools = compose.onNodeWithTag("bottom-tools")
+                            if (name == "feedback-plain" || name == "feedback-offline") tools.assertDoesNotExist()
+                            else tools.assertHeightIsEqualTo(64.dp)
                             for (label in listOf("Capture a thought", "Capture a thought…", "Search Atlas"))
                                 fixed("feedback", hasContentDescription(label))
                             fixed("feedback", hasText("Today"))
@@ -1432,7 +1487,7 @@ class ScreensTest {
                 compose.onNodeWithText("Dark").performScrollTo().performClick().assertIsSelected()
                 compose.onNodeWithText("Light").performClick().assertIsSelected()
                 shot("theme")
-                compose.onNodeWithText("UTC").performScrollTo().performClick()
+                compose.onNodeWithText("UTC").scrollAboveTools().performClick()
                 bars()
                 val zoneFilter = compose.onNodeWithContentDescription("Filter")
                 val zoneSheet = compose.onNodeWithTag("sheet")
@@ -1695,18 +1750,25 @@ class ScreensTest {
                     }
                     shot(name)
                     when (name) {
-                        "detail-clear", "thought-clear" -> {
+                        "detail-initial", "thought-initial", "detail-clear", "thought-clear" -> {
                             val sheet = hasAnyAncestor(hasTestTag("sheet"))
+                            val body = compose.onNode(hasScrollAction() and sheet and !hasAnyAncestor(hasScrollAction()))
+                            val edge = compose.onNodeWithTag("sheet").fetchSemanticsNode().boundsInWindow.bottom
+                            check(body.fetchSemanticsNode().boundsInWindow.bottom == edge)
+                            val band = compose.onNodeWithTag("sheet-tools")
+                            if (name.endsWith("-initial")) {
+                                band.assertDoesNotExist()
+                                continue
+                            }
+                            check(band.fetchSemanticsNode().boundsInWindow.bottom == edge)
                             val undo = compose.onNode(hasText("Undo") and sheet and !hasAnyAncestor(hasScrollAction()))
                                 .assertIsDisplayed().fetchSemanticsNode()
                             check(undo.size.height >= 48 && undo.boundsInWindow.left == gutterPx + 4)
-                            val body = compose.onNode(hasScrollAction() and sheet and !hasAnyAncestor(hasScrollAction()))
-                            check(body.fetchSemanticsNode().boundsInWindow.bottom <= undo.boundsInWindow.top)
                             if (name == "detail-clear") {
-                                val deadline = compose.onNodeWithContentDescription("Deadline").performScrollTo()
+                                val deadline = compose.onNodeWithContentDescription("Deadline").scrollAboveTools("sheet-tools")
                                 val control = deadline.assertIsDisplayed().fetchSemanticsNode()
                                 check(control.boundsInWindow.height == control.size.height.toFloat())
-                                check(control.boundsInWindow.bottom <= undo.boundsInWindow.top)
+                                check(control.boundsInWindow.bottom <= band.fetchSemanticsNode().boundsInWindow.top)
                                 shot("item-undo")
                             }
                         }
@@ -1755,7 +1817,7 @@ class ScreensTest {
                         "limit-refused" -> form(name, "Do next limit", "Save limit")
                     }
                     // Exercise each kind of page at the end of its scroll range, after recording its initial position.
-                    if (name in setOf("feedback-long", "timeline", "periods", "period-list", "areas", "tree-items",
+                    if (name in setOf("feedback-plain", "feedback-cleared", "feedback-long", "timeline", "periods", "period-list", "areas", "tree-items",
                             "area", "lists-many", "list-settings", "types", "search", "changed", "trash", "preferences")) {
                         val page = hasAnyAncestor(hasTestTag("page"))
                         val vertical = SemanticsProperties.VerticalScrollAxisRange
@@ -1765,8 +1827,11 @@ class ScreensTest {
                         if (name == "timeline") compose.onNodeWithText("Earlier").assertIsDisplayed()
                         val range = scroll.fetchSemanticsNode().config[vertical]
                         check(range.value() == range.maxValue()) { "$name did not reach its last row" }
-                        val top = compose.onAllNodesWithTag("bottom-tools").fetchSemanticsNodes().singleOrNull()?.boundsInRoot?.top
-                            ?: compose.onNodeWithTag("dock").fetchSemanticsNode().boundsInRoot.top
+                        val top = compose.onNodeWithTag("dock").fetchSemanticsNode().boundsInRoot.top - 64f
+                        if (name == "feedback-plain" || name == "feedback-cleared") {
+                            compose.onNodeWithText("Buy gardening gloves").assertIsDisplayed()
+                            shot(if (name == "feedback-plain") "next-end-plain" else "next-end-undo")
+                        }
                         for (node in compose.onAllNodes(page and hasClickAction()).fetchSemanticsNodes()) {
                             check(node.boundsInRoot.isEmpty || node.positionInRoot.y + node.size.height <= top) {
                                 "$name $size: control cut off at the end of the page: ${node.boundsInRoot}, ${node.positionInRoot} ${node.size} above $top: ${node.config}"

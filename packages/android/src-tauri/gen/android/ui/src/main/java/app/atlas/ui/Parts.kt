@@ -297,6 +297,10 @@ internal fun SelectField(label: String, value: String, enabled: Boolean = true, 
     }
 }
 
+// Block taps through the gaps between tools without adding a clickable accessibility target.
+internal fun Modifier.feedbackBand(color: Color) =
+    fillMaxWidth().height(64.dp).background(color).pointerInput(Unit) {}
+
 // Sheets can be siblings of the frame. Supply its transient notice above both.
 internal val LocalSheetNotice = compositionLocalOf<String?> { null }
 // Sheets may be siblings of the frame or layered (a form over an item).
@@ -336,11 +340,11 @@ internal fun Sheet(
             val body = Modifier.weight(1f, fill = top != null).fillMaxWidth()
             if (detail) {
                 Box(body) {
-                    Column(Modifier.fillMaxSize().padding(bottom = toolSpace).verticalScroll(scroll)
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll)
                         .padding(start = 21.dp, end = 21.dp, top = 18.dp, bottom = pageTail), content = content)
                     val message = notice.takeIf { problem == null }
                     if (message != null || undo != null) Box(Modifier.align(Alignment.BottomStart)
-                        .height(toolSpace).padding(horizontal = gutter, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
+                        .feedbackBand(colors.panel).testTag("sheet-tools").padding(horizontal = gutter, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
                         Feedback(message, undo)
                     }
                 }

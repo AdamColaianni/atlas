@@ -131,9 +131,7 @@ internal fun Frame(
                 // Only the resting height belongs to the page. Extra draft lines cover it.
                 Column(Modifier.padding(top = 66.dp).fillMaxSize()) {
                     OfflineMark(state.connection)
-                    // Keep the entire scroll viewport clear of Undo even as the pill comes and goes.
-                    val space = if (ime && !state.undo && state.message == null) 0.dp else toolSpace
-                    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = space).clipToBounds().testTag("page")) {
+                    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("page")) {
                         CompositionLocalProvider(LocalSettingsButtons provides buttons) { content() }
                     }
                 }
@@ -242,10 +240,12 @@ internal fun BottomTools(
             Button("Open Settings", filled = true) { expanded = false; settings() }
         }
     }
-    if (!capture && message == null && undo == null) return
-    Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 12.dp).testTag("bottom-tools"),
+    val feedback = undo != null || message != null
+    if (!capture && !feedback) return
+    val tools = if (feedback) Modifier.feedbackBand(colors.bg).testTag("bottom-tools") else Modifier.fillMaxWidth()
+    Row(tools.padding(start = gutter, end = gutter, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
-        if (undo != null || message != null) UndoSlot(undo, Modifier.shadow(3.dp, control))
+        if (feedback) UndoSlot(undo, Modifier.shadow(3.dp, control))
         if (message != null) {
             val problem = state.problem != null || state.trouble != null || warning != null
             val bg = if (problem) colors.warnBg else colors.panel
@@ -256,7 +256,7 @@ internal fun BottomTools(
                         .clickable(role = Role.Button, onClickLabel = if (direct) "Open Settings" else "Show sync details") {
                             if (direct) settings() else expanded = true
                         }
-                    Column(Modifier.weight(1f).heightIn(max = 80.dp).verticalScroll(rememberScrollState())
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
                         .then(action).semantics { liveRegion = if (problem) LiveRegionMode.Assertive else LiveRegionMode.Polite },
                         verticalArrangement = Arrangement.Center) {
                         state.problem?.let { Words(it, 14, colors.warn, 600) }
