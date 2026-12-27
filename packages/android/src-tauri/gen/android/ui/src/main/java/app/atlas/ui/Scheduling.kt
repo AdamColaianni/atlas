@@ -133,7 +133,9 @@ private fun RelativeWindow(
     fun update(value: RelativeDraft) { draft = value; onDraft(value) }
     val days = draft.days.toIntOrNull()?.takeIf { it in 1..3660 }
     val anchor = anchors.find { it.id == draft.anchorId }
-    Sheet(close, top = 64.dp, footer = {
+    Sheet(close, top = 64.dp, choices = if (anchors.isEmpty()) null else ({
+        Options(anchors, filter, setOfNotNull(draft.anchorId), false) { update(draft.copy(anchorId = it.single())) }
+    }), footer = {
         FormActions("Set window", { onDraft(null); close() }, review?.ready != false && days != null && anchor != null, restored = restored) {
             if (days != null && anchor != null) {
                 val unit = if (days == 1) "day" else "days"
@@ -159,7 +161,6 @@ private fun RelativeWindow(
             }
             Words(if (draft.days.isNotEmpty() && days == null) "Enter 1 to 3,660 days." else "", 14, colors.warn)
             if (anchors.size > 5) Input("Filter items", filter, { filter = it }, hint = "Filter by name or date", showLabel = false)
-            Options(anchors, filter, setOfNotNull(draft.anchorId), false) { update(draft.copy(anchorId = it.single())) }
         }
     }
 }

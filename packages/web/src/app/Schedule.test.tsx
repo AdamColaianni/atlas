@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorld, type World } from '../test/world.js';
-import { button, focus, noDialog, node, openShell, panel, press, row, settle, type } from '../test/shell.js';
+import { button, focus, noDialog, node, openShell, panel, press, row, settle, type, use } from '../test/shell.js';
 
 let world: World;
 beforeEach(() => {
@@ -127,7 +127,7 @@ describe('a date in the panel', () => {
     expect(within(panel()).queryByText(/^Next ·/)).toBeNull();
     fireEvent.click(toggle);
     await within(panel()).findByText('Next · Wed, Mar 1, 2028');
-    expect(within(panel()).getByText('Fri, Mar 1, 2024')).toBeTruthy();
+    expect(field('Date').value).toBe('2024-03-01');
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     await within(line).findByText('Yearly');
     fireEvent.click(toggle);
@@ -151,11 +151,50 @@ describe('a date in the panel', () => {
     expect(screen.queryByRole('switch', { name: 'Repeats every year' })).toBeNull();
   });
 
-  it('points to Edit details when a date is missing', async () => {
+  it('sets yearly before entering a date, then types and clears it right on the item', async () => {
     const { id } = world.engine.run('createItem', { topicId: world.ids.topics.tools, title: 'Open day', itemType: 'date' });
     await openShell({ world, selected: id });
-    await screen.findByText('Set a date in Edit details');
-    expect(within(panel()).getByText('One-time date')).toBeTruthy();
+    const date = await screen.findByLabelText<HTMLInputElement>('Date');
+    expect(date.type).toBe('date');
+    const toggle = screen.getByRole('switch', { name: 'Repeats every year', checked: false });
+    use(toggle);
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    focus(date);
+    type('Date', '2028-02-29');
+    press('Enter');
+    await within(panel()).findByText('Next · Tue, Feb 29, 2028');
+    expect((await node(world, id)).fields).toMatchObject({ date: '2028-02-29', repeats: 'yearly' });
+    type('Date', '2028-03-01');
+    press('Escape');
+    expect(field('Date').value).toBe('2028-02-29');
+    type('Date', '');
+    fireEvent.blur(date);
+    await waitFor(async () => expect((await node(world, id)).fields['date'] == null).toBe(true));
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    use(button('Item settings'));
+    use(button('Edit details'));
+    expect(within(screen.getByRole('dialog')).queryByLabelText('Date')).toBeNull();
+  });
+
+  it('keeps the saved date when an impossible one is typed, on Enter and on leaving the field', async () => {
+    const id = world.ids.items.charityRide;
+    world.engine.run('editNode', { nodeId: id, fields: { date: '2027-02-28' } });
+    await openShell({ world, selected: id });
+    const date = await screen.findByLabelText<HTMLInputElement>('Date');
+    focus(date);
+    // February 31, as a browser holds it: no value, and bad input. jsdom has no half-typed date.
+    type('Date', '');
+    const half = vi.spyOn(date, 'validity', 'get').mockReturnValue({ ...date.validity, badInput: true, valid: false });
+    press('Enter');
+    await settle();
+    expect((await node(world, id)).fields['date']).toBe('2027-02-28');
+    expect(date.value).toBe('2027-02-28');
+    type('Date', '');
+    fireEvent.blur(date);
+    half.mockRestore();
+    await settle();
+    expect(date.value).toBe('2027-02-28');
+    expect((await node(world, id)).fields['date']).toBe('2027-02-28');
   });
 
   it('limits Last done to today on Enter and blur without limiting Next due', async () => {

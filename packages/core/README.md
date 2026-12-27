@@ -214,7 +214,7 @@ Also exported: every entity type and zod schema (`Node`, `NodeView`, `Thought`, 
 | `sync-asked.ts` | Whether what a dropped operation asked for is so all the same, for every operation |
 | `sync-seen.ts`, `trash-unseen.ts` | What a device had seen when it made an operation (its base); what emptying the trash keeps because the device had not seen it |
 | `yearly.ts` | Dates that come round every year: birthdays, and date items with `fields.repeats` |
-| `rhythm.ts` | The four rhythms of a routine (`RHYTHMS`) and the step each one means (`RHYTHM_STEPS`) |
+| `rhythm.ts` | The six rhythms of a routine (`RHYTHMS`) and the step each one means (`RHYTHM_STEPS`) |
 | `steps.ts`, `doing.ts`, `time.ts`, `lists.ts`, `links.ts` | One group of operations each |
 | `queries.ts`, `warnings.ts` | Read queries; structure warnings |
 | `changes.ts` | What changed between two dates: added, finished, slipped, agents' batches |
@@ -245,7 +245,7 @@ A routine's `deadline` is the date it is next due; `setDeadline` sets and clears
 
 `listWindowAnchors` returns what a relative window can count back from, soonest first, as `{ node, date, kind: 'deadline' | 'date' }`: the current, visible things with a deadline, or a date item's date, after today. A birthday is none, and a yearly date item is one only by the date stored. Both apps offer this list, without the thing the window is for. With `{ inUse: true }` it returns what the windows there are count back from now, whatever its date, for naming it beside them.
 
-`getDueDays(db, { days? })` returns what falls on each day from yesterday to `days` (30) after today: deadlines (`deadline`, or `routine` for a routine's), date items and birthdays (`date`), and the last and first days of a node's own window (`window_end`, `window_start`). Beside them it gives what is overdue and what has slipped as of today, and the zone the days are counted in. Each entry is `{ id, kind, itemType, title, private, status }`; a `date` whose `itemType` is `person` is a birthday, and `private` means hidden from agents. The Android app makes its daily notification from it.
+`getDueDays(db, { days? })` returns what falls on each day from yesterday to `days` (30) after today: deadlines (`deadline`, or `routine` for a routine's), date items and birthdays (`date`), and the last and first days of a node's own window (`window_end`, `window_start`). Beside them it gives what is overdue and what has slipped as of today, and the zone the days are counted in. Each entry is `{ id, kind, itemType, title, areaTitle, topicTitle, private, status }`; a `date` whose `itemType` is `person` is a birthday, and `private` means hidden from agents. The Android app makes its daily notifications from it.
 
 ## What a node's reads carry
 

@@ -151,13 +151,13 @@ internal fun ListEditor(state: ListEditorState, close: () -> Unit, save: (ListDr
     var pinning by remember { mutableStateOf(false) }
     val byHand = !state.editing && !state.fromSelection && mode == "By hand"
     if (pinning) Sheet({ pinning = false }, top = 52.dp) {
-        SheetTitle("Location") { pinning = false }
+        SheetTitle("Location", { pinning = false })
         ChoiceLine("Global", selected = location == null) { update(draft.copy(locationId = null)); pinning = false }
         state.locations.forEach { area ->
             ChoiceLine(area.title, selected = location == area.id, private = area.private) { update(draft.copy(locationId = area.id)); pinning = false }
         }
-    } else Sheet(close, top = 52.dp, problem = state.problem, choices = if (!byHand) null else ({
-        PickOptions(state.options[mode].orEmpty(), filter, picks) { update(draft.copy(picked = it)) }
+    } else Sheet(close, top = 52.dp, problem = state.problem, choices = if (state.editing || state.fromSelection) null else ({
+        Options(state.options[mode].orEmpty(), filter, picks, byHand) { update(draft.copy(picked = it)) }
     }), footer = {
         if (byHand) PickActions(picks.size, "Create list", cancel, name.isNotBlank(), state.review != null) { save(draft) }
         else FormActions(if (state.editing) "Save changes" else "Create list", cancel,
@@ -190,8 +190,6 @@ internal fun ListEditor(state: ListEditorState, close: () -> Unit, save: (ListDr
             }
             Space(10)
             if (mode == "By hand" || mode == "Person") Input("Filter", filter, { filter = it }, hint = "Filter by name or address", showLabel = false)
-            if (byHand) return@Sheet
-            Options(state.options[mode].orEmpty(), filter, picks, false) { update(draft.copy(picked = it)) }
         }
     }
 }
@@ -207,14 +205,9 @@ internal fun PickActions(count: Int, label: String, cancel: () -> Unit, enabled:
 }
 
 @Composable
-internal fun PickOptions(entries: List<EntryLine>, filter: String, selected: Set<String>, choose: (Set<String>) -> Unit) {
-    Options(entries, filter, selected, true, Modifier.fillMaxSize(), choose)
-}
-
-@Composable
 internal fun Options(
     entries: List<EntryLine>, filter: String, selected: Set<String>, multi: Boolean,
-    modifier: Modifier = Modifier.height((entries.size.coerceAtLeast(1) * 74).coerceAtMost(260).dp),
+    modifier: Modifier = Modifier.fillMaxSize(),
     choose: (Set<String>) -> Unit,
 ) {
     val visible = entries.filter { it.title.contains(filter, true) || it.meta.contains(filter, true) }

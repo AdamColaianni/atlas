@@ -17,6 +17,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import app.atlas.ui.DayNotifications
 import app.atlas.ui.NotificationPermission
 import app.atlas.ui.NotificationPhone
 import app.atlas.ui.NotificationSettings
@@ -25,7 +26,7 @@ import app.atlas.ui.dueIn
 import app.atlas.ui.lastDay
 import app.atlas.ui.nextAlarm
 import app.atlas.ui.notificationSettingsIn
-import app.atlas.ui.notificationText
+import app.atlas.ui.notificationsFor
 import app.atlas.ui.on
 import app.atlas.ui.owedDay
 import java.io.File
@@ -33,8 +34,9 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 
 /**
- * The one notification a day, on Android's side (`Notifications.kt` in the
- * screens says what it tells of and when).
+ * What is due on a day, told on Android's side (`Notifications.kt` in the
+ * screens says of what and when): one notification for each thing, in one
+ * group.
  *
  * The alarm starts `DailyReceiver` in the process `:daily`, which loads
  * neither the webview nor the shell. What it needs is in files that the app
@@ -65,14 +67,31 @@ internal class Daily(private val context: Context) {
     receiver(settings.on)
     if (!settings.on) return off()
     channel()
-    if (anew) runCatching { passed.write(lastDay(now, settings.time).toString()) }
+    if (anew) {
+      runCatching { passed.write(lastDay(now, settings.time).toString()) }
+      // Its new time is still to come today, and it comes then, also when today was told of at the old one.
+      if (lastDay(now, settings.time) < now.toLocalDate()) runCatching { told.remove() }
+    }
     // Its time has passed and Android has not come round to it yet: to set only the next one would lose it.
     val waiting = owed(now, settings) == now.toLocalDate()
     set(if (waiting) now else nextAlarm(now, settings.time))
   }
 
-  /** In the place of the last one. Also while the phone is idle, and without the permission that an alarm to the minute needs. */
-  private fun set(at: ZonedDateTime) = alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toInstant().toEpochMilli(), alarm())
+  /**
+   * In the place of the last one, to the minute, also while the phone is idle
+   * (Doze). `USE_EXACT_ALARM` allows it from Android 13 on, without a
+   * question. Android 12 has a switch for it, on at first: with that off the
+   * alarm comes when Android sees fit, and is set again when it is on again.
+   */
+  private fun set(at: ZonedDateTime) {
+    val time = at.toInstant().toEpochMilli()
+    try {
+      if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) return alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm())
+    } catch (_: SecurityException) {
+      // It was switched off in between.
+    }
+    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm())
+  }
 
   private fun off() {
     alarms.cancel(alarm())
@@ -99,46 +118,64 @@ internal class Daily(private val context: Context) {
     val day = owed(now, settings)
     if (day != null && (alarm || day == now.toLocalDate())) {
       tell(now.toLocalDate(), settings)
-      runCatching { told.write(day.toString()) }
+      // What Android did not let through was not told: the day is still owed when it is allowed.
+      if (allowed()) runCatching { told.write(day.toString()) }
     }
   }
 
   private fun tell(day: LocalDate, settings: NotificationSettings) {
     channel()
-    // The app may erase something meanwhile. It removes the file before it takes the notification away, so what was told
+    // The app may erase something meanwhile. It removes the file before it takes the notifications away, so what was told
     // from a file that is another one now is told again.
     do {
       val file = read()
-      val entries = dueIn(file)?.on(day)
-      val text = notificationText(entries, settings)
-      if (text == null) takeAway() else notifications.notify(ID, notification(text, notificationText(entries, settings.copy(titles = false)) ?: text))
+      post(notificationsFor(dueIn(file)?.on(day), settings))
     } while (read() != file)
   }
 
   private fun read() = runCatching { due.read() }.getOrNull()
 
-  /** `locked`: what the lock screen shows of it on a phone that hides what is sensitive there. */
-  private fun notification(text: NotificationText, locked: NotificationText): Notification {
-    val open = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    fun saying(what: NotificationText) = Notification.Builder(context, CHANNEL)
+  private fun post(day: DayNotifications?) {
+    if (day == null) return takeAway()
+    val tags = day.things.mapIndexed { i, thing ->
+      val tag = thing.id ?: MORE
+      notifications.notify(tag, THING, saying(thing.text, thing.id).setGroup(GROUP).setSortKey("%03d".format(i)).build())
+      tag
+    }
+    // After its things. It alone makes the sound.
+    val summary = saying(day.summary, null)
+    if (tags.isNotEmpty()) {
+      val lines = Notification.InboxStyle()
+      day.summary.full.lines().forEach(lines::addLine)
+      summary.setGroup(GROUP).setGroupSummary(true).setStyle(lines)
+    }
+    notifications.notify(ID, summary.build())
+    // Those of an earlier day.
+    notifications.activeNotifications.filter { it.id == THING && it.tag !in tags }.forEach { notifications.cancel(it.tag, it.id) }
+  }
+
+  /** `id`: the thing it opens. Whether it is shown on a locked phone is Android's own setting (`VISIBILITY_PRIVATE`). */
+  private fun saying(what: NotificationText, id: String?): Notification.Builder {
+    val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (id == null) open.setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER) else open.bringing(Arrival.Thing(id))
+    return Notification.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.widget_mark)
       .setContentTitle(what.title)
       .setContentText(what.text)
-      .setStyle(Notification.BigTextStyle().bigText(what.text))
+      .setStyle(Notification.BigTextStyle().bigText(what.full))
       .setCategory(Notification.CATEGORY_REMINDER)
+      .setVisibility(Notification.VISIBILITY_PRIVATE)
+      .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
       .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
       .setAutoCancel(true)
-    return saying(text)
-      .setVisibility(if (text == locked) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
-      .setPublicVersion(saying(locked).build())
-      .build()
   }
 
   private fun channel() = notifications.createNotificationChannel(
     NotificationChannel(CHANNEL, "Due today", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Once a day, what is due that day." },
   )
 
-  fun takeAway() = notifications.cancel(ID)
+  /** All there are: the app posts no others. */
+  fun takeAway() = notifications.cancelAll()
 
   /** Android's answer, whatever was asked: all of the app's, and this channel. */
   fun allowed() = notifications.areNotificationsEnabled() && !blocked()
@@ -147,7 +184,12 @@ internal class Daily(private val context: Context) {
   companion object {
     const val ACTION_ALARM = "app.atlas.android.DAILY"
     const val CHANNEL = "daily"
+    /** The one that holds the group together, or that says there is nothing saved. */
     const val ID = 1
+    /** The things, each with its id for a tag. */
+    const val THING = 2
+    const val GROUP = "day"
+    private const val MORE = "more"
   }
 }
 

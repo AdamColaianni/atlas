@@ -114,17 +114,24 @@ describe('a selection', () => {
     expect(await lists()).not.toContain('Bike jobs');
   });
 
-  it('is deleted by d d from one of the rows, and by nothing else', async () => {
+  it('is left by Escape with nothing changed, and v starts it again', async () => {
     await openShell({ world, at: bike() });
     choose();
-    (active() as HTMLElement).blur();
-    press('d');
-    press('d');
-    focus(button('Schedule'));
-    press('d');
-    press('d');
-    await settle();
-    expect((await both()).map((one) => one.isTrashed)).toEqual([false, false]);
+    focus(screen.getByLabelText('Search Atlas'));
+    press('Escape');
+    // The first press leaves the field.
+    await waitFor(() => expect(active()).toBe(document.body));
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    press('Escape');
+    expect(document.querySelector('.workbar, .choice')).toBeNull();
+    focus(screen.getByText('Fix the squeaky brake').closest('button')!);
+    press('v');
+    expect(screen.getByText('1 selected')).toBeTruthy();
+  });
+
+  it('is deleted by d d, whatever row has the focus, and no other row is', async () => {
+    await openShell({ world, at: bike() });
+    choose();
     focus(screen.getByLabelText(/^Fix the squeaky brake/));
     press('d');
     press('d');

@@ -2,7 +2,7 @@
 import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { asPhone } from '../test/phone.js';
-import { button, focus, noDialog, node, openShell, press, row, settle, type, use } from '../test/shell.js';
+import { focus, noDialog, node, openShell, press, row, settle, type, use } from '../test/shell.js';
 import { createWorld, made, type World } from '../test/world.js';
 import { enter, click } from './screen-fixture.js';
 import Area from './Area.js';
@@ -57,7 +57,7 @@ it('keeps settings independent and schedules a selection after retry and reconne
 });
 
 describe('a control in the settings that goes away', () => {
-  it('“Clear waiting” leaves nothing for d d, r, < or > to act on', async () => {
+  it('“Clear waiting” leaves nothing for d d to delete, and the settings still open for r', async () => {
     const { planting } = world.ids.topics;
     made(await world.runtime.run('setWaiting', { nodeId: planting, waitingOn: 'the frost' }));
     await openShell({ world, at: garden() });
@@ -65,16 +65,17 @@ describe('a control in the settings that goes away', () => {
     use(box.getByText('Clear waiting'));
     await box.findByText('Mark waiting…');
     await waitFor(() => expect(active()).toBe(screen.getByLabelText('Settings for Spring planting')));
-    for (const key of ['d', 'd', 'r', '<', '>']) press(key);
-    await settle();
-    expect(document.querySelector('.dlg')).toBeNull();
-    expect(await world.facade.read('listTrash')).toHaveLength(1);
     // The same with focus on nothing at all.
-    (active() as HTMLElement).blur();
-    for (const key of ['d', 'd', 'r', '<', '>']) press(key);
-    await settle();
-    expect(document.querySelector('.dlg')).toBeNull();
-    expect(await world.facade.read('listTrash')).toHaveLength(1);
+    for (const at of ['opener', 'nothing']) {
+      if (at === 'nothing') (active() as HTMLElement).blur();
+      for (const key of ['d', 'd']) press(key);
+      await settle();
+      expect(await world.facade.read('listTrash')).toHaveLength(1);
+      press('r');
+      expect(within(await screen.findByRole('dialog')).getByDisplayValue('Spring planting')).toBeTruthy();
+      press('Escape');
+      await noDialog();
+    }
   });
 
   it('a routine’s Done puts focus on its row, and d d with focus on nothing leaves the routine alone', async () => {
@@ -93,7 +94,7 @@ describe('a control in the settings that goes away', () => {
     expect((await node(world, id)).isTrashed).toBe(false);
   });
 
-  it('a fold and Escape answer only from inside', async () => {
+  it('Escape closes the settings with the focus, else those opened last, and z a needs the fold', async () => {
     made(await world.runtime.run('archiveNode', { nodeId: world.ids.topics.tools }));
     await openShell({ world, at: garden() });
     await settings('Spring planting');
@@ -103,9 +104,12 @@ describe('a control in the settings that goes away', () => {
     focus(row('Build the raised bed'));
     press('z');
     press('a');
-    focus(button('Select'));
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    // From a field, Escape only leaves the field.
+    focus(screen.getByLabelText('Search Atlas'));
     press('Escape');
-    expect([fold.getAttribute('aria-expanded'), open('Spring planting'), open('To buy')]).toEqual(['false', 'true', 'true']);
+    await waitFor(() => expect(active()).toBe(document.body));
+    expect([open('Spring planting'), open('To buy')]).toEqual(['true', 'true']);
     focus(fold);
     press('z');
     press('a');
@@ -115,6 +119,18 @@ describe('a control in the settings that goes away', () => {
     press('Escape');
     expect([open('Spring planting'), open('To buy')]).toEqual(['false', 'true']);
     expect(active()).toBe(screen.getByLabelText('Settings for Spring planting'));
+    (active() as HTMLElement).blur();
+    // With the focus on nothing, the keys act on the settings that are open, but d d leaves a topic alone.
+    press('d');
+    press('d');
+    press('r');
+    expect(within(await screen.findByRole('dialog')).getByDisplayValue('To buy')).toBeTruthy();
+    press('Escape');
+    await noDialog();
+    expect((await node(world, world.ids.topics.toBuy)).isTrashed).toBe(false);
+    (active() as HTMLElement).blur();
+    press('Escape');
+    expect(open('To buy')).toBe('false');
   });
 });
 
@@ -169,7 +185,7 @@ it.each(['topic', 'area'])('shows and edits the rhythm a %s kept from a former r
   fireEvent.click((await settings('Water seedlings')).getByText('Edit details'));
   const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Rhythm' });
   expect(select.value).toBe('every-two-weeks');
-  expect(Array.from(select.options, (option) => option.text)).toEqual(['Daily', 'Weekly', 'Every two weeks', 'Monthly']);
+  expect(Array.from(select.options, (option) => option.text)).toEqual(['Daily', 'Weekly', 'Every two weeks', 'Monthly', 'Every six months', 'Yearly']);
   fireEvent.change(select, { target: { value: 'monthly' } });
   submit();
   await noDialog();
@@ -325,4 +341,31 @@ describe('on a phone', () => {
     press('Escape');
     await waitFor(() => expect(active()).toBe(row('Build the raised bed')));
   });
+});
+
+it('open settings leave the keys to the item in the panel, unless the focus is on them', async () => {
+  const { ids } = world;
+  await openShell({ world, at: garden(), selected: ids.items.raisedBed });
+  await screen.findByText('Item settings');
+  await settings('To buy');
+  const asked = async () => {
+    const dialog = await screen.findByRole('dialog');
+    const { value } = within(dialog).getByLabelText<HTMLInputElement>(/^(Name|Title)$/);
+    press('Escape');
+    await noDialog();
+    return value;
+  };
+  press('r');
+  expect(await asked()).toBe('To buy');
+  (active() as HTMLElement).blur();
+  press('r');
+  expect(await asked()).toBe('Build the raised bed');
+  (active() as HTMLElement).blur();
+  press(':');
+  type('Filter commands', 'archive');
+  // The first is the fold of archived rows.
+  press('ArrowDown');
+  press('Enter');
+  await waitFor(async () => expect((await node(world, ids.items.raisedBed)).isArchived).toBe(true));
+  expect((await node(world, ids.topics.toBuy)).isArchived).toBe(false);
 });

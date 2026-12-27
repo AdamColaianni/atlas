@@ -60,6 +60,15 @@ class ArrivalTest {
     val shared = share("two words", subject = "A title").takeArrival()
     assertEquals(Arrival.Shared("A title\ntwo words"), shared)
     assertEquals(shared, Intent(Intent.ACTION_MAIN).bringing(shared).takeArrival())
+    // A notification's thing, once, and not again from the list of recent apps.
+    val tapped = Intent().bringing(Arrival.Thing("01HX"))
+    assertNull(Intent(tapped).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY).takeArrival())
+    val thing = tapped.takeArrival()!!
+    assertEquals(Arrival.Thing("01HX") to Intent.ACTION_MAIN, thing to tapped.action)
+    val opened = mutableListOf<String>()
+    val capture = started()
+    thing.reach(capture, goTo = opened::add)
+    assertEquals(listOf("01HX") to 0, opened to capture.fieldAsked.value)
     assertEquals(Arrival.Shared("See: A title"), share("See: A title", subject = "A title").takeArrival())
     assertNull(share("<b>no</b>", type = "text/html").takeArrival())
   }

@@ -18,7 +18,7 @@ afterEach(() => {
 });
 const settings = () => world.facade.read('getSettings');
 const limit = () => screen.getByLabelText<HTMLInputElement>('Do next limit');
-const zone = () => screen.getByLabelText<HTMLSelectElement>('Time zone');
+const zone = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'Time zone' });
 
 it('saves the limit and timeline preference after retry and reconnect', async () => {
   await enter(world, { name: 'settings' }, <Settings phone={false} />);
@@ -298,33 +298,47 @@ describe('the Do next limit', () => {
 });
 
 describe('the time zone', () => {
-  it('is not written for each zone the arrow keys pass over', async () => {
+  it('filters anywhere, ignoring case and treating spaces like underscores', async () => {
     await openShell({ world, at: { name: 'settings' } });
     focus(zone());
-    for (const next of ['Europe/Lisbon', 'Europe/London', 'Europe/Madrid']) {
-      press('ArrowDown');
-      fireEvent.change(zone(), { target: { value: next } });
-    }
-    await settle();
-    expect((await settings()).timezone).toBe('UTC');
-    expect(zone().value).toBe('Europe/Madrid');
+    type('Time zone', 'nEW y');
+    const list = screen.getByRole('listbox');
+    expect(within(list).getByRole('option').textContent).toBe('America/New_York');
+    type('Time zone', 'new_y');
+    expect(within(list).getByRole('option').textContent).toBe('America/New_York');
     press('Enter');
-    await waitFor(async () => expect((await settings()).timezone).toBe('Europe/Madrid'));
-    press('ArrowDown');
-    fireEvent.change(zone(), { target: { value: 'Europe/Malta' } });
-    fireEvent.blur(zone());
-    await waitFor(async () => expect((await settings()).timezone).toBe('Europe/Malta'));
+    await waitFor(async () => expect((await settings()).timezone).toBe('America/New_York'));
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
-  it('is written at once when it is picked with the pointer, and Escape drops one that was not saved', async () => {
+  it('moves the highlight with the arrow keys and saves only on Enter', async () => {
     await openShell({ world, at: { name: 'settings' } });
     focus(zone());
+    type('Time zone', 'Europe/M');
+    const list = within(screen.getByRole('listbox'));
+    const options = list.getAllByRole('option');
     press('ArrowDown');
-    fireEvent.change(zone(), { target: { value: 'Europe/Lisbon' } });
+    expect(zone().getAttribute('aria-activedescendant')).toBe(options[1]!.id);
+    press('ArrowUp');
+    expect(list.getByRole('option', { selected: true })).toBe(options[0]);
+    await settle();
+    expect((await settings()).timezone).toBe('UTC');
+    press('Enter');
+    await waitFor(async () => expect((await settings()).timezone).toBe(options[0]!.textContent));
+  });
+
+  it('drops unchosen text on Escape or blur and saves a clicked match', async () => {
+    await openShell({ world, at: { name: 'settings' } });
+    focus(zone());
+    type('Time zone', 'Lisbon');
     press('Escape');
     expect(zone().value).toBe('UTC');
-    fireEvent.pointerDown(zone());
-    fireEvent.change(zone(), { target: { value: 'America/Sao_Paulo' } });
+    type('Time zone', 'no such zone');
+    press('Enter');
+    fireEvent.blur(zone());
+    expect(zone().value).toBe('UTC');
+    type('Time zone', 'sao paulo');
+    fireEvent.click(screen.getByRole('option', { name: 'America/Sao_Paulo' }));
     await waitFor(async () => expect((await settings()).timezone).toBe('America/Sao_Paulo'));
   });
 });

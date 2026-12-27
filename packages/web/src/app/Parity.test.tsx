@@ -25,7 +25,10 @@ const today = async () => (await world.facade.read('getDoNext')).entries.map(({ 
 it('changes an idea to a task from its detail', async () => {
   const id = world.ids.items.riverLoop;
   await openShell({ world, selected: id });
-  use(await screen.findByText('Change type'));
+  const settings = await screen.findByText('Item settings');
+  expect(screen.queryByText('Change type')).toBeNull();
+  use(settings);
+  use(button('Change type', panel()));
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByText('Idea').getAttribute('aria-pressed')).toBe('true');
   use(dialog.getByText('Task'));
@@ -49,16 +52,19 @@ it('moves a Today row with an arrow and back with J', async () => {
   await waitFor(async () => expect(await today()).toEqual([rearTire, raisedBed]));
 });
 
-it('finishes a bar and a deadline directly, leaving the panel closed', async () => {
+it('opens the item from a bar or deadline without changing its state', async () => {
   const { router } = await openShell({ world, at: { name: 'timeline' } });
   const { raisedBed, rearTire } = world.ids.items;
-  use(document.getElementById('finish-bar-' + raisedBed)!);
-  await waitFor(() => expect(document.getElementById('finish-bar-' + raisedBed)).toBeNull());
-  expect((await node(world, raisedBed)).status).toBe('done');
-  focus(screen.getByRole('button', { name: /Due Tue, Mar 16.*Replace the rear tire/ }));
-  press(' ');
-  await waitFor(async () => expect((await node(world, rearTire)).status).toBe('done'));
-  expect(router.location().selected).toBeNull();
+  const chart = within(screen.getByRole('region', { name: 'Tasks by area and date' }));
+  expect(chart.queryByRole('button', { name: /^Finish / })).toBeNull();
+  use(chart.getByRole('button', { name: /Build the raised bed/ }));
+  await screen.findByText('Item settings');
+  expect(router.location().selected).toBe(raisedBed);
+  use(chart.getByRole('button', { name: /Due Tue, Mar 16.*Replace the rear tire/ }));
+  await screen.findByText('Replace the rear tire', { selector: '#detail h3' });
+  expect(router.location().selected).toBe(rearTire);
+  expect((await node(world, raisedBed)).status).toBe('open');
+  expect((await node(world, rearTire)).status).toBe('open');
 });
 
 it.each(['Keep open', 'Finish project'])('asks once after the last task and respects %s', async (answer) => {
@@ -368,19 +374,17 @@ it('saves restored notes without reverting an intervening rename', async () => {
 });
 
 it.each([
-  ['Garden', 'area', 'Spring planting'],
+  ['Garden', 'area', 'To buy'],
   ['Maintenance', 'topic', 'Maintenance'],
-])('picks %s as a destination and waits for Place as new', async (name, kind, topic) => {
+])('puts a thought in %s at once, as a task, and leaves nothing typed', async (name, kind, topic) => {
   const { router } = await openShell({ world });
   const dialog = within(await capture(name));
   const destination = within(dialog.getByRole('region', { name }));
   expect(destination.queryByText('Same')).toBeNull();
   use(destination.getByText('Put in this ' + kind));
-  expect(destination.getByRole('status').textContent).toContain('Selected · ' + topic);
-  expect(router.location().selected).toBeNull();
-  use(dialog.getByText('Place as new'));
   await noDialog();
-  expect((await node(world, router.location().selected!)).topicTitle).toBe(topic);
+  expect(await node(world, router.location().selected!)).toMatchObject({ topicTitle: topic, itemType: 'task' });
+  expect(screen.getByLabelText<HTMLInputElement>('Capture a thought').value).toBe('');
 });
 
 it.each([true, false])('keeps a finished repeat and respects open after placing (%s)', async (open) => {

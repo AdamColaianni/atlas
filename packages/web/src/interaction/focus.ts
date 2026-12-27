@@ -7,7 +7,8 @@ import { fieldKind, isComposing } from './shortcuts.js';
  * they close. Escape closes the top one only: always for a modal one, and
  * for a panel beside the page unless the key was typed in a field outside
  * it. Escape pressed while text is being composed closes nothing. A modal
- * one keeps Tab inside it.
+ * one keeps Tab inside it. With nothing for Escape to close, whatever has the
+ * focus loses it (`dropFocus`).
  *
  * Nothing here draws anything: a component gives its container element and
  * says when it opens and closes.
@@ -79,6 +80,7 @@ export class OverlayStack {
   private readonly entries: Entry[] = [];
   private readonly listeners = new Set<() => void>();
   private nextId = 1;
+  private dropped = false;
   private readonly doc: FocusDocument;
 
   constructor(doc: FocusDocument) {
@@ -171,7 +173,7 @@ export class OverlayStack {
     const first = stops[0];
     const last = stops[stops.length - 1];
     const outside = !top.container.contains(active);
-    if (press.shiftKey === true && (active === first || outside)) {
+    if (press.shiftKey === true && (active === first || active === top.container || outside)) {
       last?.focus();
       return true;
     }
@@ -180,6 +182,31 @@ export class OverlayStack {
       return true;
     }
     return false;
+  }
+
+  /** Escape took the focus from what had it, and nothing has taken it since: the user left it, so nothing puts it back. */
+  get focusDropped(): boolean {
+    return this.dropped;
+  }
+
+  /**
+   * Takes the focus from whatever has it. After what else runs on the same
+   * press: a field that puts its saved value back on Escape, and saves on
+   * losing focus, has it back by then.
+   */
+  dropFocus(): void {
+    const had = this.doc.activeElement as { blur?: unknown } | null | undefined;
+    if (had === null || had === undefined || had === this.doc.body || typeof had.blur !== 'function') return;
+    queueMicrotask(() => {
+      if (this.doc.activeElement !== had) return;
+      this.dropped = true;
+      (had as { blur(): void }).blur();
+    });
+  }
+
+  /** Something took the focus. */
+  focusTaken(): void {
+    this.dropped = false;
   }
 
   /** Focus left the top modal overlay some other way (a click behind it): bring it back. */

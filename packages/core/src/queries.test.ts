@@ -192,7 +192,8 @@ describe('timeline flags', () => {
   test('leave out hidden, archived, and trashed things, and date items without a valid date', () => {
     const f = buildFixture();
     const range = { from: '2025-09-01', to: '2025-09-30' };
-    const broken = createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Season party', itemType: 'date', fields: { date: 'soon' } });
+    const broken = createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Season party', itemType: 'fact', fields: { date: 'soon' } });
+    changeItemType(f.db, f.ctx, { itemId: broken.id, itemType: 'date' });
     setDeadline(f.db, f.ctx, { nodeId: f.items.hangCurtain, deadline: '2025-09-10' });
     expect(getTimeline(f.db, range, NOW).flags.map((flag) => [flag.kind, flag.title])).toEqual([
       ['deadline', 'Hang the new curtain'],
@@ -220,7 +221,8 @@ describe('due by day', () => {
     setDeadline(f.db, f.ctx, { nodeId: f.topics.stageBuild, deadline: '2025-08-18' });
     setDeadline(f.db, f.ctx, { nodeId: items.lampfest, deadline: today }); // nothing to do: only its own date counts
     createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Matinee', itemType: 'date', fields: { date: today } });
-    createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Some day', itemType: 'date', fields: { date: 'soon' } });
+    const someDay = createItem(f.db, f.ctx, { topicId: f.topics.performances, title: 'Some day', itemType: 'fact', fields: { date: 'soon' } });
+    changeItemType(f.db, f.ctx, { itemId: someDay.id, itemType: 'date' });
     setWindow(f.db, f.ctx, { nodeId: items.refreshVarnish, window: { kind: 'week', start: '2025-07-13' } });
     setWindow(f.db, f.ctx, { nodeId: items.hangCurtain, window: { kind: 'week', start: '2025-07-20' } });
     setDeadline(f.db, f.ctx, { nodeId: items.fenderRopes, deadline: '2025-07-10' });
@@ -242,7 +244,9 @@ describe('due by day', () => {
       ['2025-07-26', [['window_end', 'Hang the new curtain', false]]],
       ['2025-08-18', [['deadline', 'Folding stage build', false]]],
     ]);
-    expect(due.days[0]?.entries[0]).toEqual({ id: items.plumber, kind: 'deadline', itemType: 'task', title: 'Book the plumber', private: false, status: 'open' });
+    expect(due.days[0]?.entries[0]).toEqual({ id: items.plumber, kind: 'deadline', itemType: 'task', title: 'Book the plumber', areaTitle: getNode(f.db, f.areas.house).node.title, topicTitle: 'Around the house', private: false, status: 'open' });
+    // A topic lives in its area.
+    expect(due.days.at(-1)?.entries[0]).toMatchObject({ title: 'Folding stage build', topicTitle: null });
     expect(said(due.overdue)).toEqual([['overdue', 'Fender ropes', true]]);
     expect(said(due.slipped)).toEqual([['slipped', 'Read the Sea Witch cue list', false]]);
     // A birthday is a date of a person.

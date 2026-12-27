@@ -72,6 +72,8 @@ class LastScreenTest {
                 // At once: nothing has run between, and the engine has not been heard.
                 assertEquals(shown.entries.map { it.id }, second.doNext.value.data.entries.map { it.id })
                 assertEquals(shown.overdue.map { it.id }, second.doNext.value.data.overdue.map { it.id })
+                assertTrue(shown.routines.isNotEmpty())
+                assertEquals(shown.routines.map { it.id }, second.doNext.value.data.routines.map { it.id })
                 assertEquals(count, second.inboxCount.value)
                 val row = shown.overdue.first()
                 val tapped = async { second.toggleDone(row) }

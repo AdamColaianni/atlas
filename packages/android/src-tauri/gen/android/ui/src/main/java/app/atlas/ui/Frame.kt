@@ -9,10 +9,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -129,7 +131,9 @@ internal fun Frame(
                 // Only the resting height belongs to the page. Extra draft lines cover it.
                 Column(Modifier.padding(top = 66.dp).fillMaxSize()) {
                     OfflineMark(state.connection)
-                    Box(Modifier.weight(1f).fillMaxWidth().testTag("page")) {
+                    // Keep the entire scroll viewport clear of Undo even as the pill comes and goes.
+                    val space = if (ime && !state.undo && state.message == null) 0.dp else toolSpace
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = space).clipToBounds().testTag("page")) {
                         CompositionLocalProvider(LocalSettingsButtons provides buttons) { content() }
                     }
                 }
@@ -156,7 +160,7 @@ internal fun Frame(
     }
 }
 
-/** Reserve one line even while connected, including on the full-screen timeline. */
+/** Reserve one line even while connected. */
 @Composable
 internal fun OfflineMark(connection: Connection) {
     Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { 20.sp.toDp() }).padding(horizontal = gutter),
@@ -201,6 +205,22 @@ private fun Dock(state: FrameState, go: (Destination) -> Unit) {
     }
 }
 
+private val FrameState.warning get() = connection.message.takeIf {
+    connection.attention && !(connection.opensSettings && page == Destination.Settings && query == null)
+}
+private val FrameState.message get() = problem ?: trouble ?: warning ?: notice
+
+// Measure the real button at the current font size. When absent, leave its space
+// beside the message without placing a touch target or accessibility action.
+@Composable
+private fun UndoSlot(undo: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val slot = if (undo == null) Modifier.clearAndSetSemantics {} else Modifier
+    Link("Undo", Mark.Undo, slot.layout { child, constraints ->
+        val button = child.measure(constraints)
+        layout(button.width, button.height) { if (undo != null) button.place(0, 0) }
+    }.heightIn(min = 48.dp).then(modifier), selected = true, click = undo ?: {})
+}
+
 @Composable
 internal fun BottomTools(
     state: FrameState, actions: FrameActions, capture: Boolean = false,
@@ -209,10 +229,8 @@ internal fun BottomTools(
     val focus = LocalFocusManager.current
     val undo: (() -> Unit)? = if (state.undo) ({ focus.clearFocus(); actions.undo() }) else null
     val connection = state.connection
-    val warning = connection.message.takeIf {
-        connection.attention && !(connection.opensSettings && state.page == Destination.Settings && state.query == null)
-    }
-    val message = state.problem ?: state.trouble ?: warning ?: state.notice
+    val warning = state.warning
+    val message = state.message
     val attention = state.trouble != null || warning != null
     var expanded by remember(state.trouble, warning) { mutableStateOf(false) }
     val direct = state.trouble == null && connection.opensSettings
@@ -226,7 +244,8 @@ internal fun BottomTools(
     }
     if (!capture && message == null && undo == null) return
     Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 12.dp).testTag("bottom-tools"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), verticalAlignment = Alignment.Bottom) {
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+        if (undo != null || message != null) UndoSlot(undo, Modifier.shadow(3.dp, control))
         if (message != null) {
             val problem = state.problem != null || state.trouble != null || warning != null
             val bg = if (problem) colors.warnBg else colors.panel
@@ -252,11 +271,8 @@ internal fun BottomTools(
                     }
                 }
                 if (state.problem != null) TapIcon(Mark.Close, "Dismiss message", click = actions.clear)
-                if (undo != null) Link("Undo", Mark.Undo, selected = true, click = undo)
             }
-        } else if (undo != null) {
-            Box(Modifier.shadow(3.dp, control)) { Link("Undo", Mark.Undo, selected = true, click = undo) }
-        }
+        } else Spacer(Modifier.weight(1f))
         if (capture) {
             val shape = RoundedCornerShape(16.dp)
             Box(Modifier.size(52.dp).shadow(4.dp, shape).clip(shape).background(colors.acc)
@@ -270,11 +286,11 @@ internal fun BottomTools(
 @Composable
 internal fun Feedback(text: String?, undo: (() -> Unit)?) {
     Line(Modifier.shadow(4.dp, card).clip(card).background(colors.soft).border(1.dp, colors.line, card).padding(4.dp)) {
+        UndoSlot(undo)
         if (text != null) key(text) {
-            Words(text, 14, colors.ink, 500, Modifier.weight(1f).padding(start = 8.dp)
-                .heightIn(max = 80.dp).verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite })
+            Words(text, 14, colors.ink, 500, Modifier.weight(1f).padding(end = 8.dp)
+                .verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite })
         }
-        if (undo != null) Link("Undo", Mark.Undo, selected = true, click = undo)
     }
 }
 

@@ -154,6 +154,7 @@ internal fun itemOf(detail: ItemDetail, above: Collection<Node>, batches: Map<St
             showNext = node.id in context.next || node.itemType == "task" && node.status == "open",
             lastDone = dayOrNull(node.lastDoneAt?.let(format::dayOf)),
             nextOccurrence = node.dated?.next?.let(format::date),
+            date = if (node.itemType == "date") dayOrNull(node.dated?.date) else null,
         ),
         detail,
     )

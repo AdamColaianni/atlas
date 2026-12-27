@@ -5,14 +5,20 @@ import android.content.Intent
 import android.provider.Settings
 import app.atlas.ui.Capture
 
-/** What another app or the widget opened Atlas for. Either way the capture field opens, and nothing is stored. Nothing here is logged. */
+/** What another app, the widget, or a notification opened Atlas for. Nothing is stored for it, and nothing here is logged. */
 internal sealed interface Arrival {
   /** The widget: an empty hand, to type. */
   data object Field : Arrival
 
   /** Text shared to Atlas. */
   data class Shared(val text: String) : Arrival
+
+  /** A notification: the thing it told of, by its id. */
+  data class Thing(val id: String) : Arrival
 }
+
+/** With the thing's id after it. Android tells two notifications' intents apart by the action, and not by what they carry. */
+private const val SHOW = "app.atlas.android.SHOW."
 
 /**
  * What this intent asks for, once: it is an ordinary start from then on. To
@@ -24,9 +30,11 @@ internal sealed interface Arrival {
  * and so was one that is opened from the list of recent apps.
  */
 internal fun Intent.takeArrival(restored: Boolean = false): Arrival? {
-  val arrival = when (action) {
-    CaptureWidget.ACTION_CAPTURE -> Arrival.Field
-    Intent.ACTION_SEND -> sharedText()?.let(Arrival::Shared)
+  val asked = action
+  val arrival = when {
+    asked == CaptureWidget.ACTION_CAPTURE -> Arrival.Field
+    asked == Intent.ACTION_SEND -> sharedText()?.let(Arrival::Shared)
+    asked?.startsWith(SHOW) == true -> Arrival.Thing(asked.removePrefix(SHOW))
     else -> return null
   }
   action = Intent.ACTION_MAIN
@@ -46,9 +54,11 @@ private fun Intent.sharedText(): String? = try {
   null // Another app can put things in an intent that cannot be read here.
 }
 
-internal fun Arrival.reach(capture: Capture, delivery: String? = null) = when (this) {
+/** `goTo`: shows a thing where it lives. */
+internal fun Arrival.reach(capture: Capture, delivery: String? = null, goTo: (String) -> Unit = {}) = when (this) {
   Arrival.Field -> capture.toField()
   is Arrival.Shared -> capture.share(text, delivery)
+  is Arrival.Thing -> goTo(id)
 }
 
 /** The same request in another intent, for a process of its own. */
@@ -57,6 +67,7 @@ internal fun Intent.bringing(arrival: Arrival?): Intent = apply {
     null -> Unit
     Arrival.Field -> setAction(CaptureWidget.ACTION_CAPTURE)
     is Arrival.Shared -> setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, arrival.text)
+    is Arrival.Thing -> setAction(SHOW + arrival.id)
   }
 }
 

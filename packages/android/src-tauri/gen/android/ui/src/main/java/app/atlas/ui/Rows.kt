@@ -63,7 +63,8 @@ class Format(zone: String, val today: String) {
     }
 }
 
-internal val RHYTHMS = mapOf("Daily" to "daily", "Weekly" to "weekly", "Every two weeks" to "every-two-weeks", "Monthly" to "monthly")
+internal val RHYTHMS = mapOf("Daily" to "daily", "Weekly" to "weekly", "Every two weeks" to "every-two-weeks", "Monthly" to "monthly",
+    "Every six months" to "every-six-months", "Yearly" to "yearly")
 
 internal fun rhythmLabel(stored: String?): String = when (stored) {
     null, "" -> "No rhythm set"

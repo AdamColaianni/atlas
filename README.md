@@ -6,7 +6,7 @@ Atlas is a personal application that turns a constant flow of captured thoughts 
 
 - The structure is the data. Atlas is not a layer of folders over documents.
 - It does not read or write a calendar.
-- It sends no reminders. Things become visible when their time comes. The one notification there is, on Android, lists once a day what is due that day. It is optional and off by default.
+- It sends no reminders. Things become visible when their time comes. The only notifications are on Android: once a day, one for each thing that is due that day. They are optional and off by default.
 
 ## Contents
 
@@ -44,7 +44,7 @@ Atlas then looks for things you already have and asks **Is this the same thing?*
 | Add to notes | Adds your words to that item's notes. |
 | Link as new | Makes a new item in the same topic and links the two. |
 | Do it again | Shown on a finished match. Makes a new occurrence, linked to the finished one. |
-| Put in this area, Put in this topic | Shown in place of those when the match is an area or a topic. Fills in the place below. **Place as new** then saves it. |
+| Put in this area, Put in this topic | Shown in place of those when the match is an area or a topic. Saves the thought there as a new task. In an area it goes to a topic that holds tasks, "To-dos" before any other. |
 | Place as new | Makes a new item in the area, topic, and type shown. You can pick others, or make a new area or topic there. |
 | Decide later in Inbox | Stores the thought in the Inbox with no other answer. |
 | Cancel | Closes the question. The text stays in the field. |
@@ -73,7 +73,7 @@ Everything lives in at most three levels:
 - **Select** works on several items at once: schedule, move, make a list, archive, or delete them.
 - **Change type** turns an item into another type, an idea into a task, say.
 - **Links** go to another item, a web address, or a folder.
-- **Routines** recur daily, weekly, every two weeks, or monthly. **Done today** logs one and never finishes it. A task done again three times is offered as a routine.
+- **Routines** recur daily, weekly, every two weeks, monthly, every six months, or yearly. **Done today** logs one and never finishes it. A task done again three times is offered as a routine.
 
 [docs/concepts.md](docs/concepts.md) explains the model.
 

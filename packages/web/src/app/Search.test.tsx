@@ -5,6 +5,22 @@ import { createWorld } from '../test/world.js';
 import { enter } from './screen-fixture.js';
 import Search from './Search.js';
 
+it('shows the same rhythm and next due line on routine results', async () => {
+  const world = createWorld();
+  try {
+    const nodeId = world.ids.items.oilChain;
+    world.engine.run('editNode', { nodeId, fields: { rhythm: 'weekly' } });
+    world.engine.run('setDeadline', { nodeId, deadline: '2027-03-17' });
+    await enter(world, { name: 'search', query: 'chain' }, <Search />);
+    const result = screen.getByRole('button', { name: /Oil the chain/ });
+    expect(result.textContent).toContain('Weekly · Last done Wed, Mar 10');
+    expect(result.textContent).toContain('Next due Wed, Mar 17');
+  } finally {
+    cleanup();
+    world.close();
+  }
+});
+
 it('spells out yearly dates and birthdays beside compact search results', async () => {
   const world = createWorld();
   try {

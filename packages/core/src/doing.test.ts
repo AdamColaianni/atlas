@@ -291,6 +291,8 @@ describe("a routine's next due date", () => {
     expect(due('weekly', '2025-07-15', done)).toBe('2025-07-26');
     expect(due('every-two-weeks', '2025-07-15', done)).toBe('2025-08-02');
     expect(due('monthly', '2025-07-15', done)).toBe('2025-08-19');
+    expect(due('every-six-months', '2025-07-15', done)).toBe('2026-01-19');
+    expect(due('yearly', '2025-07-15', done)).toBe('2026-07-19');
   });
 
   test('a month from a day the next month does not have is its last day', () => {
@@ -298,6 +300,10 @@ describe("a routine's next due date", () => {
     expect(due('monthly', '2024-01-31', '2024-01-30T12:00:00.000Z')).toBe('2024-02-29');
     expect(due('monthly', '2025-05-31', '2025-05-31T12:00:00.000Z')).toBe('2025-06-30');
     expect(due('monthly', '2024-12-31', '2024-12-31T12:00:00.000Z')).toBe('2025-01-31');
+    expect(due('every-six-months', '2024-08-31', '2024-08-31T12:00:00.000Z')).toBe('2025-02-28');
+    expect(due('every-six-months', '2023-08-31', '2023-08-31T12:00:00.000Z')).toBe('2024-02-29');
+    expect(due('every-six-months', '2025-03-31', '2025-03-31T12:00:00.000Z')).toBe('2025-09-30');
+    expect(due('yearly', '2024-02-29', '2024-02-29T12:00:00.000Z')).toBe('2025-02-28');
     // It follows the day it was done, so it does not come back to the 31st.
     const f = routine('2025-01-31', 'monthly');
     expect(dueAfter(f, '2025-01-31')).toBe('2025-02-28');

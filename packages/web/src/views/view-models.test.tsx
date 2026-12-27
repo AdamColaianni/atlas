@@ -1203,6 +1203,20 @@ describe('the timeline', () => {
     expect(view.data.row.dated).toMatchObject({ yearly: false, next: null });
   });
 
+  it('sets and clears the date of a date item, and leaves its yearly repeat alone', async () => {
+    const id = world.ids.items.charityRide;
+    const view = await renderView(world.runtime, () => useDetailView(id));
+    await view.act((actions) => actions.setYearly(id, true));
+    await view.act((actions) => actions.setDate(id, null));
+    expect(view.data.row.dated).toBeNull();
+    expect(view.data.row.node.fields).toMatchObject({ repeats: 'yearly' });
+    await view.act((actions) => actions.setDate(id, '2028-03-01'));
+    expect(view.data.row.dated).toMatchObject({ stored: { date: '2028-03-01' }, yearly: true });
+    for (const wrong of ['soon-ish', '2027-02-31', ''])
+      expect(await view.act((actions) => actions.setDate(id, wrong))).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(view.data.row.node.fields['date']).toBe('2028-03-01');
+  });
+
   it('counts what is slipped and names the first to jump to', async () => {
     const view = await renderView(world.runtime, () => useTimelineView(rangeAround(TODAY)));
     expect(view.data.slippedJump).toMatchObject({ count: 1, first: { id: world.ids.items.hoseSplitter } });
@@ -1324,7 +1338,7 @@ describe('routines, deadlines, and overdue', () => {
     const logged = made(await runtime.run('createItem', { topicId: ids.topics.maintenance, title: 'Check tire pressure', itemType: 'routine' }));
     const view = await renderView(runtime, () => useDetailView(logged.id));
     expect(view.data.routine).toMatchObject({ rhythm: { value: null, label: 'No rhythm set' }, lastDone: null, doneToday: false });
-    expect(view.data.routine?.rhythmChoices.map((choice) => choice.label)).toEqual(['Daily', 'Weekly', 'Every two weeks', 'Monthly']);
+    expect(view.data.routine?.rhythmChoices.map((choice) => choice.label)).toEqual(['Daily', 'Weekly', 'Every two weeks', 'Monthly', 'Every six months', 'Yearly']);
     expect(view.data.stateLabel).toBe('Open');
     await view.act((actions) => actions.setRhythm(logged.id, 'every-two-weeks'));
     expect(view.data.routine?.rhythm).toEqual({ value: 'every-two-weeks', label: 'Every two weeks' });
@@ -1369,6 +1383,25 @@ describe('routines, deadlines, and overdue', () => {
     expect(view.data.row.nextDue).toMatchObject({ date: null, overdue: false });
     // Nothing else has one.
     expect((await renderView(runtime, () => useDetailView(ids.items.brake))).data.row.nextDue).toBeNull();
+  });
+
+  it('lists the routines on Do next, the soonest due first and those without a date last, to be logged there', async () => {
+    const { ids, runtime } = world;
+    const make = async (title: string, deadline: string | null): Promise<string> => {
+      const { id } = made(await runtime.run('createItem', { topicId: ids.topics.maintenance, title, itemType: 'routine', fields: { rhythm: 'weekly' } }));
+      if (deadline !== null) await runtime.run('setDeadline', { nodeId: id, deadline });
+      return id;
+    };
+    await make('Air the shed', '2027-04-01');
+    const sweep = await make('Sweep the path', '2027-03-05');
+    await runtime.run('archiveNode', { nodeId: await make('Wind the clock', '2027-03-01') });
+    await runtime.run('trashNode', { nodeId: await make('Feed the birds', '2027-03-01') });
+    const view = await renderView(runtime, () => useDoNextView());
+    expect(titles(view.data.routines)).toEqual(['Sweep the path', 'Air the shed', 'Oil the chain']);
+    expect(view.data.routines[0]).toMatchObject({ rhythm: { label: 'Weekly' }, nextDue: { date: { date: '2027-03-05' }, overdue: true }, routine: { lastDone: null, doneToday: false } });
+    await view.act((actions) => actions.logRoutine(sweep));
+    await view.until((data) => data.routines.some((row) => row.id === sweep && row.routine?.doneToday === true));
+    expect(view.data.routines.find((row) => row.id === sweep)?.nextDue?.date?.date).toBe(addDays(TODAY, 7));
   });
 
   it('offers a routine once something was done again three times, and makes it one or keeps the task', async () => {

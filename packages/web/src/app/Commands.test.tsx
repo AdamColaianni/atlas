@@ -28,7 +28,8 @@ it('shows every group and key, including sequences, alternatives, capture and co
     ['Rows', 'Up a row', 'k or ↑'],
     ['Rows', 'Open the row', 'Enter or o'],
     ['Selected item', 'Mark done, or reopen', 'Space'],
-    ['Anywhere', 'Close the top panel or dialog', 'Esc'],
+    ['Anywhere', 'Close the top panel or dialog, or leave the field', 'Esc'],
+    ['Timeline', 'Full screen on or off', 'f or F'],
     ['Selected item', 'Delete to the trash', 'd d'],
     ['Tree', 'Tree column to the right', 'l or →'],
     ['Timeline', 'Back to today', 'No shortcut'],
@@ -121,6 +122,17 @@ it('runs commands without a shortcut and can open another dialog from the list',
   expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeTruthy();
   press('?');
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it.each(['f', 'F'])('%s turns the timeline’s full screen on and off, and is left to a text field', async (key) => {
+  await openShell({ world, at: { name: 'timeline' } });
+  press(key, { shiftKey: key === 'F' });
+  expect(screen.getByText('Exit full screen')).toBeTruthy();
+  press(key, { shiftKey: key === 'F' });
+  expect(screen.getByText('Full screen')).toBeTruthy();
+  focus(screen.getByLabelText('Search Atlas'));
+  expect(press(key, { shiftKey: key === 'F' })).toBe(true);
+  expect(screen.getByText('Full screen')).toBeTruthy();
 });
 
 it('leaves both characters to a text field', async () => {

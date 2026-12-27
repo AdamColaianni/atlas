@@ -8,8 +8,10 @@ import type { DateValue } from '../format/dates.js';
 import { planListDrop, planListStep, type StepDirection } from '../interaction/drop.js';
 import { useDropRunner, type DropResult } from '../interaction/use-drop.js';
 import { actionResult, useNodeActions, type ActionResult, type NodeActions } from './actions.js';
+import type { ItemRow } from './areas.js';
 import { useRowContext } from './context.js';
 import { DECLINED_ROUTINES, windowChoices, type WindowChoice } from './detail.js';
+import { routineState } from './routines.js';
 import { rowOf, viewModel, type NodeRow, type RowContext, type ViewModel } from './shapes.js';
 
 /** Today's list and what could go on it next. */
@@ -55,6 +57,13 @@ export function carryGroups(slipped: readonly NodeView[], context: RowContext): 
   return groups;
 }
 
+/** Soonest next due first, none last. Of one day, the order given stays. */
+export function byNextDue(a: Pick<NodeView, 'deadline'>, b: Pick<NodeView, 'deadline'>): number {
+  if (a.deadline === b.deadline) return 0;
+  if (a.deadline === null || b.deadline === null) return a.deadline === null ? 1 : -1;
+  return a.deadline < b.deadline ? -1 : 1;
+}
+
 /** A slipped candidate, with how often it has slipped. */
 export interface SlippedRow extends NodeRow {
   readonly slips: {
@@ -91,6 +100,13 @@ export interface DoNextData {
    * first: the Overdue section, separate from Slipped. Empty: no section.
    */
   readonly overdue: readonly NodeRow[];
+  /**
+   * The Routines section: every routine that is not archived or in the trash,
+   * the one due soonest first and those with no next due date last. The rows
+   * are those of the area page, logged with `actions.logRoutine`. One that is
+   * overdue or on today's list is there as well.
+   */
+  readonly routines: readonly ItemRow[];
   /** The groups "Carry all to…" offers in the Slipped header. Empty: the control is not shown. */
   readonly carry: readonly CarryGroup[];
   /**
@@ -166,13 +182,14 @@ export function useDoNextView(): DoNextView {
   );
   const overdue = useRead('listOverdue');
   const warnings = useRead('getWarnings');
+  const routines = useRead('listByType', { itemType: 'routine' });
   const carry = useMemo(() => (context === null || doNext.data === undefined ? [] : carryGroups(doNext.data.candidates.slipped, context)), [context, doNext.data]);
   shown.current = carry;
 
   return useMemo(
     () =>
-      viewModel([...reads, doNext, overdue, warnings], actions, (): DoNextData | null => {
-        if (context === null || doNext.data === undefined || overdue.data === undefined || warnings.data === undefined) return null;
+      viewModel([...reads, doNext, overdue, warnings, routines], actions, (): DoNextData | null => {
+        if (context === null || doNext.data === undefined || overdue.data === undefined || warnings.data === undefined || routines.data === undefined) return null;
         const view = doNext.data;
         const rows = (nodes: typeof view.candidates.slipped): NodeRow[] => nodes.map((node) => rowOf(node, context));
         return {
@@ -192,6 +209,7 @@ export function useDoNextView(): DoNextView {
             oftenRepeated: rows(view.candidates.oftenRepeated),
           },
           overdue: rows(overdue.data),
+          routines: [...routines.data].sort(byNextDue).map((node) => ({ ...rowOf(node, context), routine: routineState(node, context) })),
           carry,
           routineOffers: warnings.data.routineCandidates
             .filter((entry) => !declined.ids.has(entry.node.id) && entry.node.itemType !== 'routine')
@@ -199,6 +217,6 @@ export function useDoNextView(): DoNextView {
           order,
         };
       }),
-    [reads, context, doNext, overdue, warnings, carry, declined.ids, actions, order],
+    [reads, context, doNext, overdue, warnings, routines, carry, declined.ids, actions, order],
   );
 }

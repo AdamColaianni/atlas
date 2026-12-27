@@ -105,8 +105,6 @@ internal fun Title(text: String, size: Int = 27, modifier: Modifier = Modifier) 
 
 // Strokes on a 24-unit grid. Parse each path only on first use.
 internal enum class Mark(private val data: String) {
-    Expand("M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"),
-    Shrink("M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"),
     Up("M6 15l6-6 6 6"),
     Down("M6 9l6 6 6-6"),
     Plus("M5 12h14M12 5v14"),

@@ -236,6 +236,23 @@ html:has(.areas-head) {
   scroll-padding: 65px 0;
   container-type: inline-size;
 }
+/* When the panel narrows the tree, WebKit can size the grid row before
+   the badges wrap. Give the title button its width before measuring height. */
+@container (max-width: 540px) {
+  .col .it:has(> .core) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .col .core {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .col .it > .notice {
+    flex-basis: 100%;
+  }
+}
 .col + .col {
   border-left: 1px solid var(--line);
 }
@@ -475,7 +492,7 @@ html:has(.areas-head) {
 }
 .bar:hover,
 .tick:hover,
-.tltrack .selected {
+.tltrack button.selected {
   outline: 2px solid currentColor;
   outline-offset: -2px;
 }
@@ -759,6 +776,40 @@ html:has(.areas-head) {
 }
 .lineup .setting {
   width: min(100%, 300px);
+}
+#zone::placeholder {
+  color: var(--mute);
+  opacity: 1;
+}
+.lineup:has(.zone) {
+  align-items: baseline;
+}
+#zones {
+  margin: 6px 0 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 14px;
+}
+#zones:empty {
+  display: none;
+}
+#zones li {
+  padding: 6px 8px;
+  min-height: var(--hit);
+  border-radius: 6px;
+  cursor: pointer;
+}
+#zones li:hover {
+  background: var(--soft);
+}
+#zones [aria-selected='true'] {
+  color: var(--acc);
+  background: var(--tint);
+  font-weight: 600;
 }
 .entry {
   width: 100%;
@@ -1487,6 +1538,23 @@ button.band.p span {
 .choice:has(input:checked) {
   background: var(--tint);
 }
+.choice input[data-i] {
+  appearance: none;
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--edge);
+  border-radius: 4px;
+  background: transparent;
+}
+.choice:has(input[data-i]:focus-visible) {
+  outline: 3px solid var(--acc);
+  outline-offset: -3px;
+}
+.choice input[data-i]:checked {
+  border-color: var(--acc);
+  background: var(--acc) content-box;
+  padding: 3px;
+}
 #view .it.inbox .core {
   display: block;
   text-align: left;
@@ -1608,9 +1676,24 @@ button.band.p span {
   }
 }
 
-#order-today {
-  margin-left: auto;
-  background: var(--tint);
+/* The picture takes only the space left after Today, the meter and Reorder. */
+.todayhead:has(#order-today) .land {
+  position: static;
+  order: 1;
+  align-self: end;
+  min-width: 0;
+  flex: 0 1 350px;
+  height: auto;
+  margin: -16px -20px -16px auto;
+}
+.todayhead:has(#order-today) > :not(.land) {
+  flex: none;
+}
+@container (max-width: 515px) {
+  .todayhead:has(#order-today) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
 }
 .project-warning {
   display: grid;
@@ -1621,33 +1704,6 @@ button.band.p span {
 }
 .offer .btns {
   justify-content: flex-end;
-}
-.mark-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 auto;
-  height: 34px;
-  text-align: left;
-}
-.bar > span {
-  max-width: 100%;
-  gap: 2px;
-  padding-inline: 4px;
-}
-.tltrack .box {
-  flex: none;
-  width: 32px;
-  height: 34px;
-  color: inherit;
-}
-.tltrack .box svg {
-  width: 19px;
-  height: 19px;
-}
-.tltrack .deadpoint {
-  max-width: 394px;
 }
 .timeline-attention {
   display: grid;
@@ -1702,11 +1758,8 @@ button.band.p span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.mark-title .relative-label {
+.bar .relative-label {
   flex: 1 0 45%;
-}
-.mark-title:focus-visible, .tltrack .box:focus-visible {
-  outline-offset: -2px;
 }
 
 #detail .project-badge {

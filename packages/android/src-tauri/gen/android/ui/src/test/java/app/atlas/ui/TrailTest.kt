@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
@@ -75,10 +76,12 @@ class TrailTest {
         fun area(title: String) = read(AreaQueries.areas).first { it.area.title == title }.area.id
     }
 
-    private fun app(work: App.() -> Unit) {
+    /** `asked`: a thing asked for before the engine has started. */
+    private fun app(asked: String? = null, link: (SampleEngine) -> EngineLink = { it }, work: App.() -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         SampleEngine().use { engine ->
-            val atlas = Atlas(engine, MemoryDrafts(), scope)
+            val atlas = Atlas(link(engine), MemoryDrafts(), scope)
+            asked?.let(atlas::goTo)
             compose.setContent { AtlasTheme(true) { AtlasApp(atlas, true) {} } }
             try {
                 compose.runOnIdle { engine.connect(atlas.engine) }
@@ -89,6 +92,56 @@ class TrailTest {
             } finally {
                 scope.cancel()
             }
+        }
+    }
+
+    @Test
+    fun `a tapped notification opens its thing over the page it lives on, and Back leads to where the user was`() = app {
+        val topic = read(AreaQueries.area(area("Bike"))).topics.first { it.items.isNotEmpty() }
+        val item = topic.items.first().node
+        compose.runOnUiThread { atlas.goTo(item.id) }
+        waitFor("its sheet is open") { atlas.opened.value == Opened.Item(item.id) && atlas.asked.value == null }
+        compose.runOnUiThread { atlas.show(null) }
+        waitFor("its area is under it") { settingsOf(topic.topic.title) }
+        back()
+        waitFor("Do next is back") { compose.onAllNodesWithText("Today").fetchSemanticsNodes().isNotEmpty() && !settingsOf(topic.topic.title) }
+    }
+
+    @Test
+    fun `one for a thing that is gone waits for the engine and says so`() = app(asked = "01HZZZZZZZZZZZZZZZZZZZZZZZ") {
+        see("It isn’t here any more. It may have been deleted.")
+        assertEquals(null, atlas.opened.value)
+    }
+
+    @Test
+    fun `one for a thing in the trash says so and does not open it`() = app {
+        val item = read(AreaQueries.area(area("Bike"))).topics.first { it.items.isNotEmpty() }.items.first().node
+        run("trashNode") { put("nodeId", item.id) }
+        compose.runOnUiThread { atlas.goTo(item.id) }
+        see("It is in the Trash.")
+        assertEquals(null, atlas.opened.value)
+        assertEquals(null, atlas.asked.value)
+    }
+
+    @Test
+    fun `an error that passes does not lose the tap`() {
+        var refused = 0
+        var failing: String? = null
+        app(link = { engine ->
+            EngineLink { text ->
+                val id = failing
+                if (id != null && "\"getNodes\"" in text && id in text && refused++ == 0) {
+                    val asked = json.parseToJsonElement(text).jsonObject.getValue("id")
+                    engine.say("""{"kind":"reply","id":$asked,"ok":false,"error":{"code":"internal","message":"Something went wrong."}}""")
+                } else engine.post(text)
+            }
+        }) {
+            val item = read(AreaQueries.area(area("Bike"))).topics.first { it.items.isNotEmpty() }.items.first().node
+            failing = item.id
+            compose.runOnUiThread { atlas.goTo(item.id) }
+            waitFor("its sheet is open") { atlas.opened.value == Opened.Item(item.id) && atlas.asked.value == null }
+            assertTrue(refused > 1)
+            assertFalse(shows("Something went wrong."))
         }
     }
 
@@ -184,9 +237,8 @@ class TrailTest {
         see("Spring planting")
         assertEquals(timeline, position())
 
-        // From the full screen, by a period's name, into its list and on into a project.
+        // From Timeline, by a period's name, into its list and on into a project.
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
-        tap("Full screen")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Spring 2027"))
         compose.onAllNodesWithText("Spring 2027").onFirst().performClick()
         see("Left to do")
@@ -195,9 +247,7 @@ class TrailTest {
         back()
         see("Left to do")
         back()
-        see("Exit full screen")
-        back()
-        see("Full screen")
+        see("Spring 2027")
         back()
         see("Today")
         assertFalse(compose.activity.onBackPressedDispatcher.hasEnabledCallbacks())
@@ -208,6 +258,7 @@ class TrailTest {
         compose.onNodeWithContentDescription("Navigation").performClick()
         tap("What changed")
         see("Added")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Show all", substring = true))
         compose.onAllNodesWithText("Show all", substring = true).onFirst().performScrollTo().performClick()
         scrollTo("Bread")
         val changed = position()

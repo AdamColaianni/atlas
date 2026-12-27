@@ -1,4 +1,4 @@
-import { Offer } from './Rows.js';
+import { Offer, finishOf } from './Rows.js';
 import { usePanelCommand, type ItemRequest } from './item-request.js';
 import { Fragment, useState, useEffect } from 'react';
 import { Link, useDetailView, useLevelChange, useNavigation, YEARLY, type ThoughtCard } from '../index.js';
@@ -42,7 +42,6 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
   const badges = (
     <>
       <span className="pill">{row.itemType && typeLabel(row.itemType)}</span>
-      <Quiet id="change-type" onClick={() => showTypes(true)}>Change type</Quiet>
       <span className="project-badge">
         {topic.data?.row.isProject && <span className="pill proj">in a project</span>}
       </span>
@@ -67,10 +66,13 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
         </Dialog>
       )}
       <Settings label="Item settings" badges={badges}>
-        <Quiet onClick={() => edit('edit')}>
-          <Icon name="pen" />
-          Edit details
-        </Quiet>
+        <div className="actions">
+          <Quiet onClick={() => edit('edit')}>
+            <Icon name="pen" />
+            Edit details
+          </Quiet>
+          <Quiet id="change-type" onClick={() => showTypes(true)}>Change type</Quiet>
+        </div>
         <div className="actions node-actions">
           <Button onClick={() => edit('move')}>Move…</Button>
           {up && <Button onClick={() => setConfirm(true)}>{up.label}</Button>}
@@ -127,40 +129,14 @@ function Options({ data, actions, edit, promoteRequested }: SectionProps & { pro
 
 function ItemDate({ data, actions }: ItemProps) {
   const action = useAction();
-  const { row, fields } = data;
+  const date = useAction();
+  const { row } = data;
   const { dated } = row;
-  const birthday = row.itemType === 'person';
-  // A date item can already be set to repeat before its first date is entered.
-  const yearly = dated?.yearly ?? row.node.fields['repeats'] === YEARLY;
-  return (
+  if (row.itemType === 'person') return dated && (
     <>
-      <dt>{birthday ? 'Birthday' : 'Date'}</dt>
-      <dd>
-        {dated ? (
-          <time dateTime={dated.stored.date}>{dated.stored.label}</time>
-        ) : (
-          <span className="note">{fields.find((field) => field.name === 'date')?.display ?? 'Set a date in Edit details'}</span>
-        )}
-        {!birthday && (
-          <>
-            <div className="access">
-              <label htmlFor="yearly">Repeats every year</label>
-              <Switch
-                id="yearly"
-                label="Repeats every year"
-                checked={yearly}
-                disabled={action.busy}
-                onClick={() => action.run(() => actions.setYearly(row.id, !yearly))}
-              />
-            </div>
-            <span className="meta occurrence" aria-live="polite">
-              {!yearly ? 'One-time date' : dated?.next && <time dateTime={dated.next.date}>Next · {dated.next.label}</time>}
-            </span>
-          </>
-        )}
-        {action.problem}
-      </dd>
-      {birthday && dated?.next && (
+      <dt>Birthday</dt>
+      <dd><time dateTime={dated.stored.date}>{dated.stored.label}</time></dd>
+      {dated.next && (
         <>
           <dt>Next</dt>
           <dd>
@@ -168,6 +144,36 @@ function ItemDate({ data, actions }: ItemProps) {
           </dd>
         </>
       )}
+    </>
+  );
+
+  // Repetition can be set before the first date. Blurring the field to click
+  // the switch can start both writes together, so each has its own busy state.
+  const yearly = dated?.yearly ?? row.node.fields['repeats'] === YEARLY;
+  return (
+    <>
+      <dt className="item-date-label"><label htmlFor="item-date">Date</label></dt>
+      <dd className="item-date">
+        <div className="access">
+          <DayInput id="item-date" date={dated?.stored.date ?? null}
+            commit={(value) => date.run(() => actions.setDate(row.id, value || null))} />
+          <label htmlFor="yearly">
+            <Switch
+              id="yearly"
+              label="Repeats every year"
+              checked={yearly}
+              disabled={action.busy}
+              onClick={() => action.run(() => actions.setYearly(row.id, !yearly))}
+            />
+            Repeats every year
+          </label>
+        </div>
+        <span className="meta occurrence" aria-live="polite">
+          {!yearly ? 'One-time date' : dated?.next && <time dateTime={dated.next.date}>Next · {dated.next.label}</time>}
+        </span>
+        {date.problem}
+        {action.problem}
+      </dd>
     </>
   );
 }
@@ -183,6 +189,8 @@ function Facts({ data, actions, edit }: SectionProps) {
     return result;
   });
   usePanelCommand('item.again', again, row.done);
+  const finish = finishOf(row, data.routine, actions, action.run);
+  usePanelCommand('item.toggleDone', () => finish?.(), !!finish);
   return (
     <dl>
       <dt>State</dt>

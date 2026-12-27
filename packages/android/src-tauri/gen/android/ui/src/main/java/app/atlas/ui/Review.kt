@@ -92,7 +92,7 @@ internal fun TypesScreen(state: TypesState, choose: (String) -> Unit, open: (Str
         }
         itemsIndexed(state.rows, key = { _, row -> row.id }) { i, row ->
             Slice(i == 0, i == state.rows.lastIndex) {
-                TaskRow(row, typeLabel = state.type != "project", checkSize = if (state.type == "project") 48.dp else target, open = { open(row.id) }, finish = { finish(row) })
+                TaskRow(row, typeLabel = state.type != "project", open = { open(row.id) }, finish = { finish(row) })
             }
         }
     }
@@ -281,7 +281,7 @@ internal fun OtherPreferences(state: SettingsState, aroundToday: (Boolean) -> Un
         PairChoice("Open timeline", "Around today", "Where I left it", !state.aroundToday) { aroundToday(!it) }
     }
     Rule()
-    Column(Modifier.padding(12.dp)) { Picker("Time zone", state.zone, state.zones, zone) }
+    Column(Modifier.padding(12.dp)) { Picker("Time zone", state.zone, state.zones, searchable = true, choose = zone) }
     state.problem?.let { Problem(it) }
 }
 

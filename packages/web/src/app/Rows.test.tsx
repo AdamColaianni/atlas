@@ -2,6 +2,7 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { made, createWorld, type World } from '../test/world.js';
+import type { Route } from '../index.js';
 import { button, capture, focus, noDialog, node, openShell, panel, press, row, settle, use } from '../test/shell.js';
 
 let world: World;
@@ -69,19 +70,178 @@ describe('the keyboard cursor is the row that has focus', () => {
     expect(router.location().selected).toBe(ids.items.hoseSplitter);
   });
 
-  it('deletes the open item from inside the panel, and nothing from outside both', async () => {
+  it.each(['Item settings', 'Collapse navigation', null])('deletes the open item with the focus on %s', async (at) => {
     const { ids } = world;
     await openShell({ world, selected: ids.items.hoseSplitter });
     await screen.findByText('Item settings');
-    focus(screen.getByLabelText('Collapse navigation'));
-    press('d');
-    press('d');
-    await settle();
-    expect((await node(world, ids.items.hoseSplitter)).isTrashed).toBe(false);
-    focus(button('Item settings'));
+    if (at === null) (active() as HTMLElement).blur();
+    else focus(at === 'Item settings' ? button(at) : screen.getByLabelText(at));
     press('d');
     press('d');
     await waitFor(async () => expect((await node(world, ids.items.hoseSplitter)).isTrashed).toBe(true));
+  });
+
+  it('act on the open item with the focus on nothing, and leave it alone from a row that has no answer', async () => {
+    const { ids } = world;
+    await openShell({ world, at: { name: 'area', areaId: ids.areas.garden }, selected: ids.items.raisedBed });
+    await screen.findByText('Item settings');
+    (active() as HTMLElement).blur();
+    press('b');
+    expect(await screen.findByRole('dialog', { name: /Before an item/ })).toBeTruthy();
+    press('Escape');
+    await noDialog();
+    // A fact cannot be marked done, and the open task is not the one with the cursor.
+    focus(row('Pruning shears are in the shed drawer'));
+    press(' ');
+    await settle();
+    expect((await node(world, ids.items.raisedBed)).status).toBe('open');
+    (active() as HTMLElement).blur();
+    press(' ');
+    await waitFor(async () => expect((await node(world, ids.items.raisedBed)).status).toBe('done'));
+    // j goes on from the open item's row, not from the top.
+    await settle();
+    (active() as HTMLElement).blur();
+    press('j');
+    const rows = Array.from(document.querySelectorAll('#view [data-cursor]'));
+    expect(rows.indexOf(active()!)).toBe(rows.indexOf(row('Build the raised bed')) + 1);
+  });
+
+  it('a and D belong to the row with the cursor, not to the open item', async () => {
+    const { ids } = world;
+    const { router } = await openShell({ world, selected: ids.items.compost });
+    await screen.findByText('Item settings');
+    focus(row('Sharpen the mower blade', 'Keeps coming back'));
+    press('a');
+    await settle();
+    expect(router.location().selected).toBe(ids.items.compost);
+    (active() as HTMLElement).blur();
+    press('a');
+    await waitFor(() => expect(router.location().selected).not.toBe(ids.items.compost));
+    cleanup();
+    await openShell({ world, selected: ids.items.hoseSplitter });
+    await screen.findByText('Item settings');
+    focus(row('Sharpen the mower blade', 'Keeps coming back'));
+    press('D', { shiftKey: true });
+    await within(region('Today')).findByText('Sharpen the mower blade');
+    expect(within(region('Today')).queryByText('Buy a hose splitter')).toBeNull();
+  });
+
+  const onDoNext = async () => (await world.facade.read('getDoNext')).entries.map((entry) => entry.node.id);
+  it.each([
+    'an area’s page', 'the tree', 'a list', 'By type', 'Search', 'What changed', 'the Timeline',
+  ])('D puts the row with the cursor on Do next and takes it off on %s, and leaves the open item alone', async (at) => {
+    const { areas, topics, lists, items } = world.ids;
+    const routes: Record<string, Route> = {
+      'an area’s page': { name: 'area', areaId: areas.garden },
+      'the tree': { name: 'tree', areaId: areas.garden, topicId: topics.toBuy },
+      'a list': { name: 'lists', listId: lists.errands },
+      'By type': { name: 'types', type: 'task' },
+      Search: { name: 'search', query: 'hose' },
+      'What changed': { name: 'changes' },
+      'the Timeline': { name: 'timeline' },
+    };
+    const before = await onDoNext();
+    await openShell({ world, at: routes[at]!, selected: items.tomatoSeeds });
+    await screen.findByText('Item settings');
+    const other = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('#view [data-cursor]')).find((one) => one.textContent.includes('Buy a hose splitter'))!;
+    focus(other());
+    press('D', { shiftKey: true });
+    await waitFor(async () => expect(await onDoNext()).toEqual([...before, items.hoseSplitter]));
+    await settle();
+    expect(active()).toBe(other());
+    press('D', { shiftKey: true });
+    await waitFor(async () => expect(await onDoNext()).toEqual(before));
+  });
+
+  it('D acts on the open item with no row focused, and does nothing from a row that cannot be on Do next', async () => {
+    const { areas, items } = world.ids;
+    const before = await onDoNext();
+    await openShell({ world, at: { name: 'area', areaId: areas.garden }, selected: items.tomatoSeeds });
+    await screen.findByText('Item settings');
+    for (const title of ['Pruning shears are in the shed drawer', 'Order compost']) {
+      focus(row(title));
+      press('D', { shiftKey: true });
+      await settle();
+      expect(await onDoNext()).toEqual(before);
+    }
+    (active() as HTMLElement).blur();
+    press('D', { shiftKey: true });
+    await waitFor(async () => expect(await onDoNext()).toEqual([...before, items.tomatoSeeds]));
+  });
+
+  it.each(['area', 'search', 'changes', 'timeline'] as const)('D says so when Do next is full, on %s', async (name) => {
+    const before = await onDoNext();
+    expect((await world.runtime.run('setSetting', { key: 'do_next_limit', value: before.length })).ok).toBe(true);
+    const at: Route = name === 'area' ? { name, areaId: world.ids.areas.garden } : name === 'search' ? { name, query: 'hose' } : { name };
+    await openShell({ world, at });
+    focus(Array.from(document.querySelectorAll<HTMLElement>('#view [data-cursor]')).find((one) => one.textContent.includes('Buy a hose splitter'))!);
+    press('D', { shiftKey: true });
+    await screen.findByText(/Do next is full\. Finish or remove one first\./);
+    expect(await onDoNext()).toEqual(before);
+  });
+
+  it.each([
+    ['a Timeline bar', { name: 'timeline' }, /^Build the raised bed · Mar/],
+    ['a Timeline deadline', { name: 'timeline' }, /Due Tue, Mar 16.*Replace the rear tire/],
+    ['a Search result', { name: 'search', query: 'raised bed' }, /Build the raised bed/],
+    ['a row of What changed', { name: 'changes' }, /Order compost/],
+  ] as const)('act on the open item from its own %s, and on nothing from another’s', async (_, at, name) => {
+    const { router } = await openShell({ world, at });
+    const own = within(document.getElementById('view')!).getAllByRole('button', { name })[0]!;
+    use(own);
+    await screen.findByText('Item settings');
+    const { selected } = router.location();
+    focus(own);
+    press('r');
+    const { title } = await node(world, selected!);
+    expect(within(await screen.findByRole('dialog')).getByDisplayValue(title)).toBeTruthy();
+    press('Escape');
+    await noDialog();
+    // j goes on from the open item, also with the focus in the panel.
+    focus(panel());
+    press('j');
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('#view [data-cursor]'));
+    const first = rows.findIndex((one) => one.dataset.i === selected);
+    expect(rows.indexOf(active() as HTMLElement)).toBe(Math.min(first + 1, rows.length - 1));
+    const other = rows.find((one) => one.dataset.i !== undefined && one.dataset.i !== selected);
+    if (other) {
+      focus(other);
+      press('d');
+      press('d');
+      await settle();
+      expect((await node(world, selected!)).isTrashed).toBe(false);
+    }
+    focus(own);
+    press('d');
+    press('d');
+    await waitFor(async () => expect((await node(world, selected!)).isTrashed).toBe(true));
+  });
+
+  it('gives the focus to the panel as it opens, so Space marks the item done and Escape closes it', async () => {
+    const { ids } = world;
+    const { router } = await openShell({ world });
+    use(row('Build the raised bed'));
+    await screen.findByText('Item settings');
+    expect(active()).toBe(panel());
+    expect(panel().getAttribute('aria-label')).toBe('Item details');
+    press(' ');
+    await waitFor(async () => expect((await node(world, ids.items.raisedBed)).status).toBe('done'));
+    expect(router.location().selected).toBe(ids.items.raisedBed);
+    focus(panel());
+    press('Escape');
+    await waitFor(() => expect(router.location().selected).toBeNull());
+  });
+
+  it('do nothing while a field is typed in', async () => {
+    const { ids } = world;
+    await openShell({ world, selected: ids.items.raisedBed });
+    await screen.findByText('Item settings');
+    focus(screen.getByLabelText('Search Atlas'));
+    for (const key of ['b', ' ', 'd', 'd']) press(key);
+    await settle();
+    expect(document.querySelector('.dlg')).toBeNull();
+    expect(await node(world, ids.items.raisedBed)).toMatchObject({ status: 'open', isTrashed: false });
   });
 
   it('opens the panel’s controls for the row with the cursor, also when that item is the one open', async () => {
@@ -97,6 +257,32 @@ describe('the keyboard cursor is the row that has focus', () => {
     press('r');
     expect(within(await screen.findByRole('dialog')).getByDisplayValue('Replace the rear tire')).toBeTruthy();
     expect(router.location().selected).toBe(ids.items.rearTire);
+  });
+});
+
+describe('Routines on Do next', () => {
+  it('lists routines below Slipped and logs one without finishing it', async () => {
+    const { id } = world.engine.run('createItem', {
+      topicId: world.ids.topics.tools, title: 'Water the beds', itemType: 'routine', fields: { rhythm: 'weekly' },
+    });
+    world.engine.run('setDeadline', { nodeId: id, deadline: '2027-03-09' });
+    await openShell({ world });
+    const routines = region('Routines');
+    expect(region('Slipped').nextElementSibling).toBe(screen.getByRole('heading', { name: 'Routines 2' }));
+    expect(within(routines).getByText('No date set')).toBeTruthy();
+    expect(within(routines).getByText('Weekly · Never done')).toBeTruthy();
+    expect(row('Water the beds', 'Overdue')).toBeTruthy();
+    use(button('Done', routines));
+    await within(routines).findByText('Weekly · Last done Wed, Mar 10');
+    expect(within(routines).getByText('Next due Wed, Mar 17')).toBeTruthy();
+    expect((await node(world, id)).status).toBe('open');
+  });
+
+  it('omits the heading and card when there are no routines', async () => {
+    world.engine.run('archiveNode', { nodeId: world.ids.items.oilChain });
+    await openShell({ world });
+    expect(screen.queryByRole('heading', { name: /Routines/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Routines' })).toBeNull();
   });
 });
 
@@ -134,7 +320,7 @@ describe('Space marks the row done', () => {
     const open = region('Window open now');
     expect(await within(open).findByLabelText('Log Oil the chain')).toBeTruthy();
     expect(within(open).getByLabelText('Finish Spring planting')).toBeTruthy();
-    focus(row('Oil the chain'));
+    focus(row('Oil the chain', 'Window open now'));
     press(' ');
     await within(open).findByText('Done today');
     expect(await node(world, ids.items.oilChain)).toMatchObject({ status: 'open' });

@@ -81,7 +81,7 @@ class MainActivity : TauriActivity() {
     link.hear = atlas.engine::hear
     link.step = timing::step
     // Before the first picture, so the field is there in it, with the words in it.
-    arrival?.reach(atlas.capture, delivery())
+    arrival?.reach(atlas.capture, delivery(), atlas::goTo)
 
     holder = EngineHolder(this)
     val screens = ComposeView(this).apply {
@@ -169,11 +169,11 @@ class MainActivity : TauriActivity() {
     if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startAgain() else Process.killProcess(Process.myPid())
   }
 
-  /** The widget or a share, while the activity is there already. Android gives it once. */
+  /** The widget, a share, or a notification, while the activity is there already. Android gives it once. */
   override fun onNewIntent(intent: Intent) {
     val arrival = intent.takeArrival()
     super.onNewIntent(intent)
-    if (::atlas.isInitialized) arrival?.reach(atlas.capture)
+    if (::atlas.isInitialized) arrival?.reach(atlas.capture, goTo = atlas::goTo)
   }
 
   /** `arrival`: what this start was for, which the next one then is for. */

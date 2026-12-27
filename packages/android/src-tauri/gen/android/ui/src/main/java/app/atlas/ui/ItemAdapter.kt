@@ -272,7 +272,10 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
         val id = node.id
         when (action) {
             NodeAction.Edit -> {
-                val fields = fieldsOf(node)
+                // The date has its own control. Still let a draft from a previous version be finished.
+                val fields = fieldsOf(node).filterNot {
+                    node.itemType == "date" && it.name == "date" && atlas.forms.of(FormKey.edit(id))?.values?.containsKey(it.label) != true
+                }
                 show(ItemOver.Edit(id, node.itemType.orEmpty().replace('_', ' '), fields, buildMap {
                     put(NAME, node.title)
                     fields.forEach { put(it.label, it.text) }
@@ -355,6 +358,9 @@ internal class Items(private val atlas: Atlas, private val issue: (String) -> Un
     fun changeType(id: String, type: String) = act(id) { run("changeItemType") { put("itemId", id); put("itemType", type) } }
 
     fun setRhythm(id: String, label: String) = act(id) { run("editNode") { put("nodeId", id); putJsonObject("fields") { put("rhythm", RHYTHMS[label] ?: label) } } }
+
+    /** A date item's own date, or none. Its yearly repeat stays as it is. */
+    fun setDate(id: String, date: LocalDate?) = act(id) { run("editNode") { put("nodeId", id); putJsonObject("fields") { put("date", date?.toString()) } } }
 
     fun setYearly(id: String, on: Boolean) = act(id) { run("editNode") { put("nodeId", id); putJsonObject("fields") { put("repeats", if (on) "yearly" else null) } } }
 
@@ -680,6 +686,7 @@ internal fun ItemSheets(items: Items) {
                     act = { items.act(shown, it) },
                     schedule = { items.schedule(shown.node, it) },
                     rhythm = { items.setRhythm(id, it) },
+                    date = { items.setDate(id, it) },
                     yearly = { items.setYearly(id, it) },
                     doneDate = { items.logDone(id, it) },
                     follow = { items.follow(it, uris::openUri) },

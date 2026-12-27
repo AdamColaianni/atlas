@@ -1,6 +1,5 @@
 package app.atlas.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -27,11 +26,14 @@ data class Month(
         flags.filterNot { it.deadline && it.id in scheduled }
     }
     val size get() = periods.size + marks.size + work.size
+
+    // The toggle sits after the last visible entry, even while expanded.
+    fun displayCount(all: Boolean) = if (size <= SECTION_LIMIT) size else 1 + if (all) size else SECTION_LIMIT
 }
 data class AreaPlan(val area: EntryLine, val rows: List<Row>)
 data class TimelineState(
     val today: String, val overdue: List<Row>, val slipped: List<Row>, val months: List<Month>,
-    val finished: List<Row>, val historyLabel: String, val full: Boolean = false, val historyOpen: Boolean = false,
+    val finished: List<Row>, val historyLabel: String, val historyOpen: Boolean = false,
     val past: List<Month> = emptyList(), val earlier: String? = null,
     val areas: List<AreaPlan> = emptyList(), val areaRange: String = "", val unscheduled: String = "",
 )
@@ -39,27 +41,20 @@ data class PeriodsState(val groups: Map<String, List<PeriodLine>>)
 
 @Composable
 internal fun TimelineScreen(
-    state: TimelineState, full: (Boolean) -> Unit, manage: () -> Unit, period: (String) -> Unit,
+    state: TimelineState, manage: () -> Unit, period: (String) -> Unit,
     open: (String) -> Unit, finish: (Row) -> Unit,
     scroll: LazyListState = rememberLazyListState(),
     showing: MutableState<Boolean> = remember { mutableStateOf(state.historyOpen) },
     byArea: Boolean = false, chooseArea: (Boolean) -> Unit = {}, areaScroll: LazyListState = rememberLazyListState(),
     earlier: () -> Unit = {}, today: () -> Unit = {}, pan: (Int) -> Unit = {},
+    sections: MutableState<Set<String>> = remember { mutableStateOf(emptySet()) },
 ) {
-    BackHandler(state.full) { full(false) }
     var history by showing
     Column(Modifier.fillMaxSize().padding(horizontal = gutter)) {
-        @Composable fun heading() {
-            Line(Modifier.fillMaxWidth().padding(top = if (state.full) 2.dp else 14.dp)) {
-                Title("Timeline", modifier = Modifier.weight(1f))
-                Link(if (state.full) "Exit full screen" else "Full screen", if (state.full) Mark.Shrink else Mark.Expand) { full(!state.full) }
-            }
-        }
-        if (state.full) heading()
         var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
         LazyColumn(Modifier.weight(1f), state = if (byArea) areaScroll else scroll, contentPadding = PaddingValues(bottom = pageTail)) {
             item("tools") {
-                if (!state.full) heading()
+                Title("Timeline", modifier = Modifier.padding(top = 14.dp))
                 Line(Modifier.padding(vertical = 8.dp)) {
                     Words(state.today, 13, colors.mute, modifier = Modifier.weight(1f))
                     Link("Manage periods", Mark.Settings, click = manage)
@@ -99,16 +94,18 @@ internal fun TimelineScreen(
                     }
                     if (shown) itemsIndexed(rows, key = { _, row -> "area-row-${row.id}" }) { i, row ->
                         Slice(false, i == rows.lastIndex) {
-                            TaskRow(row, checkSize = 48.dp, open = { open(row.id) }, finish = { finish(row) })
+                            TaskRow(row, open = { open(row.id) }, finish = { finish(row) })
                         }
                     }
                 }
                 return@LazyColumn
             }
             fun section(month: Month, warning: Boolean = false, prefix: String = "") {
-                val parts = month.size
+                val name = prefix + month.name
+                val all = name in sections.value
+                val parts = month.displayCount(all)
                 if (parts == 0) return
-                stickyHeader(key = "heading-$prefix${month.name}") {
+                stickyHeader(key = "heading-$name") {
                     val dot = if (warning) colors.warn else colors.acc
                     val edge = colors.edge
                     Words(month.name, 19, if (warning) colors.warn else colors.ink, 660,
@@ -118,7 +115,8 @@ internal fun TimelineScreen(
                             drawCircle(dot, 5.5.dp.toPx(), Offset(x, size.height / 2))
                         }.padding(start = 17.dp, top = 14.dp, bottom = 14.dp))
                 }
-                items(parts, key = { "$prefix${month.name}-$it" }) { i ->
+                val toggle = if (month.size > SECTION_LIMIT) parts - 1 else -1
+                items(parts, key = { if (it == toggle) "$name/toggle/$it" else "$name-$it" }) { i ->
                     val edge = colors.edge
                     Column(Modifier.drawBehind {
                         val x = 3.dp.toPx()
@@ -127,6 +125,13 @@ internal fun TimelineScreen(
                         Slice(i == 0, i == parts - 1) {
                             val flagIndex = i - month.periods.size
                             when {
+                                i == toggle -> SectionToggle(month.size, all) {
+                                    if (all) {
+                                        val start = state.indexOf(TimelinePlace(name, 0, 0), history, sections.value)?.first
+                                        if (start != null && scroll.firstVisibleItemIndex > start) scroll.requestScrollToItem(start)
+                                    }
+                                    sections.value = if (all) sections.value - name else sections.value + name
+                                }
                                 i < month.periods.size -> {
                                     val p = month.periods[i]
                                     Column(Modifier.fillMaxWidth().background(colors.tint).clickable { period(p.id) }.padding(12.dp)) {
@@ -138,7 +143,7 @@ internal fun TimelineScreen(
                                     val flag = month.marks[flagIndex]
                                     val row = flag.task
                                     if (row != null) {
-                                        TaskRow(row, dueDate = flag.date.substringAfter(", ").substringBefore(","), checkSize = 48.dp,
+                                        TaskRow(row, dueDate = flag.date.substringAfter(", ").substringBefore(","),
                                             open = { open(row.id) }, finish = { finish(row) })
                                     } else Line(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.soft)
                                         .clickable { open(flag.id) }.padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -157,7 +162,7 @@ internal fun TimelineScreen(
                                 else -> {
                                     val row = month.work[flagIndex - month.marks.size]
                                     val due = month.deadlines[row.id]?.date?.substringAfter(", ")?.substringBefore(",")
-                                    TaskRow(row, dueDate = due, checkSize = if (prefix.isEmpty()) target else 48.dp, open = { open(row.id) }, finish = { finish(row) })
+                                    TaskRow(row, dueDate = due, open = { open(row.id) }, finish = { finish(row) })
                                 }
                             }
                         }

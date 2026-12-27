@@ -77,6 +77,8 @@ describe('the shortcut table', () => {
       ['item.promote', '>'],
       ['item.demote', '<'],
       ['fold.toggle', 'z a'],
+      ['timeline.fullScreen', 'f'],
+      ['timeline.fullScreen', 'F'],
       ['item.toggleDone', 'Space'],
       ['item.schedule', 's'],
       ['item.before', 'b'],

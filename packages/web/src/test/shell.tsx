@@ -54,10 +54,12 @@ export const button = (label: string, within_: HTMLElement = document.body) => w
 export const panel = () => document.getElementById('detail')!;
 export const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 export const settle = (ms = 40) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-export async function capture(text: string) {
+/** `arrow`: opened with the arrow button beside the field, not with Enter in it. */
+export async function capture(text: string, arrow = false) {
   type('Capture a thought', text);
   focus(screen.getByLabelText('Capture a thought'));
-  fireEvent.submit(screen.getByLabelText('Capture a thought').closest('form')!);
+  if (arrow) use(screen.getByLabelText('Review thought'));
+  else fireEvent.submit(screen.getByLabelText('Capture a thought').closest('form')!);
   const dialog = await screen.findByRole('dialog');
   await waitFor(() => {
     if (/Looking for matches|Loading/.test(dialog.textContent)) throw Error('Still matching.');

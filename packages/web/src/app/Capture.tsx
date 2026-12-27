@@ -239,7 +239,7 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
                   </span>
                 ) : (
                   <Button id={'put-in-' + row.id} className="pri" disabled={!data.canAnswer || data.matching || !destination.available}
-                    onClick={() => { setOffered(null); choose(destination.choice); }}>
+                    onClick={() => { setOffered(null); void actions.putIn(row.id); }}>
                     {destination.label}
                   </Button>
                 )}
@@ -333,7 +333,11 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
           actions={actions}
           parent={creating === 'topic' ? (area ?? undefined) : undefined}
           close={() => setCreating(null)}
-          created={(id) => choose(creating === 'area' ? { areaId: id, itemType: choice.itemType } : { ...choice, areaId: area?.id, topicId: id })}
+          created={(id) => {
+            choose(creating === 'area' ? { areaId: id, itemType: choice.itemType } : { ...choice, areaId: area?.id, topicId: id });
+            // A new topic is made for the thought, so it goes there. A new area still needs its topic.
+            if (creating === 'topic') void actions.placeNew({ kind: 'item', topicId: id, itemType: choice.itemType ?? 'task' });
+          }}
         />
       )}
     </>

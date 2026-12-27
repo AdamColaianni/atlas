@@ -18,7 +18,7 @@ export interface RoutineStates {
 type Routine = Pick<NodeView, 'id' | 'itemType' | 'lastDoneAt'>;
 
 /** From the node itself: core puts a routine's last-done date on it (`NodeView.lastDoneAt`), so nothing is read here. */
-function routineState(node: Routine, context: RowContext): RoutineState {
+export function routineState(node: Routine, context: RowContext): RoutineState {
   const lastDone = node.lastDoneAt === null ? null : context.format.instant(node.lastDoneAt);
   return { lastDone, doneToday: lastDone?.day.date === context.format.today };
 }

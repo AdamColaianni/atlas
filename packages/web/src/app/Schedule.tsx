@@ -55,7 +55,7 @@ export function DayInput({
         const field = e.currentTarget;
         if (e.key === 'Enter') {
           e.preventDefault();
-          if (!e.repeat && field.validity.valid) save(field, true);
+          if (!e.repeat) save(field, true);
         } else if (e.key === 'Escape' && (draft !== saved || field.validity.badInput)) {
           e.preventDefault();
           restore(field);
@@ -132,7 +132,7 @@ export function Schedule({
   const ref = useRef<HTMLDivElement>(null);
   const [relative, show] = useState(false);
   const available = !!form.relative.anchors;
-  useCommandWithin(ref, 'item.before', () => show(true), available && row.kind !== 'item');
+  useCommandWithin(ref, 'item.before', () => show(true), available && row.kind !== 'item', id);
   usePanelCommand('item.before', () => show(true), available && row.kind === 'item');
   const focus = () => ref.current?.querySelector<HTMLButtonElement>('[data-win]')?.focus();
   usePanelCommand('item.schedule', focus, row.kind === 'item');

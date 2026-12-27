@@ -22,34 +22,27 @@ const run: World['runtime']['run'] = async (...call) => {
   return outcome;
 };
 
-it('marks a finished deadline as Reopen and restores its empty box only after reopening', async () => {
-  const id = world.ids.items.rearTire;
-  await openShell({ world, at: { name: 'timeline' } });
-  const box = () => document.getElementById('finish-due-' + id)!;
-  const empty = box().innerHTML;
-  fireEvent.click(box());
-  await waitFor(() => expect(box().getAttribute('aria-label')).toBe('Reopen Replace the rear tire'));
-  expect(box().innerHTML).not.toBe(empty);
-  fireEvent.click(box());
-  await waitFor(() => expect(box().getAttribute('aria-label')).toBe('Finish Replace the rear tire'));
-  expect(box().innerHTML).toBe(empty);
+it('opens a deadline without finishing its task', async () => {
+  const { router } = await openShell({ world, at: { name: 'timeline' } });
+  const bike = within(screen.getByRole('group', { name: 'Bike' }));
+  expect(bike.queryByRole('button', { name: /^Finish / })).toBeNull();
+  fireEvent.click(bike.getByRole('button', { name: /Due Tue, Mar 16.*Replace the rear tire/ }));
+  expect(router.location().selected).toBe(world.ids.items.rearTire);
+  await screen.findByText('Item settings');
 });
 
-it('expands a period in place and finishes each task without leaving the chart', async () => {
-  const { items, periods } = world.ids;
+it('opens the area from a grouped period bar', async () => {
+  const { areas, items, periods } = world.ids;
   for (const nodeId of [items.rearTire, items.frontWheel])
     await run('setWindow', { nodeId, window: { kind: 'period', periodId: periods.spring } });
   const { router } = await openShell({ world, at: { name: 'timeline' } });
   const bike = within(screen.getByRole('group', { name: 'Bike' }));
-  fireEvent.click(bike.getByRole('button', { name: /items · Spring 2027/ }));
-  for (const id of [items.rearTire, items.frontWheel]) {
-    const box = () => document.getElementById('finish-bar-' + id);
-    fireEvent.click(box()!);
-    await waitFor(() => expect(box()).toBeNull());
-    expect((await world.facade.read('getNode', { nodeId: id })).node.status).toBe('done');
-  }
-  expect(router.location().route.name).toBe('timeline');
+  const group = bike.getByRole('button', { name: /items · Spring 2027/ });
+  expect(group.hasAttribute('aria-expanded')).toBe(false);
+  fireEvent.click(group);
+  expect(router.location().route).toEqual({ name: 'area', areaId: areas.bike });
   expect(router.location().selected).toBeNull();
+  await screen.findByText('Area settings');
 });
 
 it('leaves the chart the whole space when neither list has entries', async () => {

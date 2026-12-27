@@ -19,6 +19,13 @@ export function checkRepeats(fields: JsonObject | undefined): void {
   throw new RuleError('invalid_input', `fields.repeats is "${YEARLY}", or is left out for a date that does not repeat.`, { key: 'repeats' });
 }
 
+/** Refuses a date item's `fields.date` that is no real day. Null deletes the key in an edit. */
+export function checkDate(fields: JsonObject | undefined): void {
+  const date = fields?.['date'];
+  if (date === undefined || date === null || (typeof date === 'string' && isDateString(date))) return;
+  throw new RuleError('invalid_input', 'fields.date is a day that exists, as YYYY-MM-DD, or is left out for no date.', { key: 'date' });
+}
+
 /** The stored date of a date item, or a person's birthday, and whether it repeats. Null for anything without a valid one. */
 export function storedDateOf(node: Pick<Node, 'itemType' | 'fields'>): Omit<Dated, 'next'> | null {
   if (node.itemType !== 'date' && node.itemType !== 'person') return null;

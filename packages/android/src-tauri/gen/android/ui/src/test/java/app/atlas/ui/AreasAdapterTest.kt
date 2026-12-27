@@ -69,7 +69,7 @@ class AreasAdapterTest {
     }
 
     @Test
-    fun `a new place keeps its name when refused, is made once, and is chosen in capture with the draft kept`() = app {
+    fun `a new area keeps the draft and a new topic places it once after a refusal and retry`() = app {
         val capture = atlas.capture
         capture.begin()
         capture.type("sharpen the good chisel")
@@ -98,9 +98,11 @@ class AreasAdapterTest {
         assertEquals(AREA_STARTERS["asset"], whole(area.id).topics.map { it.topic.title })
         areas.createFor(area)
         areas.create(NewNode("Hand tools", area.id, null, false))
-        until("the topic is chosen in capture") { capture.place.value.topic?.title == "Hand tools" }
-        assertEquals(true, capture.state.value.open)
-        assertEquals("sharpen the good chisel", capture.state.value.draft)
+        until("the thought is placed") { areas.draft == null && !capture.state.value.open }
+        assertEquals("", capture.state.value.draft)
+        val item = whole(area.id).topics.single { it.topic.title == "Hand tools" }.items.single().node
+        assertEquals("sharpen the good chisel", item.title)
+        assertEquals("task", item.itemType)
         assertNull(areas.place.value.page)
 
         // What the sheet says each kind starts with is what core makes.

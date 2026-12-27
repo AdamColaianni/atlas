@@ -174,10 +174,11 @@ it('uses the highlighted match for Same and adds Add to notes to notes', async (
   expect(detail.thoughts.map((t) => t.resolution)).toContain('part');
 });
 
-it('can create a named area and topic without losing the thought, then place with Shift+Enter', async () => {
+it('can create a named area without losing the thought, and places it in a topic made for it', async () => {
   await show();
   const dialog = await capture('Sketch oak trees');
   const [area, topic, type] = dialog.getAllByRole<HTMLSelectElement>('combobox');
+  fireEvent.change(type!, { target: { value: 'idea' } });
   for (const [selector, kind, name] of [
     [area, 'area', 'Art'],
     [topic, 'topic', 'Sketches'],
@@ -186,10 +187,8 @@ it('can create a named area and topic without losing the thought, then place wit
     const form = within(screen.getByRole('dialog', { name: 'New ' + kind }));
     fireEvent.change(form.getByLabelText('Name'), { target: { value: name } });
     fireEvent.click(form.getByText('Create ' + kind));
-    await waitFor(() => expect(selector?.selectedOptions[0]?.textContent).toBe(name));
+    if (kind === 'area') await waitFor(() => expect(selector?.selectedOptions[0]?.textContent).toBe(name));
   }
-  fireEvent.change(type!, { target: { value: 'idea' } });
-  fireEvent.keyDown(document, { key: 'Enter', shiftKey: true });
   await closed();
   const items = await world.facade.read('listByType', { itemType: 'idea' });
   expect(items.some((row) => row.title === 'Sketch oak trees' && row.topicTitle === 'Sketches' && row.areaTitle === 'Art')).toBe(true);

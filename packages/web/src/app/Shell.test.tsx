@@ -123,6 +123,11 @@ describe('on a phone', () => {
     await within(sheet).findByText('Item settings');
     expect(sheet.contains(document.activeElement)).toBe(true);
     expect([inert('#view'), inert('.top'), inert('.dock'), inert('#detail'), inert('.shade')]).toEqual([true, true, true, false, false]);
+    // Shift+Tab from the sheet itself, which has the focus first, stays inside.
+    expect(document.activeElement).toBe(sheet);
+    press('Tab', { shiftKey: true });
+    expect(document.activeElement).not.toBe(sheet);
+    expect(sheet.contains(document.activeElement)).toBe(true);
     // A dialog over the sheet makes the sheet inert too, and hands it back.
     fireEvent.click(within(sheet).getByText('Add link'));
     await screen.findByRole('dialog', { name: 'Add link' });

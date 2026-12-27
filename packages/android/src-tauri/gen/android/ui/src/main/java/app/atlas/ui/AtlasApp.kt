@@ -9,6 +9,7 @@ import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
@@ -21,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
@@ -49,7 +51,7 @@ private class Phone(private val atlas: Atlas, reading: CoroutineScope) {
         atlas.offers.change = ::change
     }
 
-    private fun tell(problem: String) {
+    fun tell(problem: String) {
         issue = problem
     }
 
@@ -137,7 +139,6 @@ private class Phone(private val atlas: Atlas, reading: CoroutineScope) {
      * One that is at work, or that comes back with a refusal, stays, and so does the device token's, which is kept nowhere.
      */
     fun uncoverField() {
-        planning.full = false
         query = null
         items.closeOver()
         items.close()
@@ -254,7 +255,7 @@ private fun FieldAsked(capture: Capture, phone: Phone, field: FocusRequester, dr
     val keyboard = LocalSoftwareKeyboardController.current
     val up by rememberUpdatedState(WindowInsets.ime.getBottom(LocalDensity.current) > 0)
     // Android shows a keyboard only to the window that has the focus, which a sheet has while it is open.
-    val ready = LocalWindowInfo.current.isWindowFocused && !reviewing && !phone.planning.full && phone.query == null && drawer.isClosed
+    val ready = LocalWindowInfo.current.isWindowFocused && !reviewing && phone.query == null && drawer.isClosed
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
         // Coming back, the app may hear only now that its last keyboard is gone, which takes the focus away (`Frame`).
@@ -265,6 +266,28 @@ private fun FieldAsked(capture: Capture, phone: Phone, field: FocusRequester, dr
             if (up) break
         }
         capture.fieldReady()
+    }
+}
+
+/** A tapped notification asks for a thing: the page of its area, at its topic, with its sheet over it. Back leads to where the user was. */
+@Composable
+private fun ThingAsked(atlas: Atlas, phone: Phone, drawer: DrawerState) {
+    val id = atlas.asked.collectAsStateWithLifecycle().value ?: return
+    LaunchedEffect(id) {
+        val read = atlas.reads.watch(ItemQueries.seen(id)).first { it.data != null || it.error != null && it.error.code !in PASSING }
+        // What lies over the page goes as when it is swiped away. What is typed is kept.
+        atlas.capture.close()
+        phone.uncoverField()
+        drawer.snapTo(DrawerValue.Closed)
+        val seen = read.data?.values?.firstOrNull()
+        val node = seen?.node
+        if (seen?.trashed == true) phone.tell("It is in the Trash.")
+        else if (node == null) phone.tell(read.error?.message ?: "It isn’t here any more. It may have been deleted.")
+        else {
+            phone.visit(node.areaId, node.topicId)
+            if (node.kind == "item") atlas.show(Opened.Item(node.id))
+        }
+        atlas.asked.compareAndSet(id, null)
     }
 }
 
@@ -290,6 +313,7 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
     val areaCards by phone.areas.cards.collectAsStateWithLifecycle()
     val undo by atlas.undoable.collectAsStateWithLifecycle()
     val nextScroll = rememberLazyListState()
+    val nextSections = rememberSaveable { mutableStateOf(setOf<String>()) }
     val timelineScroll = rememberLazyListState()
     val inboxScroll = rememberLazyListState()
     LaunchedEffect(cap.open) {
@@ -318,11 +342,10 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
     val events = FrameActions(go, capture::type, capture::begin, { phone.query = it }, { phone.notice = null; atlas.undo() }, { phone.issue = null })
     val finish = { row: Row -> phone.task(row, TaskAction.Finish) }
     val field = remember { FocusRequester() }
-    if (planning.full) FullTimeline(planning, timelineScroll, frame, events, finish, visit)
-    else Frame(frame, events, menuAreas = { close -> AreasInMenu(areas) { phone.choose(it); close() } }, field, drawer) {
+    Frame(frame, events, menuAreas = { close -> AreasInMenu(areas) { phone.choose(it); close() } }, field, drawer) {
         Stations(phone.trail, page, query) { page, query -> if (query != null) SearchDestination(atlas, phone.review, query, visit)
         else when (page) {
-            Destination.Next -> DoNextPage(planning, atlas, next, nextScroll, phone::task, visit)
+            Destination.Next -> DoNextPage(planning, atlas, next, nextScroll, nextSections, phone::task, visit)
             Destination.Timeline -> TimelinePages(planning, timelineScroll, finish, visit)
             Destination.Changed -> ChangesDestination(atlas, phone.review, visit)
             Destination.Inbox -> {
@@ -351,6 +374,7 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
     val focus = LocalFocusManager.current
     LaunchedEffect(phone.trail.returns) { if (phone.trail.returns > 0) focus.clearFocus() }
     FieldAsked(capture, phone, field, drawer, cap.open)
+    ThingAsked(atlas, phone, drawer)
     phone.reschedule?.takeUnless { phone.items.over is ItemOver.NewPeriod }?.let { node ->
         val busy = node.id in phone.pending
         val rows by atlas.rows.collectAsStateWithLifecycle()
@@ -384,7 +408,7 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
                     Answer.Related -> capture.related(row)
                     Answer.Again -> capture.again(row)
                 }
-            }, capture::doAgain,
+            }, capture::doAgain, capture::putIn,
             createArea = { phone.areas.createFor(null) }, createTopic = phone.areas::createFor))
     }
     AreasSheets(areas)

@@ -11,7 +11,7 @@ import { providers, renderView, type RenderedView } from '../test/render.js';
 import { createFlakyWorld, createWorld, made, type World } from '../test/world.js';
 import { serveFacade } from '@atlas/sync';
 import { CAPTURE_DRAFT } from '../data/capture-draft.js';
-import { destinationOf, useCaptureState, type CaptureActions, type CaptureData } from './capture.js';
+import { choosePlace, destinationOf, topicFor, useCaptureState, type CaptureActions, type CaptureData } from './capture.js';
 import { entriesStillThere, listFormKey } from './lists.js';
 import { usePeriodActions } from './periods.js';
 import { useSettingsView } from './settings.js';
@@ -444,19 +444,103 @@ describe('"Open the new item after placing a thought"', () => {
 });
 
 describe('a thought that names an area or a topic', () => {
-  it('is offered that place, and picking it stores nothing', async () => {
-    const { ids } = world;
+  const offered = async (text: string, nodeId: string) => {
     const view = await capture(world.runtime);
-    await view.act((actions) => actions.begin('maintenance'));
-    await view.until((data) => !data.matching && data.placesRead.status === 'ready' && data.matches.some((match) => match.row.id === ids.topics.maintenance));
+    await view.act((actions) => actions.begin(text));
+    await view.until((data) => !data.matching && data.placesRead.status === 'ready' && data.matches.some((match) => match.row.id === nodeId));
+    const match = view.data.matches.find((one) => one.row.id === nodeId)!;
+    return { view, match };
+  };
+
+  it('is put in that topic at once, as a task, and leaves the field empty', async () => {
+    const { ids } = world;
+    const { view, match } = await offered('maintenance', ids.topics.maintenance);
     expect(view.data.hasDestinations).toBe(true);
-    const match = view.data.matches.find((one) => one.row.id === ids.topics.maintenance)!;
-    const offered = destinationOf(view.data, match)!;
-    expect(offered).toEqual({ label: 'Put in this topic', choice: { areaId: ids.areas.bike, topicId: ids.topics.maintenance }, picked: false, available: true });
+    expect(destinationOf(view.data, match)).toEqual({ label: 'Put in this topic', picked: false, available: true });
+    const outcome = await view.act((actions) => actions.putIn(ids.topics.maintenance));
+    const node = outcome?.ok === true && outcome.value !== null && 'node' in outcome.value ? outcome.value.node : null;
+    expect(node).toMatchObject({ kind: 'item', title: 'maintenance', itemType: 'task', topicId: ids.topics.maintenance });
+    expect(view.data).toMatchObject({ open: false, draft: '', placed: { message: 'Placed in Bike › Maintenance.', openId: node?.id } });
+    // Escape, and capture opened again, bring nothing back.
+    await view.act((actions) => actions.cancel());
+    await view.act((actions) => actions.begin());
+    expect(view.data).toMatchObject({ open: true, draft: '', text: '' });
+    expect(stored.has(`atlas.${CAPTURE_DRAFT}`)).toBe(false);
+    expect(await inbox()).not.toContain('maintenance');
+  });
+
+  it('is put in that area, in the topic for things to do, or in one for the type picked', async () => {
+    const { runtime } = world;
+    const area = made(await runtime.run('createArea', { title: 'Orchard', areaKind: 'role', starterTopics: true }));
+    const { view } = await offered('orchard', area.id);
+    await view.act((actions) => actions.putIn(area.id));
+    expect(view.data).toMatchObject({ open: false, draft: '', placed: { message: 'Placed in Orchard › To-dos.' } });
+    await view.act((actions) => actions.begin('orchard'));
+    await view.until((data) => !data.matching && data.matches.some((match) => match.row.id === area.id));
+    await view.act((actions) => actions.choose({ itemType: 'idea' }));
+    await view.act((actions) => actions.putIn(area.id));
+    expect(view.data.placed?.message).toBe('Placed in Orchard › Ideas.');
+  });
+
+  it('gets the type picked, else the topic’s own, else task', async () => {
+    const { runtime } = world;
+    const area = made(await runtime.run('createArea', { title: 'Orchard', areaKind: 'work' }));
+    const plans = made(await runtime.run('createTopic', { areaId: area.id, title: 'Grafting plans', defaultType: 'idea' }));
+    const typeOf = async (text: string, nodeId: string, itemType?: 'fact') => {
+      const { view } = await offered(text, nodeId);
+      if (itemType) await view.act((actions) => actions.choose({ itemType }));
+      const outcome = await view.act((actions) => actions.putIn(nodeId));
+      return outcome?.ok === true && outcome.value !== null && 'node' in outcome.value ? outcome.value.node.itemType : null;
+    };
+    expect(await typeOf('grafting plans', plans.id)).toBe('idea');
+    expect(await typeOf('grafting plans', plans.id, 'fact')).toBe('fact');
+    // The area's only topic holds ideas.
+    expect(await typeOf('orchard', area.id)).toBe('idea');
+    expect(await typeOf('orchard', area.id, 'fact')).toBe('fact');
+  });
+
+  it('never goes to a topic of the area that is a finished project, archived, or in the trash', async () => {
+    const { runtime } = world;
+    const area = made(await runtime.run('createArea', { title: 'Orchard', areaKind: 'work' }));
+    const topic = async (title: string, isProject = false) => made(await runtime.run('createTopic', { areaId: area.id, title, isProject })).id;
+    await runtime.run('markDone', { nodeId: await topic('Old fence', true) });
+    await runtime.run('archiveNode', { nodeId: await topic('Old notes') });
+    await runtime.run('trashNode', { nodeId: await topic('To-dos') });
+    const { view, match } = await offered('orchard', area.id);
     const before = await events();
-    await view.act((actions) => actions.choose(offered.choice));
-    expect(destinationOf(view.data, match)?.picked).toBe(true);
+    await view.act((actions) => actions.putIn(area.id));
+    // None is left: nothing is stored, and no topic is suggested in the fields.
     expect(await events()).toBe(before);
-    expect(made(await world.runtime.run('renameNode', { nodeId: ids.topics.maintenance, title: 'Upkeep' })).repeatCount).toBe(0);
+    expect(view.data).toMatchObject({ open: true, busy: false, draft: 'orchard' });
+    expect(destinationOf(view.data, match)).toMatchObject({ picked: true });
+    expect(choosePlace(view.data, view.data.choice)).toMatchObject({ area: { id: area.id }, topic: null });
+    await topic('New fence', true);
+    await view.act((actions) => actions.putIn(area.id));
+    expect(view.data.placed?.message).toBe('Placed in Orchard › New fence.');
+  });
+
+  it('stores nothing for an area with no topics, and picks it so that one can be made', async () => {
+    const area = made(await world.runtime.run('createArea', { title: 'Orchard', areaKind: 'work' }));
+    const { view, match } = await offered('orchard', area.id);
+    const before = await events();
+    await view.act((actions) => actions.putIn(area.id));
+    expect(await events()).toBe(before);
+    expect(view.data).toMatchObject({ open: true, busy: false, draft: 'orchard', choice: { areaId: area.id } });
+    expect(destinationOf(view.data, match)).toMatchObject({ picked: true });
+  });
+
+  it('keeps the words when it is closed with nothing done', async () => {
+    const { view } = await offered('maintenance', world.ids.topics.maintenance);
+    await view.act((actions) => actions.cancel());
+    expect(view.data).toMatchObject({ open: false, draft: 'maintenance' });
+    expect((await capture(reopened())).data.draft).toBe('maintenance');
+  });
+
+  it('goes to a topic of its type before a project, and to the first topic when none is of it', () => {
+    const topic = (title: string, defaultType: 'task' | 'fact' | null, isProject = false) => ({ id: title, title, isProject, defaultType });
+    expect(topicFor([topic('Move', 'task', true), topic('Facts', 'fact'), topic('Loose', null), topic('To-dos', 'task')], 'task')?.title).toBe('To-dos');
+    expect(topicFor([topic('Move', 'task', true), topic('Facts', 'fact'), topic('Loose', null)], 'task')?.title).toBe('Loose');
+    expect(topicFor([topic('Facts', 'fact'), topic('Move', 'task', true)], 'task')?.title).toBe('Facts');
+    expect(topicFor([], 'task')).toBeNull();
   });
 });

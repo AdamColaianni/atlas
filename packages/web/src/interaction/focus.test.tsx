@@ -91,6 +91,23 @@ describe('overlays and focus', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('Escape with nothing to close takes the focus from whatever has it', async () => {
+    render(
+      <InteractionProvider>
+        <Page />
+      </InteractionProvider>,
+    );
+    for (const element of [screen.getByLabelText('page field'), screen.getByText('Open')]) {
+      element.focus();
+      key('Escape', { isComposing: true });
+      await Promise.resolve();
+      expect(document.activeElement).toBe(element);
+      key('Escape');
+      await Promise.resolve();
+      expect(document.activeElement).toBe(document.body);
+    }
+  });
+
   it('fires no shortcut while typing in a field, and runs it from the page', () => {
     render(
       <InteractionProvider>

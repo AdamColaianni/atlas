@@ -1,9 +1,9 @@
-import { useChangesWeek, useWhatChangedView, type ChangesSection } from '../index.js';
+import { useChangesWeek, useNodeActions, useWhatChangedView, type ChangesSection } from '../index.js';
 import { Button, Card, IconButton, RowMarks, Empty } from '../ui/controls.js';
 import { usePaging } from './paging.js';
 import { Icon } from '../ui/icons.js';
 import { Batch } from './History.js';
-import { useRowKeys, useVisit } from './Rows.js';
+import { useDoNextKey, useRowKeys, useVisit } from './Rows.js';
 export default function Changes() {
   const week = useChangesWeek(),
     view = useWhatChangedView({ range: week.range ?? undefined }),
@@ -11,6 +11,7 @@ export default function Changes() {
     { more, status } = usePaging(view, 'changes'),
     visit = useVisit();
   useRowKeys();
+  const problem = useDoNextKey(data ? [...data.added, ...data.finished, ...data.slipped].map((entry) => entry.row) : [], useNodeActions());
   function loadMore(section: ChangesSection) {
     return data?.hasMore[section] && more('changes-more-' + section, 'Show more', () => view.actions.loadMore(section));
   }
@@ -26,7 +27,7 @@ export default function Changes() {
         </h2>
         <Card label={label}>
           {rows.map((entry) => (
-            <button className="entry lineup" data-cursor="" key={entry.row.id} onClick={() => visit(entry.row)}>
+            <button className="entry lineup" data-cursor="" data-i={entry.row.id} key={entry.row.id} onClick={() => visit(entry.row)}>
               <span>
                 <RowMarks row={entry.row} />
                 {entry.row.title}
@@ -54,6 +55,7 @@ export default function Changes() {
       </div>
       {week.canGoLater && <Button onClick={week.thisWeek}>This week</Button>}
       {status}
+      {problem}
       {data && (
         <div className="pages">
           <div>

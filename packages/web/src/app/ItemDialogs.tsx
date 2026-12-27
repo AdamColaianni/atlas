@@ -311,7 +311,7 @@ function EditDetails({ data, actions, close }: Props) {
   const { row } = data;
   // What it opened with. The fields keep showing this, and only what was changed from it is saved.
   const [editable] = useState(data.editable);
-  const inputs = editable.fields.map((f) => {
+  const inputs = editable.fields.filter((f) => row.itemType !== 'date' || f.name !== 'date').map((f) => {
     const props = { id: 'field-' + row.id + '-' + f.name, name: 'field-' + f.name, className: 'control', defaultValue: f.text };
     return f.name === 'rhythm' ? (
       <label key={f.name}>

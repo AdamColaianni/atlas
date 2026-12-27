@@ -30,7 +30,7 @@ class Query<T>(val name: String, val input: JsonObject?, val answer: KSerializer
 data class ReadState<out T>(val data: T? = null, val error: EngineError? = null)
 
 /** Failures that may pass by themselves: the read is tried again while someone watches. */
-private val PASSING = setOf("timeout", "connection_lost", "internal")
+internal val PASSING = setOf("timeout", "connection_lost", "internal")
 private const val IDLE_KEPT = 50
 
 private val SLOW = setOf("findMatches", "findInboxMatches", "findScrubTargets", "search", "searchPage", "getWarnings")

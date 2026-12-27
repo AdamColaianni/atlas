@@ -13,6 +13,7 @@ import {
   LEVEL_FIELDS,
   RHYTHM_LABELS,
   beforeLabel,
+  canGoOnDoNext,
   historyOf,
   privacyOf,
   rowOf,
@@ -428,6 +429,8 @@ export interface DetailActions extends NodeActions {
   unlink(linkId: string): Promise<ActionResult>;
   /** Sets a routine's rhythm. */
   setRhythm(itemId: string, rhythm: Rhythm): Promise<RunOutcome<'editNode'>>;
+  /** Sets a date item's own date, `YYYY-MM-DD`, or clears it with null. Its yearly repeat stays as it is. */
+  setDate(itemId: string, date: string | null): Promise<RunOutcome<'editNode'>>;
   /** Has a date item come round every year (`row.dated.yearly`), or only on its one date. */
   setYearly(itemId: string, yearly: boolean): Promise<RunOutcome<'editNode'>>;
   /**
@@ -550,6 +553,7 @@ export function useDetailView(nodeId: string | null): DetailView {
         );
       },
       setRhythm: (itemId, rhythm) => run('editNode', { nodeId: itemId, fields: { rhythm } }),
+      setDate: (itemId, date) => run('editNode', { nodeId: itemId, fields: { date } }),
       setYearly: (itemId, yearly) => run('editNode', { nodeId: itemId, fields: { repeats: yearly ? YEARLY : null } }),
       makeRoutine: async (itemId) => {
         const doneAt = latest.current?.id === itemId ? latest.current.doneAt : null;
@@ -596,7 +600,7 @@ export function useDetailView(nodeId: string | null): DetailView {
           privacy: privacyOf(view.node, above),
           archivedThrough: archivedBy === undefined ? null : { id: archivedBy.id, title: archivedBy.title },
           scheduling,
-          canDoNext: view.node.itemType === 'task' && view.node.status === 'open' && !view.node.isArchived,
+          canDoNext: canGoOnDoNext(view.node),
           routine:
             rhythm === null || nextDue === null
               ? null

@@ -49,14 +49,11 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         val flags = listOf(FlagLine("tomato", "Tue, Dec 29", "Start tomato seeds indoors", true, true),
             FlagLine("ride", "Wed, Dec 30", "Charity ride", false, true))
         TimelineScreen(timeline.copy(overdue = emptyList(), slipped = emptyList(),
-            months = listOf(Month("December 2026", work, flags))), {}, {}, {}, {}, {})
+            months = listOf(Month("December 2026", work, flags))), {}, {}, {}, {})
     }
-    screen("timeline", Destination.Timeline) { TimelineScreen(timeline, {}, {}, {}, {}, {}) }
-    put("timeline-full") {
-        FullPage(FrameState(Destination.Timeline), emptyFrame) { TimelineScreen(timeline.copy(full = true), {}, {}, {}, {}, {}) }
-    }
+    screen("timeline", Destination.Timeline) { TimelineScreen(timeline, {}, {}, {}, {}) }
     screen("timeline-history", Destination.Timeline) {
-        TimelineScreen(timeline.copy(overdue = emptyList(), slipped = emptyList(), months = timeline.months.takeLast(1), historyOpen = true), {}, {}, {}, {}, {})
+        TimelineScreen(timeline.copy(overdue = emptyList(), slipped = emptyList(), months = timeline.months.takeLast(1), historyOpen = true), {}, {}, {}, {})
     }
     screen("periods", Destination.Timeline) { PeriodsScreen(periods, {}, {}, {}, {}, {}) }
     screen("period-edit", Destination.Timeline) {
@@ -86,9 +83,10 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     )) screen("capture-$name", Destination.Next) {
         DoNextScreen(View.Ready(data), rememberLazyListState(), {}, { _, _ -> })
         CaptureSheet(CaptureState(open = true, draft = "Plant tomatoes"), matches, place,
-            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, createArea = {}))
+            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, {}, createArea = {}))
     }
     val message = "Added to Do next."
+    val placed = "Placed in Community choir › Concerts for the coming year."
     for ((name, frame) in mapOf(
         "plain" to FrameState(Destination.Next),
         "undo" to FrameState(Destination.Next, undo = true, notice = message),
@@ -97,7 +95,8 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         "stopped" to FrameState(Destination.Next, connection = connectionOf("server-behind")),
         "offline" to FrameState(Destination.Next, connection = connectionOf("offline")),
         "offline-undo" to FrameState(Destination.Next, connection = connectionOf("offline"), undo = true),
-        "long" to FrameState(Destination.Next, notice = "Placed in Community choir › Concerts for the coming year.", undo = true),
+        "message" to FrameState(Destination.Next, notice = placed),
+        "long" to FrameState(Destination.Next, notice = placed, undo = true),
     )) put("feedback-$name") {
         Frame(frame, emptyFrame) {
             DoNextScreen(View.Ready(data.copy(entries = work)), rememberLazyListState(), {}, { _, _ -> })
@@ -247,6 +246,22 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         listOf("URL" to "https://example.org/taps", "What it’s for" to "Run two hoses at once."),
         "Check the thread size.", "Week of Dec 14", "Fri, Dec 18")
     val keptThought = original.copy(note = "The list this was meant for was deleted.")
+    put("inbox-scrolled") {
+        val thoughts = listOf(
+            "Check the measurements for the shelving before ordering the boards. Leave room for the baskets at the bottom.",
+            "Ask at the garden center about the raised bed. How much soil will it take? Does it need a liner?",
+            "Bring the spare music stands to rehearsal",
+            "Ask Wren about the surprise",
+            "hose splitter",
+            "Find out if there’s room for the extra planter by the gate",
+            "Write the second verse",
+        ).mapIndexed { i, title ->
+            InboxEntry("m$i", title, "Thu, Dec 24, 3:21 PM", false, i == 3, null, if (i == 4) "Buy a hose splitter" else null)
+        }
+        Frame(FrameState(Destination.Inbox, connection = connectionOf("offline"), inbox = thoughts.size, undo = true), emptyFrame) {
+            InboxScreen(View.Ready(thoughts), rememberLazyListState(1, 155), {}, {}, {}, {})
+        }
+    }
     screen("inbox-note", Destination.Inbox) {
         val entries = listOf(
             InboxEntry("hose", "Buy a hose splitter", "Thu, Dec 24, 3:21 PM", false, false, keptThought.note,
@@ -287,7 +302,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     }
     screen("kept-placement", Destination.Inbox) {
         CaptureSheet(CaptureState(open = true, placing = Placing(original.id, original.words, keptThought.note)), Matches(), home,
-            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}))
+            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, {}))
     }
     screen("kept-area", Destination.Areas) {
         AreaPage(area.copy(fields = listOf("Source" to "Community garden club"), links = directions.take(1),
@@ -327,11 +342,6 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         sheet("detail-$stage") {
             CompositionLocalProvider(LocalSheetNotice provides notice) {
                 ItemSheet(item.copy(schedule = schedule.copy(warning = refused)), itemActions.copy(detail = detail.copy(undo = undo)))
-            }
-        }
-        put("full-$stage") {
-            FullPage(FrameState(Destination.Timeline, notice = notice, undo = changed, problem = refused), emptyFrame) {
-                TimelineScreen(timeline.copy(full = true), {}, {}, {}, {}, {})
             }
         }
         sheet("thought-$stage") {
@@ -413,7 +423,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     sheet("capture-private") {
         val privateArea = Choice("choir", "Community choir", private = true)
         CaptureSheet(CaptureState(open = true, draft = "New spade"), Matches(), Place(listOf(privateArea), privateArea),
-            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}))
+            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, {}))
     }
     sheet("waiting-suggestion") { WaitingSheet(WaitingState(listOf(Choice("p", "Romy", private = true)), "Ri"), {}, {}) }
     sheet("waiting-lookup") { WaitingSheet(WaitingState(emptyList(), "Ri"), {}, {}) }
@@ -428,7 +438,8 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     }
     sheet("move") {
         val topics = listOf(EntryLine(planting.id, planting.title, garden.title), EntryLine("tools", "Tools", garden.title),
-            EntryLine("maintenance", "Maintenance", "Bike"))
+            EntryLine("maintenance", "Maintenance", "Bike")) +
+            (1..14).map { EntryLine("plot-$it", "Planting bed $it", garden.title) }
         ChooseSheet(ChooseState("Move to a topic", "Move", topics, task.title), {}, {})
     }
     sheet("merge") { ChooseSheet(ChooseState("Merge “Buy a hose splitter” into…", "Merge", entries,
@@ -502,7 +513,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     for ((name, trash) in mapOf("trash" to TrashState(deleted), "trash-empty" to TrashState(emptyList()), "trash-confirm" to TrashState(deleted, true))) {
         screen(name, Destination.Trash) { TrashScreen(trash, {}, {}, {}) }
     }
-    val settings = SettingsState(5, true, "UTC", listOf("UTC", "Pacific/Auckland"),
+    val settings = SettingsState(5, true, "UTC", listOf("UTC") + java.time.ZoneId.getAvailableZoneIds().filter { "/" in it }.sorted(),
         listOf(DeviceLine("Laptop", "Desktop", "Today, 9:36 am"), DeviceLine("Phone", "Phone", "Now", true)))
     for (stage in listOf("loading", "host", "ready")) screen("preferences-$stage", Destination.Settings) {
         val host = if (stage == "loading") View.Loading else View.Ready(HostConnection("https://atlas.example.org", true))
@@ -524,10 +535,9 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     screen("answers", Destination.Next) {
         DoNextScreen(View.Ready(data), rememberLazyListState(), {}, { _, _ -> })
         CaptureSheet(CaptureState(open = true, draft = "Order seeds"), two, home,
-            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, createArea = {}))
+            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, {}, createArea = {}))
     }
     val choir = Choice("choir", "Community choir", private = true)
-    val concerts = Choice("dates", "Concerts", "date", private = true)
     val destinations = Matches(listOf(
         MatchRow(seeds.copy(id = choir.id, kind = "area", title = choir.title, home = "", locked = "Private", window = null),
             "Shares words", false, choir.id),
@@ -538,10 +548,9 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         var choice by remember { mutableStateOf(PlaceChoice(type = "idea")) }
         val text = "Buy concert tickets"
         val placing = if (inbox) Placing("inbox-thought", text) else null
-        val place = if (choice.areaId == choir.id) Place(listOf(garden, choir), choir, listOf(concerts), concerts)
-            else home.copy(areas = listOf(garden, choir), topic = if (choice.topicId == buy.id) buy else planting)
+        val place = home.copy(areas = listOf(garden, choir))
         CaptureSheet(CaptureState(open = true, draft = text, placing = placing, choice = choice), destinations,
-            place.copy(type = choice.type!!, choice = choice), CaptureActions({}, {}, {}, { choice = it }, { _, _ -> error("Expected a destination") }, {}))
+            place.copy(type = choice.type!!, choice = choice), CaptureActions({}, {}, {}, { choice = it }, { _, _ -> error("Expected a destination") }, {}, {}))
     }
     for (stage in listOf("pending", "loading", "missing", "failed", "archived", "empty")) sheet("destination-$stage") {
         val empty = stage == "empty"
@@ -555,11 +564,28 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
                 problem = "Couldn’t load this place.".takeIf { stage == "failed" })
         }
         CaptureSheet(CaptureState(open = true, draft = "Buy seeds", choice = choice), Matches(listOf(match)), place,
-            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, createTopic = {}))
+            CaptureActions({}, {}, {}, {}, { _, _ -> }, {}, {}, createTopic = {}))
     }
     val choices = listOf("Order tomato seeds", "Buy potting soil", "Label the seed trays", "Clean garden tools",
         "Repair the cold frame", "Test the soil", "Plan the herb bed", "Check the timer").mapIndexed { i, title ->
         seeds.copy(id = "pick$i", title = title, window = if (i % 2 == 0) "This week" else "December 2026")
+    }
+    val shortRows = choices.map { it.copy(window = null) }
+    screen("today-folded-order", Destination.Next) {
+        var entries by remember { mutableStateOf(shortRows) }
+        DoNextScreen(View.Ready(data.copy(entries = entries, limit = 10)), rememberLazyListState(), {}, { _, _ -> },
+            shift = { id, by ->
+                val index = entries.indexOfFirst { it.id == id }
+                entries = entries.toMutableList().apply { add(index + by, removeAt(index)) }
+            })
+    }
+    screen("next-folded", Destination.Next) {
+        DoNextScreen(View.Ready(data.copy(entries = shortRows, limit = 10, slipped = emptyList(), open = choices)),
+            rememberLazyListState(), {}, { _, _ -> })
+    }
+    screen("month-folded", Destination.Timeline) {
+        TimelineScreen(timeline.copy(overdue = emptyList(), slipped = emptyList(),
+            months = listOf(Month("December 2026", shortRows))), {}, {}, {}, {}, scroll = rememberLazyListState(1))
     }
     val todayWork = data.copy(entries = listOf(work[1], bike, task), slipped = emptyList(), open = choices)
     for (limit in listOf(5, 3, 2, 100)) screen("picking-$limit", Destination.Next) {
@@ -579,11 +605,11 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
     val december = Month("December 2026", listOf(due, crossing), listOf(FlagLine(due.id, due.deadline!!, due.title, true)))
     val january = Month("January 2027", emptyList(), listOf(FlagLine(crossing.id, crossing.deadline!!, crossing.title, true)))
     val dates = timeline.copy(overdue = emptyList(), slipped = emptyList(), finished = emptyList(), months = listOf(december, january))
-    screen("dates", Destination.Timeline) { TimelineScreen(dates, {}, {}, {}, {}, {}) }
+    screen("dates", Destination.Timeline) { TimelineScreen(dates, {}, {}, {}, {}) }
     screen("dates-private", Destination.Timeline) {
         val row = due.copy(title = "Order the tomato seeds for the community greenhouse", locked = "Private")
         val month = december.copy(work = listOf(row), flags = december.flags + FlagLine(row.id, "Sun, Dec 27", "Seeds arrive", false))
-        TimelineScreen(dates.copy(months = listOf(month)), {}, {}, {}, {}, {})
+        TimelineScreen(dates.copy(months = listOf(month)), {}, {}, {}, {})
     }
     for (stage in listOf("early", "late")) screen("mail-$stage", Destination.Inbox) {
         val times = listOf("Today, 9:42 AM", "Today, 8:20 AM", "Yesterday, 6:15 PM", "Yesterday, 3:11 PM")

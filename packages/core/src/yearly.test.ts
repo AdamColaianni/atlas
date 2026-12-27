@@ -116,6 +116,23 @@ describe('dates that come round every year', () => {
     expect(latestEventSeq(f.db)).toBe(seq);
   });
 
+  test('a date item takes only a day that exists, however the field is sent, also while it is a topic', () => {
+    const f = buildFixture();
+    const id = f.items.lampfest;
+    const topicId = f.topics.performances;
+    for (const date of ['soon-ish', '2027-02-31', '', 20270228]) {
+      expect(ruleCode(() => editNode(f.db, f.ctx, { nodeId: id, fields: { date } }))).toBe('invalid_input');
+      expect(ruleCode(() => createItem(f.db, f.ctx, { topicId, title: 'Fair', itemType: 'date', fields: { date } }))).toBe('invalid_input');
+      expect(ruleCode(() => changeItemType(f.db, f.ctx, { itemId: f.items.plumber, itemType: 'date', fields: { date } }))).toBe('invalid_input');
+    }
+    expect(getNode(f.db, id, NOW).node.fields).toEqual({ date: '2025-09-20' });
+    // Of anything else it is a field like any other.
+    expect(editNode(f.db, f.ctx, { nodeId: f.items.plumber, fields: { date: 'in June' } }).fields).toMatchObject({ date: 'in June' });
+    promoteItem(f.db, f.ctx, { itemId: id });
+    expect(ruleCode(() => editNode(f.db, f.ctx, { nodeId: id, fields: { date: 'soon-ish' } }))).toBe('invalid_input');
+    expect(editNode(f.db, f.ctx, { nodeId: id, fields: { date: null } }).fields).not.toHaveProperty('date');
+  });
+
   test('only "yearly" is taken, however the field is sent, also while a date item is a topic', () => {
     const f = buildFixture();
     const id = f.items.lampfest;

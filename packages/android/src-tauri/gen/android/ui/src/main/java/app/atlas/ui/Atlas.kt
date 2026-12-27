@@ -127,7 +127,7 @@ fun connectionOf(mark: String): Connection = when (mark) {
     else -> Connection("Checking", null)
 }
 
-data class DoNextData(val today: String, val limit: Int, val over: Int, val entries: List<Row>, val overdue: List<Row>, val slipped: List<Row>, val open: List<Row>, val returning: List<Row>, val windows: List<WindowChoice> = emptyList(), /** How often each of `slipped` has slipped, this time too. */ val slips: Map<String, Int> = emptyMap(), val slipsBeforeAsking: Int)
+data class DoNextData(val today: String, val limit: Int, val over: Int, val entries: List<Row>, val overdue: List<Row>, val slipped: List<Row>, val open: List<Row>, val returning: List<Row>, val windows: List<WindowChoice> = emptyList(), /** How often each of `slipped` has slipped, this time too. */ val slips: Map<String, Int> = emptyMap(), val slipsBeforeAsking: Int, val routines: List<Row> = emptyList())
 
 data class InboxEntry(val id: String, val text: String, val captured: String, val erased: Boolean, val private: Boolean, /** Written by sync: why something typed elsewhere came here. */ val note: String?, /** The title of the existing thing it most likely repeats. */ val closest: String?)
 
@@ -169,6 +169,14 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
     val opened = MutableStateFlow<Opened?>(null)
     fun show(what: Opened?) {
         opened.value = what
+    }
+
+    /** A thing asked for from outside the app, by its id (`ThingAsked`). */
+    internal val asked = MutableStateFlow<String?>(null)
+
+    /** From a notification: its place, with its sheet open. Waits for the engine by itself. */
+    fun goTo(nodeId: String) {
+        asked.value = nodeId
     }
 
     /** Changes made here that changed no row: there is nothing to take back. */
@@ -526,10 +534,10 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
     }
 
     /** Kept ready whatever screen is shown, like the Inbox: changing between them draws at once. */
-    val doNext: StateFlow<View<DoNextData>> = combine(rows, reads.watch(Queries.doNext), reads.watch(Queries.overdue), ::nextOf)
-        .stateIn(scope, SharingStarted.Eagerly, nextOf(rows.value, reads.held(Queries.doNext), reads.held(Queries.overdue)))
+    val doNext: StateFlow<View<DoNextData>> = combine(rows, reads.watch(Queries.doNext), reads.watch(Queries.overdue), reads.watch(routineNodes), ::nextOf)
+        .stateIn(scope, SharingStarted.Eagerly, nextOf(rows.value, reads.held(Queries.doNext), reads.held(Queries.overdue), reads.held(routineNodes)))
 
-    private fun nextOf(rows: View<RowContext>, doNext: ReadState<DoNext>, overdue: ReadState<List<Node>>): View<DoNextData> = withRows(rows, doNext, overdue) { context ->
+    private fun nextOf(rows: View<RowContext>, doNext: ReadState<DoNext>, overdue: ReadState<List<Node>>, routines: ReadState<List<Node>>): View<DoNextData> = withRows(rows, doNext, overdue, routines) { context ->
         val list = doNext.data!!
         fun of(nodes: List<Node>) = nodes.map(context::row)
         DoNextData(
@@ -538,6 +546,7 @@ class Atlas(link: EngineLink, drafts: Drafts, val scope: CoroutineScope, work: C
             over = list.over,
             entries = list.entries.map { context.row(it.node) },
             overdue = of(overdue.data!!),
+            routines = of(routines.data!!.sortedWith(compareBy(nullsLast<String>()) { it.deadline })),
             slipped = of(list.candidates.slipped),
             open = of(list.candidates.openWindows),
             returning = of(list.candidates.oftenRepeated.take(RETURNING)),

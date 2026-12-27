@@ -4,8 +4,8 @@
  * A command is a named action (`item.trash`). `SHORTCUTS` is the one table
  * that says which keys run which command. A view registers what a command does while
  * it is on screen; the registry finds the command for a key press and runs
- * the handler registered last, which is the innermost one (a dialog over a
- * list). The same registry lists every command with its keys, for the
+ * the handler that comes first (`HandlerRank`), and of those the one
+ * registered last, which is the innermost (a dialog over a list). The same registry lists every command with its keys, for the
  * shortcut list (`?`) and the command list (`:`). A command with no keys is
  * reached from the command list only.
  *
@@ -91,6 +91,7 @@ export type CommandId =
   | 'timeline.earlier'
   | 'timeline.later'
   | 'timeline.today'
+  | 'timeline.fullScreen'
   // In the capture dialog
   | 'capture.same'
   | 'capture.nextMatch'
@@ -141,7 +142,7 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'undo', keys: ['u'], label: 'Undo the last change', group: 'Anywhere' },
   { command: 'commands.show', keys: [':'], label: 'Show every command', group: 'Anywhere' },
   { command: 'shortcuts.show', keys: ['?'], label: 'Show keyboard shortcuts', group: 'Anywhere' },
-  { command: 'overlay.close', keys: ['Escape'], label: 'Close the top panel or dialog', group: 'Anywhere', whileTyping: true },
+  { command: 'overlay.close', keys: ['Escape'], label: 'Close the top panel or dialog, or leave the field', group: 'Anywhere', whileTyping: true },
 
   { command: 'go.next', keys: ['g n'], label: 'Go to Do next', group: 'Go to' },
   { command: 'go.timeline', keys: ['g t'], label: 'Go to Timeline', group: 'Go to' },
@@ -191,6 +192,7 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'timeline.earlier', keys: [], label: 'Show earlier', group: 'Timeline', repeats: true },
   { command: 'timeline.later', keys: [], label: 'Show later', group: 'Timeline', repeats: true },
   { command: 'timeline.today', keys: [], label: 'Back to today', group: 'Timeline' },
+  { command: 'timeline.fullScreen', keys: ['f', 'F'], label: 'Full screen on or off', group: 'Timeline' },
 
   { command: 'capture.same', keys: ['Enter'], label: 'Same or put in the highlighted area or topic', group: 'Capture', whileTyping: 'single-line' },
   { command: 'capture.nextMatch', keys: ['Mod+j'], label: 'Highlight the next match', group: 'Capture', whileTyping: true, repeats: true },
@@ -305,11 +307,21 @@ export function isTyping(press: KeyPress): boolean {
 
 // ------------------------------------------------------------- registry
 
+/**
+ * Whose turn a key is when several could take it. `focused`: what holds the
+ * focus (a row, the panel). `page`: the screen as a whole. `open`: a thing
+ * that is open, with the focus somewhere else.
+ */
+export type HandlerRank = 'focused' | 'page' | 'open';
+const RANKS: readonly HandlerRank[] = ['focused', 'page', 'open'];
+
 export interface CommandHandler {
   /** Runs the command. Return false to say "not handled", and let an outer handler have it. */
   run(press: KeyPress | null): boolean | void;
   /** Left out, the command is available. */
   enabled?(): boolean;
+  /** Left out, it is the page's. Asked at the press. */
+  rank?(): HandlerRank;
 }
 
 export interface CommandInfo {
@@ -397,15 +409,15 @@ export class CommandRegistry {
 
   /** Runs a command by name, as a menu or a palette does. Returns whether a handler took it. */
   run(command: CommandId, press: KeyPress | null = null): boolean {
-    const handlers = this.handlers.get(command) ?? [];
     const scope = this.activeScope;
-    // The handler registered last is the innermost view.
-    for (let index = handlers.length - 1; index >= 0; index--) {
-      const entry = handlers[index];
-      if (entry === undefined || entry.scope !== scope || entry.handler.enabled?.() === false) continue;
-      if (entry.handler.run(press) !== false) return true;
-    }
-    return false;
+    const able = (this.handlers.get(command) ?? []).filter((entry) => entry.scope === scope && entry.handler.enabled?.() !== false);
+    const rankOf = ({ handler }: Registered): number => RANKS.indexOf(handler.rank?.() ?? 'page');
+    // Of one rank, the handler registered last is the innermost view. The sort keeps their order.
+    return able
+      .reverse()
+      .map((entry) => ({ entry, rank: rankOf(entry) }))
+      .sort((a, b) => a.rank - b.rank)
+      .some(({ entry }) => entry.handler.run(press) !== false);
   }
 
   /**

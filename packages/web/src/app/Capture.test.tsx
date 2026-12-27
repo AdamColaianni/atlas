@@ -5,7 +5,7 @@ import { CaptureProvider, Router } from '../index.js';
 import { createSyncedWorld, createWorld } from '../test/world.js';
 import { providers } from '../test/render.js';
 import { Shell } from './App.js';
-import { button, capture, focus, losingAnswers, noDialog, openShell, press, settle } from '../test/shell.js';
+import { button, capture, focus, losingAnswers, noDialog, openShell, press, settle, use } from '../test/shell.js';
 
 afterEach(cleanup);
 
@@ -145,6 +145,30 @@ describe('after an answer', () => {
   });
 });
 
+it.each([
+  ['Put in this topic', 'spring planting', 'Placed in Garden › Spring planting.'],
+  ['Create topic', 'Sketch oak trees', 'Placed in Garden › Drawings.'],
+])('%s places the thought and leaves the capture field empty, also after Escape', async (label, text, message) => {
+  const { world } = await openShell();
+  try {
+    const dialog = await capture(text);
+    if (label === 'Create topic') {
+      fireEvent.change(within(dialog).getByLabelText('Topic'), { target: { value: '+' } });
+      const form = within(await screen.findByRole('dialog', { name: 'New topic' }));
+      fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Drawings' } });
+      fireEvent.click(form.getByText(label));
+    } else fireEvent.click((await within(dialog).findAllByText(label))[0]!);
+    await noDialog();
+    expect(document.getElementById('toast')!.textContent).toBe(message);
+    const field = screen.getByLabelText<HTMLInputElement>('Capture a thought');
+    expect(field.value).toBe('');
+    press('Escape');
+    expect(field.value).toBe('');
+  } finally {
+    world.close();
+  }
+});
+
 it('opens “+ New…” when it is chosen, and not when the arrow keys pass over it', async () => {
   const { world } = await openShell();
   try {
@@ -227,4 +251,55 @@ it('says a thought may have been saved when no answer comes, and stores it once'
     copy.close();
     world.close();
   }
+});
+
+describe('opened with the arrow button', () => {
+  const answers: [string, string, (dialog: HTMLElement) => Promise<void> | void][] = [
+    ['Put in this topic', 'spring planting', (dialog) => use(within(dialog).getAllByText('Put in this topic')[0]!)],
+    ['Put in this area', 'Garden', (dialog) => use(within(dialog).getAllByText('Put in this area')[0]!)],
+    ['Place as new', 'Sketch oak trees', (dialog) => use(button('Place as new', dialog))],
+    ['Same', 'Replace the rear tire soon', (dialog) => use(within(dialog).getAllByText('Same')[0]!)],
+    ['Add to notes', 'Replace the rear tire soon', (dialog) => use(within(dialog).getAllByText('Add to notes')[0]!)],
+    ['Link as new', 'Replace the rear tire soon', (dialog) => use(within(dialog).getAllByText('Link as new')[0]!)],
+    ['Do it again on a match', 'Order compost', (dialog) => use(within(dialog).getAllByText('Do it again')[0]!)],
+    ['Keep as a repeat', 'Order compost', async (dialog) => {
+      use(within(dialog).getAllByText('Same')[0]!);
+      use(await screen.findByText('Keep as a repeat'));
+    }],
+    ['Do it again after Same', 'Order compost', async (dialog) => {
+      use(within(dialog).getAllByText('Same')[0]!);
+      await screen.findByText('Keep as a repeat');
+      use(button('Do it again'));
+    }],
+    ['Create topic', 'Sketch oak trees', async (dialog) => {
+      fireEvent.change(within(dialog).getByLabelText('Topic'), { target: { value: '+' } });
+      const form = within(await screen.findByRole('dialog', { name: 'New topic' }));
+      fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Drawings' } });
+      use(form.getByText('Create topic'));
+    }],
+    ['Decide later', 'Sketch oak trees', (dialog) => use(button('Decide later in Inbox', dialog))],
+    ['Cancel', 'Sketch oak trees', (dialog) => use(button('Cancel', dialog))],
+    ['Close', 'Sketch oak trees', (dialog) => use(within(dialog).getByLabelText('Close'))],
+    ['Escape', 'Sketch oak trees', () => void press('Escape')],
+  ];
+  it.each(answers)('%s leaves the focus in the capture field, and d d deletes nothing', async (_, text, answer) => {
+    const world = createWorld();
+    const { router } = await openShell({ world, selected: world.ids.items.hoseSplitter });
+    try {
+      await screen.findByText('Item settings');
+      const dialog = await capture(text, true);
+      await answer(dialog);
+      await noDialog();
+      await screen.findByText('Item settings');
+      await settle();
+      expect(document.activeElement).toBe(screen.getByLabelText('Capture a thought'));
+      const trashed = (await world.facade.read('listTrash')).length;
+      for (const key of ['a', 'd', 'd']) press(key);
+      await settle();
+      expect(await world.facade.read('listTrash')).toHaveLength(trashed);
+      expect(router.location().selected).not.toBeNull();
+    } finally {
+      world.close();
+    }
+  });
 });

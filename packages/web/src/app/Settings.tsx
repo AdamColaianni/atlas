@@ -49,43 +49,78 @@ function Limit({ data, actions }: FieldProps) {
     </>
   );
 }
-/** A closed select changes on every arrow key. What the keys pass over is saved on Enter or on leaving; a choice made with the pointer at once. */
+const zoneKey = (name: string) => name.toLowerCase().replaceAll('_', ' ');
+
 function Zone({ data, actions }: FieldProps) {
-  const saved = data.timeZone.value,
-    field = useDraft(saved),
-    action = useAction(),
-    keys = useRef(false);
-  const save = (zone: string) => void action.run(() => actions.set('timezone', zone));
+  const saved = data.timeZone.value;
+  const action = useAction();
+  const [query, setQuery] = useState<string | null>(null);
+  const [index, setIndex] = useState(0);
+  const active = useRef<HTMLLIElement>(null);
+  const open = query !== null;
+  const filter = zoneKey(query ?? '');
+  const matches = open ? [...new Set([saved, 'UTC', ...data.timeZone.choices])].filter((zone) => zoneKey(zone).includes(filter)) : [];
+  const current = matches[index];
+
+  useEffect(() => {
+    active.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [current, index]);
+
+  function search(value: string) {
+    setQuery(value);
+    setIndex(0);
+  }
+  function choose(zone: string) {
+    setQuery(null);
+    if (zone !== saved) void action.run(() => actions.set('timezone', zone));
+  }
   return (
     <>
-      <label className="lineup">
-        <span>Time zone</span>
-        <select
-          className="setting"
-          disabled={action.busy}
-          value={field.draft}
-          onPointerDown={() => {
-            keys.current = false;
-          }}
-          onKeyDown={(e) => {
-            keys.current = true;
-            if (e.key === 'Enter') field.send(field.draft, save, true);
-            else if (e.key === 'Escape') field.restore();
-          }}
-          onChange={(e) => {
-            field.type(e.target.value);
-            if (!keys.current) field.send(e.target.value, save);
-          }}
-          onBlur={() => {
-            keys.current = false;
-            field.send(field.draft, save);
-          }}
-        >
-          {[...new Set([saved, field.draft, 'UTC', ...data.timeZone.choices])].map((zone) => (
-            <option key={zone}>{zone}</option>
-          ))}
-        </select>
-      </label>
+      <div className="lineup">
+        <label htmlFor="zone">Time zone</label>
+        <div className="setting zone">
+          <input
+            id="zone"
+            className="control"
+            role="combobox"
+            autoComplete="off"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={open ? 'zones' : undefined}
+            aria-activedescendant={current ? 'zone-' + index : undefined}
+            readOnly={action.busy}
+            placeholder={saved}
+            value={query ?? saved}
+            onFocus={() => search('')}
+            onClick={() => { if (!open && !action.busy) search(''); }}
+            onChange={(e) => search(e.currentTarget.value)}
+            onBlur={() => setQuery(null)}
+            onKeyDown={(e) => {
+              if (action.busy || e.nativeEvent.isComposing) return;
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (!open) search('');
+                else if (matches.length) setIndex((index + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length);
+              } else if (open && (e.key === 'Enter' || e.key === 'Escape')) {
+                e.preventDefault();
+                if (e.key === 'Escape') setQuery(null);
+                else if (current) choose(current);
+              }
+            }}
+          />
+          {open && (
+            <ul id="zones" role="listbox" aria-label="Time zones">
+              {matches.map((zone, i) => (
+                <li key={zone} id={'zone-' + i} role="option" aria-selected={i === index}
+                  ref={i === index ? active : undefined}
+                  onMouseDown={(e) => e.preventDefault()} onClick={() => choose(zone)}>
+                  {zone}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
       {action.problem}
     </>
   );

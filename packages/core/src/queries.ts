@@ -832,6 +832,9 @@ export interface DueEntry {
   /** The node's own type. Null for a topic or an area. */
   readonly itemType: ItemType | null;
   readonly title: string;
+  /** Where it lives. A topic lives in its area, so its `topicTitle` is null. */
+  readonly areaTitle: string;
+  readonly topicTitle: string | null;
   /** Hidden from agents (`effectivePrivacy`). */
   readonly private: boolean;
   /** Only something open slips when its window ends. Null for what is only kept. */
@@ -872,6 +875,8 @@ export function getDueDays(db: AtlasDb, input: DueDaysInput = {}, options: ReadO
     kind,
     itemType: node.itemType,
     title: node.title,
+    areaTitle: node.areaTitle,
+    topicTitle: node.kind === 'item' ? node.topicTitle : null,
     private: node.effectivePrivacy !== 'any',
     status: node.status === 'done' ? null : node.status,
   });

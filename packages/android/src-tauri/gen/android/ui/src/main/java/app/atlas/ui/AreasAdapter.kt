@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -580,16 +581,27 @@ internal class Areas(private val atlas: Atlas, reading: CoroutineScope, private 
                 }
                 atlas.forms.drop(asked.key)
                 if (draft?.key != asked.key) return@launch
-                draft = null
+                val placing = asked.forCapture && node.areaId != null
+                if (!placing) draft = null
                 val id = try {
                     atlas.reads.answerOf(Queries.written((outcome as Outcome.Applied).opId, "nodes")).firstOrNull()?.entityId
                 } catch (_: EngineError) {
                     null // It was made, and is in its list.
-                } ?: return@launch
+                }
+                if (placing && draft?.key != asked.key) return@launch
                 when {
-                    asked.forCapture -> atlas.capture.run { choose(state.value.choice.copy(areaId = node.areaId ?: id, topicId = id.takeIf { node.areaId != null })) }
+                    id == null -> Unit
+                    asked.forCapture -> atlas.capture.run {
+                        choose(state.value.choice.copy(areaId = node.areaId ?: id, topicId = id.takeIf { node.areaId != null }))
+                        if (placing) {
+                            placeInTopic(id)
+                            // Keep the form above capture until it closes or has a refusal to show.
+                            state.first { !it.busy }
+                        }
+                    }
                     node.areaId == null -> openArea(id)
                 }
+                if (placing && draft?.key == asked.key) draft = null
             } finally {
                 creating = false
             }

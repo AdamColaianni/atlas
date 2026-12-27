@@ -6,6 +6,7 @@ import {
   useCommandWhen,
   useDetailView,
   useRoutineState,
+  canGoOnDoNext,
   type NodeRow,
   type NodeActions,
   type ListEntryRow,
@@ -18,12 +19,14 @@ import {
 import { Button, Card, Empty, RowMarks } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Row } from '../ui/row.js';
-import { focusedRow, rowsInView, useCommandWithin, useDeleteKey } from './row-focus.js';
+import { focusedRow, rowsInView, useCommandWithin, useCursorRow, useDeleteKey } from './row-focus.js';
 
 export function useRowKeys(enabled = true, search = false) {
+  const cursor = useCursorRow();
   function move(offset: number) {
     const rows = rowsInView();
-    const at = rows.findIndex((row) => row === focusedRow());
+    const from = cursor();
+    const at = rows.findIndex((row) => row === from);
     rows[Math.max(0, Math.min(rows.length - 1, at + offset))]?.focus();
   }
   useCommand('list.next', () => move(1), enabled);
@@ -80,6 +83,23 @@ export function finishOf(
   if (row.itemType !== 'routine') return () => void run(() => actions.toggleDone(row), finished);
   return routine && !routine.doneToday ? () => void run(() => actions.logRoutine(row.id)) : undefined;
 }
+/** What `D` does to a row: takes it off Do next, or adds it if it can be there, as the control in the panel does. */
+function doNextOf(row: NodeRow, actions: Pick<NodeActions, 'addToDoNext' | 'removeFromDoNext'>, run: ReturnType<typeof useAction>['run']) {
+  if (row.flags.onDoNext) return () => void run(() => actions.removeFromDoNext(row.id));
+  return canGoOnDoNext(row.node) ? () => void run(() => actions.addToDoNext(row.id)) : undefined;
+}
+/** `D` for a screen whose rows are plain buttons with their item's id, not an `Entry`. Returns what to show when it is refused. */
+export function useDoNextKey(rows: readonly (NodeRow | null)[], actions: Pick<NodeActions, 'addToDoNext' | 'removeFromDoNext'>) {
+  const action = useAction();
+  const toggle = () => {
+    // An `Entry` on the same screen has its id on the element around its cursor, and answers by itself.
+    const id = focusedRow()?.dataset.i;
+    const row = rows.find((one) => one?.id === id);
+    return row ? doNextOf(row, actions, action.run) : undefined;
+  };
+  useCommandWhen('item.doNext', () => toggle()?.(), () => !!toggle(), () => 'focused');
+  return action.problem;
+}
 /** The commands every row answers to while it has the cursor. */
 export function useRowCommands(
   cursor: RefObject<Element | null>,
@@ -116,7 +136,7 @@ export function RoutineDone({ routine, log, busy }: { routine: RoutineState | nu
     </Button>
   );
 }
-export type Listing = { actions: NodeActions; selection?: Selection; local?: boolean; when?: boolean };
+export type Listing = { actions: NodeActions; selection?: Selection; local?: boolean; when?: boolean; /** False where `D` is not this row's: on Do next, only the candidates answer it. */ doNextKey?: boolean };
 type EntryProps = { row: NodeRow & Partial<Pick<ItemRow, 'routine'>> & Partial<Pick<ListEntryRow, 'progress'>>; children?: ReactNode } & Listing;
 function RoutineEntry(props: EntryProps) {
   const view = useRoutineState(props.row.node);
@@ -130,7 +150,7 @@ function RoutineEntry(props: EntryProps) {
 export function Entry(props: EntryProps) {
   return props.row.itemType === 'routine' && !props.row.routine ? <RoutineEntry {...props} /> : <EntryBody {...props} />;
 }
-function EntryBody({ row, actions, selection, local, when, children }: EntryProps) {
+function EntryBody({ row, actions, selection, local, when, doNextKey = true, children }: EntryProps) {
   const { selected } = useNavigation(),
     visit = useVisit(),
     action = useAction();
@@ -139,6 +159,8 @@ function EntryBody({ row, actions, selection, local, when, children }: EntryProp
   const routine = row.routine;
   const finish = finishOf(row, routine, actions, action.run, () => setFinished(!row.done));
   useRowCommands(cursor, { row, actions, action, finish, enabled: !selection });
+  const toggleDoNext = doNextOf(row, actions, action.run);
+  useCommandWithin(cursor, 'item.doNext', () => toggleDoNext?.(), doNextKey && !selection && !!toggleDoNext);
   if (selection && row.kind === 'item')
     return (
       <label className="choice">

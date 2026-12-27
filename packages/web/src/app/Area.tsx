@@ -10,6 +10,7 @@ import {
   levelDestinations,
   mergeCandidates,
   NEW_AREA_FORM,
+  useCommandWhen,
   Link,
   type NodeRow,
   type LinkRows,
@@ -113,12 +114,13 @@ function SettingsBody({ data, actions, level, cards }: ItemProps & { level: Leve
       },
     );
   };
-  useCommandWithin(controls, 'item.move', () => set('move'), !area);
-  useCommandWithin(controls, 'item.rename', () => set('edit'));
+  // These settings are open, so the keys act on them with the focus on no other row or settings, and no item open in the panel.
+  useCommandWithin(controls, 'item.move', () => set('move'), !area, id);
+  useCommandWithin(controls, 'item.rename', () => set('edit'), true, id);
   useDeleteKey(controls, row, remove);
-  useCommandWithin(controls, 'item.archive', archive);
-  useCommandWithin(controls, 'item.promote', () => ask(level.data?.up ?? null), !!level.data?.up);
-  useCommandWithin(controls, 'item.demote', () => ask(level.data?.down ?? null), !!level.data?.down);
+  useCommandWithin(controls, 'item.archive', archive, true, id);
+  useCommandWithin(controls, 'item.promote', () => ask(level.data?.up ?? null), !!level.data?.up, id);
+  useCommandWithin(controls, 'item.demote', () => ask(level.data?.down ?? null), !!level.data?.down, id);
   return (
     <>
       <div className={area ? 'area-options' : 'topic-options'} ref={controls}>
@@ -232,8 +234,8 @@ function useOptions(row: NodeRow, links: LinkRows) {
     if (jump) select(null);
     button.current?.focus();
   };
-  // Several can be open at once, so Escape closes the one that has the focus, and none when none has.
-  useCommandWithin(container, 'overlay.close', close, open);
+  // Several can be open at once, so Escape closes the one that has the focus, else the one opened last.
+  useCommandWithin(container, 'overlay.close', close, open, row.id);
   useEffect(() => {
     if (jump) {
       set(true);
@@ -243,7 +245,7 @@ function useOptions(row: NodeRow, links: LinkRows) {
   }, [jump]);
   const linked = <Links links={links} owner={row.id} />;
   return {
-    container: { ref: container, 'data-settings': '' },
+    container: { ref: container, 'data-settings': row.id },
     button: (
       <Quiet data-options="" ref={button} aria-expanded={open} aria-label={label + ' for ' + row.title} onClick={() => (open ? close() : set(true))}>
         <Icon name="settings" />
@@ -264,7 +266,9 @@ function Fold({ count, children, expand = false }: { count: number; children: Re
   useEffect(() => {
     if (expand) set(true);
   }, [expand]);
-  useCommandWithin(button, 'fold.toggle', () => set(!open));
+  // With one fold on the screen there is no doubt which one is meant.
+  const inside = () => document.activeElement === button.current;
+  useCommandWhen('fold.toggle', () => set(!open), () => inside() || document.querySelectorAll('#view .fold').length === 1, () => (inside() ? 'focused' : 'open'));
   return count ? (
     <div className="fold">
       <Quiet ref={button} aria-expanded={open} onClick={() => set(!open)}>

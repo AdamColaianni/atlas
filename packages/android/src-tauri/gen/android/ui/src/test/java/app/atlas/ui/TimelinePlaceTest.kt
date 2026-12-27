@@ -39,6 +39,16 @@ class TimelinePlaceTest {
     }
 
     @Test
+    fun `the saved month follows the five visible entries and their toggle`() {
+        val state = sample.copy(overdue = (1..9).map { row("$it") })
+        val december = TimelinePlace("December 2026", 0, 12)
+        assertEquals(8 to 12, state.indexOf(december, false))
+        assertEquals(december, state.placeAt(8, 12, false))
+        assertEquals(12 to 12, state.indexOf(december, false, setOf("Overdue")))
+        assertEquals(december, state.placeAt(12, 12, false, setOf("Overdue")))
+    }
+
+    @Test
     fun `the first opening of a run is where it was left, only when that is chosen`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         SampleEngine().use { engine ->

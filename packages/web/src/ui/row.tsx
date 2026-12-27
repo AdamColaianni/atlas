@@ -56,6 +56,17 @@ export function Deadline({ value }: { value: DeadlineValue | NextDueValue }) {
     </span>
   );
 }
+export function RoutineSummary({ row, routine }: { row: NodeRow; routine?: RoutineState | null }) {
+  if (!row.rhythm || !row.nextDue) return null;
+  return (
+    <span className="routine-summary">
+      {/* The empty span splits the text into two flex items while keeping the summary searchable as one string. */}
+      <span>{row.rhythm.label} · <span />{routine?.lastDone ? 'Last done ' + routine.lastDone.day.label : 'Never done'}</span>
+      <Deadline value={row.nextDue} />
+    </span>
+  );
+}
+
 export function Row({
   row,
   selected,
@@ -118,11 +129,7 @@ export function Row({
         <span className="tt">
           <RowLock row={row} />
           {row.title}
-          {row.rhythm && (
-            <small className="routine-summary">
-              {row.rhythm.label} · {routine?.lastDone ? 'Last done ' + routine.lastDone.day.label : 'Never done'}
-            </small>
-          )}
+          <RoutineSummary row={row} routine={routine} />
           {!local && <small>{row.homeLabel}</small>}
           {row.slips?.ask && <span className="slip-question">Slipped {row.slips.times} times. Still worth doing?</span>}
           {when && row.doneAt && <small>Finished {row.doneAt.day.label}</small>}
@@ -149,13 +156,7 @@ export function Row({
             row.window && <WindowBadge window={row.window} slipped={flags.slipped} />
           )}
           <Yearly row={row} />
-          {row.nextDue ? (
-            <span className="routine-due">
-              <Deadline value={row.nextDue} />
-            </span>
-          ) : (
-            row.deadline && <Deadline value={row.deadline} />
-          )}
+          {!row.nextDue && row.deadline && <Deadline value={row.deadline} />}
         </span>
       </button>
       <div className="actions">{children}</div>

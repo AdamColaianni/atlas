@@ -38,6 +38,7 @@ data class ItemState(
     val merged: List<MergedLine> = emptyList(),
     val routineLog: List<String> = emptyList(),
     val nextOccurrence: String? = null,
+    val date: LocalDate? = null,
 )
 data class ThoughtState(val original: Original, val privacy: Privacy, val history: List<HistoryLine>, val historyOpen: Boolean = false,
     val trashed: Boolean = false, val problem: String? = null,
@@ -53,6 +54,7 @@ data class ItemActions(
     val schedule: (ScheduleChange) -> Unit, val rhythm: (String) -> Unit, val doneDate: (LocalDate) -> Unit,
     val follow: (LinkLine) -> Unit, val unlink: (String) -> Unit,
     val changeType: ((String) -> Unit)? = null,
+    val date: (LocalDate?) -> Unit = {},
     val yearly: (Boolean) -> Unit = {},
 )
 
@@ -389,18 +391,28 @@ internal fun ItemSheet(state: ItemState, actions: ItemActions) {
             "date" -> "Date"
             else -> null
         }
-        if (dateLabel != null && (row.kind == "date" || dateLabel in state.fields)) {
-            Property(dateLabel) { Words(state.fields[dateLabel] ?: "No date set") }
-            if (row.kind == "date") {
-                val hint = when {
-                    state.fields[dateLabel] == null -> "Set a date in Edit details"
-                    !row.yearly -> "One-time date"
-                    state.nextOccurrence == null -> "No upcoming date"
-                    else -> "Next · ${state.nextOccurrence}"
+        if (row.kind == "date") {
+            Space(10)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    DateField("Date", state.date, state.schedule.today, minHeight = 48.dp, change = actions.date)
                 }
-                SwitchLine("Repeats every year", row.yearly, hint = hint,
-                    modifier = Modifier.heightIn(min = 48.dp), change = actions.yearly)
-            } else if (row.yearly) {
+                Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (state.date != null) Link("Clear", modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = "Clear date" }) { actions.date(null) }
+                }
+            }
+            Space(8)
+            val hint = when {
+                !row.yearly -> "One-time date"
+                state.nextOccurrence == null -> "No upcoming date"
+                else -> "Next · ${state.nextOccurrence}"
+            }
+            SwitchLine("Repeats every year", row.yearly, hint = hint,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), change = actions.yearly)
+        } else if (dateLabel != null && dateLabel in state.fields) {
+            Property(dateLabel) { Words(state.fields.getValue(dateLabel)) }
+            if (row.yearly) {
                 Property("Next") {
                     Wrap { state.nextOccurrence?.let { Words(it) }; YearlyMark() }
                 }

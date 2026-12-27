@@ -151,9 +151,9 @@ internal fun EditSheet(state: EditorState, close: () -> Unit, save: (Map<String,
 internal fun ChooseSheet(state: ChooseState, close: () -> Unit, save: (Set<String>) -> Unit) {
     var selected by remember { mutableStateOf(state.picked) }
     var filter by remember { mutableStateOf("") }
-    Sheet(close, problem = state.problem, top = 64.dp, choices = if (!state.multiple) null else ({
-        PickOptions(state.options, filter, selected) { selected = it }
-    }), footer = {
+    Sheet(close, problem = state.problem, top = 64.dp, choices = {
+        Options(state.options, filter, selected, state.multiple) { selected = it }
+    }, footer = {
         if (state.multiple) PickActions(selected.size, state.submit, close, selected.isNotEmpty()) { save(selected) }
         else FormActions(state.submit, close, selected.isNotEmpty(), minSize = 48.dp) { save(selected) }
     }) {
@@ -162,9 +162,6 @@ internal fun ChooseSheet(state: ChooseState, close: () -> Unit, save: (Set<Strin
         Space(14)
         Input("Filter", filter, { filter = it }, hint = "Filter by name or address", showLabel = false)
         Space(8)
-        if (!state.multiple) {
-            Options(state.options, filter, selected, false) { selected = it }
-        }
     }
 }
 
@@ -193,7 +190,7 @@ internal fun EraseSheet(
             Title("Which original thought?", 15)
             Options(state.originals.mapIndexed { i, original ->
                 EntryLine(original.id, original.words, "Thought ${i + 1} · ${original.date}", private = original.private, note = original.note)
-            }, "", setOfNotNull(chosen), false) { select(it.single()) }
+            }, "", setOfNotNull(chosen), false, Modifier.height((state.originals.size * 74).coerceAtMost(260).dp)) { select(it.single()) }
         }
         Space(12)
         // Keep the warning and the destructive action still while the trace read completes.
@@ -234,7 +231,9 @@ internal fun LinkSheet(state: LinkEditorState, close: () -> Unit, save: (LinkKin
         if (kind != LinkKind.Related) state.onDraft(kind, value)
     }
     var target by remember { mutableStateOf<String?>(null) }
-    Sheet(close, problem = state.problem, top = 64.dp, footer = {
+    Sheet(close, problem = state.problem, top = 64.dp, choices = if (kind != LinkKind.Related) null else ({
+        Options(state.targets, text, setOfNotNull(target), false) { target = it.single() }
+    }), footer = {
         val value = if (kind == LinkKind.Related) target.orEmpty() else text
         FormActions("Add link", cancel, value.isNotBlank(), restored = state.restored) { save(kind, value) }
     }) {
@@ -250,7 +249,6 @@ internal fun LinkSheet(state: LinkEditorState, close: () -> Unit, save: (LinkKin
             LinkKind.Related -> {
                 Input("Filter", text, ::change, hint = "Filter by name or address", showLabel = false)
                 Space(8)
-                Options(state.targets, text, setOfNotNull(target), false) { target = it.single() }
             }
             LinkKind.Url -> Input("URL", text, ::change, keyboard = androidx.compose.ui.text.input.KeyboardType.Uri)
             LinkKind.Folder -> Input("Absolute folder path", text, ::change)

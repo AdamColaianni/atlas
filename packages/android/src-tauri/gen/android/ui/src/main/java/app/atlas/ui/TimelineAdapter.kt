@@ -1,6 +1,5 @@
 package app.atlas.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
@@ -35,8 +34,8 @@ internal sealed interface PlanPage {
     data class Period(val id: String) : PlanPage
 }
 
-/** The place in Timeline, for coming back to it. Each page is with whether the one under it was the full screen. */
-internal class PlanSpot(val pages: List<Pair<PlanPage, Boolean>>, val full: Boolean, val selection: PeriodSelection)
+/** The place in Timeline, for coming back to it. */
+internal class PlanSpot(val pages: List<PlanPage>, val selection: PeriodSelection)
 
 /** `places`: the area of each thing shown that is no item, for opening it. */
 internal class PlannedTimeline(val state: TimelineState, val places: Map<String, String>)
@@ -71,9 +70,8 @@ internal class Planning(
 
     // --------------------------------------------------------------- pages
 
-    private val pages = mutableStateListOf<Pair<PlanPage, Boolean>>()
-    val page: PlanPage? get() = pages.lastOrNull()?.first
-    var full by mutableStateOf(false)
+    private val pages = mutableStateListOf<PlanPage>()
+    val page: PlanPage? get() = pages.lastOrNull()
     val history = mutableStateOf(false)
 
     /** How the timeline opens, as Settings has it: `today` or `last`. Null until it is read. */
@@ -85,27 +83,24 @@ internal class Planning(
         private set
 
     fun go(to: PlanPage) {
-        pages += to to full
-        full = false
+        pages += to
     }
 
-    /** Out of a selection first, then a page up, to the full screen if it was come to from there. */
+    /** Out of a selection first, then a page up. */
     fun back() {
-        if (selection.active) selection.select(false) else full = pages.removeLastOrNull()?.second == true
+        if (selection.active) selection.select(false) else pages.removeLastOrNull()
     }
 
     fun home() {
-        full = false
         selection = PeriodSelection(bulk)
         pages.clear()
     }
 
-    fun spot() = PlanSpot(pages.toList(), full, selection)
+    fun spot() = PlanSpot(pages.toList(), selection)
 
     fun restore(spot: PlanSpot) {
         pages.clear()
         pages += spot.pages
-        full = spot.full
         selection = spot.selection
     }
 
@@ -531,8 +526,9 @@ private fun TimelinePage(planning: Planning, scroll: LazyListState, finish: (Row
     RestoreRange(planning, opens == "last")
     val view by planning.timeline.collectAsStateWithLifecycle()
     Shown("Timeline", view, planning::retry) { shown ->
-        KeepPlace(planning, shown.state, scroll)
-        TimelineScreen(shown.state.copy(full = planning.full), { planning.full = it }, { planning.go(PlanPage.Periods) }, { planning.go(PlanPage.Period(it)) },
+        val sections = remember { mutableStateOf(emptySet<String>()) }
+        KeepPlace(planning, shown.state, scroll, sections)
+        TimelineScreen(shown.state, { planning.go(PlanPage.Periods) }, { planning.go(PlanPage.Period(it)) },
             { planning.open(it, shown.places, area) }, finish, scroll, planning.history,
             planning.byArea, { planning.byArea = it }, planning.areaScroll,
             earlier = { planning.shiftMonths(-1) },
@@ -541,24 +537,7 @@ private fun TimelinePage(planning: Planning, scroll: LazyListState, finish: (Row
                     planning.pastStart.value = null
                     scroll.requestScrollToItem(0)
                 }
-            }, pan = planning::shiftMonths)
-    }
-}
-
-/** In place of the frame. What the frame would say of a change is said here too. */
-@Composable
-internal fun FullTimeline(planning: Planning, scroll: LazyListState, frame: FrameState, actions: FrameActions, finish: (Row) -> Unit, area: VisitArea) {
-    FullPage(frame, actions) { TimelinePage(planning, scroll, finish, area) }
-}
-
-@Composable
-internal fun FullPage(frame: FrameState, actions: FrameActions, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(colors.bg).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
-        Column {
-            OfflineMark(frame.connection)
-            content()
-        }
-        Box(Modifier.align(androidx.compose.ui.Alignment.BottomEnd)) { BottomTools(frame, actions) }
+            }, pan = planning::shiftMonths, sections = sections)
     }
 }
 

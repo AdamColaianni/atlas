@@ -9,9 +9,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+
+internal suspend fun Atlas.finishedOrchard(): String {
+    check(run("createArea", buildJsonObject {
+        put("title", "Orchard"); put("areaKind", "work")
+    }, quiet = true) is Outcome.Applied)
+    val area = reads.answerOf(Queries.areas).single { it.area.title == "Orchard" }.area
+    check(run("createTopic", buildJsonObject {
+        put("areaId", area.id); put("title", "Planting"); put("isProject", true)
+    }, quiet = true) is Outcome.Applied)
+    val project = reads.answerOf(Queries.areaTree(area.id)).topics.single().topic
+    check(run("markDone", buildJsonObject { put("nodeId", project.id) }, quiet = true) is Outcome.Applied)
+    return area.id
+}
 
 /** What is typed is never lost and never stored twice, against the real engine. Words here are made up. */
 class CaptureTest {
@@ -26,6 +41,107 @@ class CaptureTest {
             withTimeout(15_000) { while (!check()) delay(10) }
         } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
             throw AssertionError("Waited too long until $what: ${atlas.capture.state.value} ${atlas.capture.place.value}")
+        }
+    }
+
+    @Test
+    fun `area answers choose a fitting topic before storing and keep an empty area's draft`() = runBlocking {
+        withContext(main) {
+            SampleEngine().use { engine ->
+                val drafts = MemoryDrafts()
+                val app = App(engine, drafts, main)
+                engine.connect(app.atlas.engine)
+                val capture = app.atlas.capture
+                try {
+                    val before = app.texts()
+                    app.until("areas are ready") { app.atlas.rows.value is View.Ready }
+                    suspend fun area(title: String): MatchRow {
+                        val node = app.atlas.reads.answerOf(Queries.areas).single { it.area.title == title }.area
+                        return MatchRow((app.atlas.rows.value as View.Ready).data.row(node), "Shares words", false)
+                    }
+                    val garden = area("Garden")
+                    suspend fun placed(words: String, type: String?, topic: String) {
+                        capture.begin()
+                        capture.type(words)
+                        capture.choose(PlaceChoice(type = type))
+                        capture.putIn(garden)
+                        app.until("capture closes") { !capture.state.value.open }
+                        assertEquals(Draft(), drafts.kept)
+                        assertEquals("Placed in Garden › $topic.", app.atlas.notices.tryReceive().getOrThrow())
+                        val items = app.atlas.reads.answerOf(ReviewReads.ofType(type ?: "task"))
+                        assertEquals(topic, items.single { it.title == words }.topicTitle)
+                    }
+                    placed("Buy twine", null, "To buy")
+                    placed("The rake has a short handle", "fact", "Tools")
+                    check(app.atlas.run("createTopic", buildJsonObject {
+                        put("areaId", garden.row.id); put("title", "To-dos"); put("defaultType", "task")
+                    }, quiet = true) is Outcome.Applied)
+                    placed("Clean the rake", null, "To-dos")
+                    check(app.atlas.run("createArea", buildJsonObject {
+                        put("title", "Orchard"); put("areaKind", "work")
+                    }, quiet = true) is Outcome.Applied)
+                    val empty = area("Orchard")
+                    capture.begin()
+                    capture.type("Plant a pear tree")
+                    capture.putIn(empty)
+                    app.until("the empty area is chosen") { capture.state.value.choice.areaId == empty.row.id }
+                    check(capture.state.value.open)
+                    assertEquals("Plant a pear tree", drafts.kept.text)
+                    assertEquals(before, app.texts())
+                } finally {
+                    app.scope.cancel()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `put in skips finished projects and takes the chosen type or the destination default`() = runBlocking {
+        withContext(main) {
+            SampleEngine().use { engine ->
+                val drafts = MemoryDrafts()
+                val app = App(engine, drafts, main)
+                engine.connect(app.atlas.engine)
+                val capture = app.atlas.capture
+                try {
+                    val before = app.texts()
+                    val orchard = app.atlas.finishedOrchard()
+                    capture.begin()
+                    capture.type("Orchard path")
+                    app.until("area match") { capture.matches.value.rows.any { it.row.id == orchard } }
+                    val area = capture.matches.value.rows.single { it.row.id == orchard }
+                    val writes = engine.runs.size
+                    capture.putIn(area)
+                    app.until("no topic selected") { capture.place.value.choice == PlaceChoice(orchard, "") }
+                    assertNull(capture.place.value.topic)
+                    check(capture.state.value.open)
+                    assertEquals("Orchard path", drafts.kept.text)
+                    assertEquals(writes, engine.runs.size)
+                    check(app.atlas.run("createTopic", buildJsonObject {
+                        put("areaId", orchard); put("title", "Wildflowers"); put("defaultType", "idea")
+                    }, quiet = true) is Outcome.Applied)
+                    suspend fun placed(match: MatchRow, expected: String) {
+                        val text = capture.state.value.text
+                        capture.putIn(match)
+                        app.until("placed") { !capture.state.value.open }
+                        val rows = app.atlas.reads.answerOf(ReviewReads.ofType(expected))
+                        assertEquals("Wildflowers", rows.single { it.title == text }.topicTitle)
+                    }
+                    placed(area, "idea")
+                    capture.begin()
+                    capture.type("Wildflowers border")
+                    app.until("topic match") { capture.matches.value.rows.any { it.row.title == "Wildflowers" } }
+                    val topic = capture.matches.value.rows.single { it.row.title == "Wildflowers" }
+                    placed(topic, "idea")
+                    capture.begin()
+                    capture.type("Wildflowers by the gate")
+                    capture.choose(PlaceChoice(type = "task"))
+                    placed(topic, "task")
+                    assertEquals(before, app.texts())
+                } finally {
+                    app.scope.cancel()
+                }
+            }
         }
     }
 

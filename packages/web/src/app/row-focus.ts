@@ -1,21 +1,66 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import { FOCUSABLE, useCommandWhen, useOverlays, type CommandId, type NodeRow } from '../index.js';
+import { FOCUSABLE, fieldKind, useCommandWhen, useNavigation, useOverlays, type CommandId, type NodeRow } from '../index.js';
 
 /**
- * The keyboard cursor is focus, and nothing else: the row that holds focus
- * has it, and with focus anywhere else no row does. Nothing here remembers a
- * row for a command to act on.
+ * The keyboard cursor is focus: the row that holds focus has it. With the
+ * focus on no row, the keys act on what is open: the item in the panel, else
+ * the settings opened last. Nothing here remembers any other row for a
+ * command to act on.
  */
 
-/** A command that acts only while focus is inside `container`. It is asked at the press: an element that is removed while it has focus reports no blur. */
-export function useCommandWithin(container: RefObject<Element | null>, command: CommandId, run: () => void, enabled = true) {
-  useCommandWhen(command, () => run(), () => enabled && !!container.current?.contains(document.activeElement));
+/** Keys that rows answer to. While another row or another place's open settings has the focus, they are its own, also when it has no answer. */
+const ROW_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
+  'item.toggleDone',
+  'item.rename',
+  'item.move',
+  'item.schedule',
+  'item.promote',
+  'item.trash',
+  'item.archive',
+  'item.moveUp',
+  'item.moveDown',
+  'item.again',
+  'item.doNext',
+]);
+const idOf = (row: Element | null) => row?.closest<HTMLElement>('[data-i]')?.dataset.i;
+/** The place whose open settings hold the focus. */
+const settingsInFocus = () => {
+  const place = document.activeElement?.closest<HTMLElement>('#view [data-settings]');
+  return place?.querySelector('[data-options][aria-expanded="true"]') ? place.dataset.settings : undefined;
+};
+const typing = () => fieldKind({ target: document.activeElement }) !== null;
+
+/**
+ * A command of one thing. It acts while the focus is inside what shows the
+ * thing, and while the thing is open (`open`) wherever the focus is, unless
+ * the key is another row's. It is asked at the press: an element that is
+ * removed while it has focus reports no blur.
+ */
+export function useCommandOf(inside: () => boolean, command: CommandId, run: () => void, enabled: boolean, open: string | null) {
+  const { selected } = useNavigation();
+  const free = () => {
+    if (open === null || (command === 'overlay.close' && typing())) return false;
+    const rowKey = ROW_KEYS.has(command);
+    const row = rowKey ? focusedRow() : null;
+    if (row) return idOf(row) === open;
+    const settings = settingsInFocus();
+    if (settings === open) return true;
+    if (rowKey && settings) return false;
+    // The item in the panel comes before any settings that are open.
+    return open === selected || !document.getElementById('detail');
+  };
+  useCommandWhen(command, () => run(), () => enabled && (inside() || free()), () => (inside() ? 'focused' : 'open'));
+}
+
+/** `open`: the id of the thing `container` shows, while that is open. Left out, the command acts only from inside. */
+export function useCommandWithin(container: RefObject<Element | null>, command: CommandId, run: () => void, enabled = true, open: string | null = null) {
+  useCommandOf(() => !!container.current?.contains(document.activeElement), command, run, enabled, open);
 }
 
 /**
  * What `d d` deletes, in one place: a focused item, and a focused topic with
  * its items. Never an area, which only its Delete button in Area settings
- * deletes.
+ * deletes. A topic only with the focus on it: all its items go too.
  */
 const deletedByKey: Readonly<Record<NodeRow['kind'], boolean>> = { item: true, topic: true, area: false };
 export function useDeleteKey(container: RefObject<Element | null>, { kind }: Pick<NodeRow, 'kind'>, remove: () => void, enabled = true) {
@@ -27,6 +72,11 @@ const cursorOf = (row: Element | null | undefined) => (row?.matches('[data-curso
 export function focusedRow() {
   const active = document.activeElement?.closest('#view *');
   return active ? (active.closest<HTMLElement>('[data-cursor]') ?? cursorOf(active.closest('.it, .lineup, .period-row')) ?? null) : null;
+}
+/** The row that j, k, and v start from: the one with the cursor, else the open item's. */
+export function useCursorRow() {
+  const { selected } = useNavigation();
+  return () => focusedRow() ?? (selected === null ? null : (rowsInView().find((row) => idOf(row) === selected) ?? null));
 }
 export function rowsInView() {
   // A row is out of sight only in a hidden column or a closed fold. Asking the browser for each row's style would lay out the page on every key.
@@ -129,12 +179,12 @@ export function useKeptFocus(screen: string) {
       const { control, region } = place;
       if (control.isConnected) {
         // It was only disabled while its action ran, or a dialog that was pressed beside is still open.
-        if ((!left || overlays.modalOpen) && !control.matches(':disabled') && !control.closest('[inert]')) control.focus();
+        if ((!(left || overlays.focusDropped) || overlays.modalOpen) && !control.matches(':disabled') && !control.closest('[inert]')) control.focus();
         return;
       }
       if (region === 'detail' && document.getElementById('detail')) return successor(place)?.focus();
       if (overlays.modalOpen) return overlays.contain();
-      if (left) return;
+      if (left || overlays.focusDropped) return;
       const from = region === 'view' ? place : inView.current;
       // Rows are reached from the keyboard, so the ring shows wherever focus is put. Not every TypeScript DOM library names the option.
       const visible: FocusOptions & { focusVisible: boolean } = { focusVisible: true };

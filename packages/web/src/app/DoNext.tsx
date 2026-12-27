@@ -17,7 +17,7 @@ import { Row } from '../ui/row.js';
 import { Ordered, useDrag } from './Work.js';
 import { RequestItem } from './item-request.js';
 import { useCommandWithin } from './row-focus.js';
-import { AfterFinish, RoutineDone, finishOf, useRowCommands, useRowKeys, useVisit } from './Rows.js';
+import { AfterFinish, Entry, RoutineDone, finishOf, useRowCommands, useRowKeys, useVisit } from './Rows.js';
 
 function Carry({ groups, actions, close }: { groups: readonly CarryGroup[]; actions: DoNextActions; close: () => void }) {
   const action = useAction();
@@ -80,8 +80,8 @@ function DayRow({ row, section, actions, full }: { row: NodeRow; section: Sectio
       ? { ok: false, error: result.error, uncertain: result.status === 'uncertain' }
       : null;
   });
-  useCommandWithin(cursor, 'item.moveDown', () => step('down'), section === 'today');
-  useCommandWithin(cursor, 'item.moveUp', () => step('up'), section === 'today');
+  useCommandWithin(cursor, 'item.moveDown', () => step('down'), section === 'today', selected === id ? id : null);
+  useCommandWithin(cursor, 'item.moveUp', () => step('up'), section === 'today', selected === id ? id : null);
   return (
     <Row row={row} selected={selected === id} open={open} finish={finish} routine={routine} problem={problem} ref={cursor}>
       {row.itemType === 'routine' && <RoutineDone routine={routine} log={finish} busy={busy} />}
@@ -193,6 +193,19 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
       <Card label="Slipped" className="dayslip">
         {rows(slipped, 'slipped', 'Nothing slipped.')}
       </Card>
+      {data.routines.length > 0 && (
+        <>
+          <h2>
+            <Icon name="routine" />
+            Routines <span className="pill">{data.routines.length}</span>
+          </h2>
+          <Card label="Routines">
+            {data.routines.map((row) => (
+              <Entry key={row.id} row={row} actions={actions} doNextKey={false} />
+            ))}
+          </Card>
+        </>
+      )}
       <h2>
         <Icon name="open" />
         Window open now <span className="pill">{openWindows.length}</span>

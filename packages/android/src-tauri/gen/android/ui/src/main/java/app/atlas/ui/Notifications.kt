@@ -20,11 +20,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /*
- * The one notification a day: what is due that day. Off until it is turned on.
+ * What is due on a day, told once that day: one notification for each thing, in one group. Off until it is turned on.
  *
  * For a screen, all of it is `atlas.notifications` (null where the app was made without it, as in most tests):
  *
- *   notifications.settings      StateFlow<NotificationSettings>: on, the time, what counts, titles, silent
+ *   notifications.settings      StateFlow<NotificationSettings>: on, the time, what counts
  *   notifications.turn(on)      on or off. On asks for Android's permission when it is missing
  *   notifications.change { it.copy(routines = false) }     any other setting; `it.at(LocalTime.of(7, 30))` for the time
  *   notifications.permission    StateFlow<NotificationPermission>: GRANTED, NOT_ASKED, DENIED (can be asked again),
@@ -33,7 +33,8 @@ import kotlinx.serialization.Serializable
  *   notifications.openAndroidSettings()                    for a button beside BLOCKED
  *   notifications.problem       StateFlow<String?>: why the last change of a setting was not kept, fit to show
  *
- *   notificationText(entries, settings)                    what it says: pure, for a preview or a test. Null: it is silent
+ *   notificationsFor(entries, settings)                    what is posted (`DailyNotification.kt`): pure, for a preview or a
+ *                                                          test. Null: nothing is
  *
  * Everything takes effect at once: there is nothing to save or confirm. The functions are for the main thread.
  *
@@ -56,10 +57,6 @@ data class NotificationSettings(
     val windowsStarting: Boolean = false,
     /** What is overdue and what has slipped is told as well. */
     val late: Boolean = false,
-    /** Titles are in it, on the lock screen too. False: only how many. A private thing is never more than counted. */
-    val titles: Boolean = false,
-    /** A day with nothing to tell of passes without a word. */
-    val silent: Boolean = true,
 ) {
     val time: LocalTime get() = LocalTime.of(hour, minute)
     fun at(time: LocalTime) = copy(hour = time.hour, minute = time.minute)
@@ -91,8 +88,13 @@ enum class DueKind(internal val one: String, internal val more: String) {
 
 /** `private`: hidden from agents. `itemType`: a `DATE` of a `person` is a birthday. */
 @Serializable
-data class DueEntry(val id: String, val kind: DueKind, val title: String, val private: Boolean = false, val status: String? = null, val itemType: String? = null) {
+data class DueEntry(
+    val id: String, val kind: DueKind, val title: String, val private: Boolean = false, val status: String? = null, val itemType: String? = null,
+    val areaTitle: String? = null, val topicTitle: String? = null,
+) {
     internal val birthday get() = kind == DueKind.DATE && itemType == "person"
+    /** Where it lives: "Garden › Herbs". */
+    internal val home get() = listOfNotNull(areaTitle, topicTitle).joinToString(" › ")
     internal fun named(n: Int) = if (birthday) (if (n == 1) "birthday" else "birthdays") else if (n == 1) kind.one else kind.more
 }
 
@@ -110,7 +112,7 @@ private data class DueFile(val written: Long, val due: DueDays)
 /** What the file says, or null when there is none that can be read. */
 fun dueIn(text: String?): DueDays? = text?.let { runCatching { json.decodeFromString<DueFile>(it).due }.getOrNull() }
 
-/** The settings in their file. Off when there is none that can be read. */
+/** The settings in their file. Off when there is none that can be read. A setting there was once is passed over. */
 fun notificationSettingsIn(text: String?): NotificationSettings =
     text?.let { runCatching { json.decodeFromString<NotificationSettings>(it).also { read -> read.time } }.getOrNull() } ?: NotificationSettings()
 
@@ -129,49 +131,9 @@ fun DueDays.on(day: LocalDate): List<DueEntry>? {
         slipped + passed.filter { it.kind == DueKind.WINDOW_END && it.status == "open" }.map { it.copy(kind = DueKind.SLIPPED) }
 }
 
-/** `text` has a line for each title when there are titles in it. */
-data class NotificationText(val title: String, val text: String)
-
-private const val TITLES = 7
-private const val TITLE_LENGTH = 80
-
-/**
- * What the notification says of a day (`DueDays.on`), or null when it is to
- * be silent. `entries` null: nothing is saved for that day. That is never
- * passed over, and is never called a day with nothing due.
- */
-fun notificationText(entries: List<DueEntry>?, settings: NotificationSettings): NotificationText? {
-    if (entries == null) return NotificationText("Atlas has nothing saved for today", "Open Atlas to see what is due.")
-    val told = entries.filter { settings.counts(it.kind) }.sortedWith(compareBy({ it.kind }, { it.birthday })).distinctBy { it.id }
-    if (told.isEmpty()) {
-        if (settings.silent) return null
-        val counted = DueKind.entries.filter { settings.counts(it) && !it.late }.joinToString { if (it == DueKind.DATE) "dates and birthdays" else it.more }
-        // It says what was looked for: something that is not counted may be due.
-        return NotificationText("Nothing due today", if (counted == "") "Every kind is switched off in Settings." else "Counted: $counted.")
-    }
-    val late = told.count { it.kind.late }
-    val today = told.size - late
-    val title = when {
-        late == 0 -> "Today: ${things(today)}"
-        today == 0 -> "From before today: ${things(late)}"
-        else -> "Today: ${things(today)} · $late from before"
-    }
-    if (!settings.titles) {
-        return NotificationText(title, told.groupBy { it.kind to it.birthday }.values.joinToString { "${it.size} ${it.first().named(it.size)}" })
-    }
-    val (hidden, named) = told.partition { it.private }
-    val lines = named.take(TITLES).map { "${short(it.title)} · ${it.named(1)}" }.toMutableList()
-    if (named.size > TITLES) lines += "${named.size - TITLES} more"
-    if (hidden.isNotEmpty()) lines += if (hidden.size == 1) "1 private thing" else "${hidden.size} private things"
-    return NotificationText(title, lines.joinToString("\n"))
-}
-
-private fun things(n: Int) = if (n == 1) "1 thing" else "$n things"
-
-private fun short(title: String): String {
-    val line = title.replace(Regex("\\s+"), " ").trim()
-    return if (line.length <= TITLE_LENGTH) line else line.take(TITLE_LENGTH - 1).trimEnd() + "…"
-}
+/** What is told of a day (`DueDays.on`), by the settings: each thing once, what is due that day before what is late. */
+fun dueToTell(entries: List<DueEntry>, settings: NotificationSettings): List<DueEntry> =
+    entries.filter { settings.counts(it.kind) }.sortedWith(compareBy({ it.kind }, { it.birthday })).distinctBy { it.id }
 
 /** The next time the clock says `time`. One that a change of the clock skips is taken as much later. */
 fun nextAlarm(now: ZonedDateTime, time: LocalTime): ZonedDateTime {
@@ -186,7 +148,8 @@ fun lastDay(now: ZonedDateTime, time: LocalTime): LocalDate = if (now.toLocalTim
  * That day, if it is still to be told of. `told`: the last one that was.
  * `passed`: the last one whose time had passed when this time was set, which
  * is not made up for. A day is told of once, also when the clock or the zone
- * goes back over its time, or the time is moved to later that day.
+ * goes back over its time. A time that the user moves to later that day is
+ * another one: `told` is forgotten then (`Daily.arm`).
  */
 fun owedDay(now: ZonedDateTime, time: LocalTime, told: LocalDate?, passed: LocalDate? = null): LocalDate? {
     val last = lastDay(now, time)
@@ -204,13 +167,13 @@ interface NotificationPhone {
     val due: PrivateStore
 
     /**
-     * Sets the next alarm by these settings, or takes away the alarm and the notification when they are off. `anew`: it
-     * was turned on or has another time, so a time that has passed today is not made up for. A day that was told of stays
-     * told of. Not for the main thread.
+     * Sets the next alarm by these settings, or takes away the alarm and the notifications when they are off. `anew`: it
+     * was turned on or has another time, so a time that has passed today is not made up for, and one that is still to come
+     * today comes, also when today was told of. Not for the main thread.
      */
     fun arm(settings: NotificationSettings, anew: Boolean)
 
-    /** Takes away the notification that is there. */
+    /** Takes away the notifications that are there. */
     fun takeAway()
     fun permission(): NotificationPermission
 
@@ -261,7 +224,13 @@ class Notifications(private val phone: NotificationPhone) {
 
     /** The permission may have changed in Android's settings. */
     internal fun refresh() {
-        if (started) allowed.value = phone.permission()
+        if (!started) return
+        val was = allowed.value
+        allowed.value = phone.permission()
+        // Today may be owed: its time came while Android did not allow it.
+        if (was != NotificationPermission.GRANTED && allowed.value == NotificationPermission.GRANTED) scope.launch {
+            one.withLock { if (kept.on) kept.let { withContext(work) { phone.arm(it, anew = false) } } }
+        }
     }
 
     // ------------------------------------------------------- with the engine

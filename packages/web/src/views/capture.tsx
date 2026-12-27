@@ -21,7 +21,7 @@ import { matchCard, type MatchCard } from './thoughts.js';
  * nothing is written. The thought is stored, exactly as typed, at the
  * moment of the answer: same, do it again, add to notes, link as new, new
  * here, or later. The screens make no checklist steps. An area or a topic
- * that matches is no repeat: it is offered as the place (`destinationOf`).
+ * that matches is no repeat: the thought can be put in it (`destinationOf`).
  * Cancel writes nothing and keeps what is typed for the next time capture
  * opens, also after the app was closed (on the device; it never syncs);
  * only `discard` throws it away. The same flow places a thought already in
@@ -36,6 +36,9 @@ export interface PlaceArea {
   readonly title: string;
   readonly topics: readonly { readonly id: string; readonly title: string; readonly isProject: boolean; readonly defaultType: ItemType | null }[];
 }
+
+/** `topicId` when no topic may be suggested: one has to be chosen. */
+const NO_TOPIC = '';
 
 /** What was picked in the place fields; what was left alone is absent. */
 export interface PlaceChoice {
@@ -60,13 +63,22 @@ export function choosePlace(
   return { area: area ?? null, topic: topic ?? null, itemType: choice.itemType ?? topic?.defaultType ?? data.typeChoices[0] ?? null };
 }
 
+/**
+ * Which of an area's topics a new thing goes in when only the area was said:
+ * one whose own type is the thing's type, before any project topic, and for a
+ * task the one called "To-dos" before any other. With none of that type, the
+ * first topic. Null for an area with no topics.
+ */
+export function topicFor(topics: PlaceArea['topics'], itemType: ItemType): PlaceArea['topics'][number] | null {
+  const fitting = topics.filter((topic) => !topic.isProject && (topic.defaultType ?? 'task') === itemType);
+  return (itemType === 'task' ? fitting.find((topic) => topic.title === 'To-dos') : undefined) ?? fitting[0] ?? topics[0] ?? null;
+}
+
 /** A match that is an area or a topic: "Put in this area" and "Put in this topic", in place of Same, Add to notes, and Link as new. */
 export interface MatchDestination {
-  /** "Put in this area" or "Put in this topic". */
+  /** "Put in this area" or "Put in this topic". `actions.putIn` with the match's id does it, at once. */
   readonly label: string;
-  /** What `actions.choose` takes: the place fields then show it, and only "Place as new" stores anything. The type picked before stays. */
-  readonly choice: PlaceChoice;
-  /** The place fields hold it now. */
+  /** It was pressed, and the area has no topic to put anything in, or only finished projects: the place fields hold the area, for a topic to be chosen or made there. */
   readonly picked: boolean;
   /** It can be put there: neither archived nor gone. While the places are read, nothing is said against it. */
   readonly available: boolean;
@@ -76,13 +88,11 @@ export interface MatchDestination {
 export function destinationOf(data: Pick<CaptureData, 'places' | 'placesRead' | 'choice'>, match: MatchCard): MatchDestination | null {
   const { kind, node } = match.row;
   if (kind === 'item') return null;
-  const { areaId, topicId } = data.choice;
-  const here = kind === 'area' ? { areaId: node.id } : { areaId: node.areaId, topicId: node.id };
+  const place = data.places.find((one) => one.id === (kind === 'area' ? node.id : node.areaId));
   return {
     label: kind === 'area' ? 'Put in this area' : 'Put in this topic',
-    choice: { ...here, ...(data.choice.itemType !== undefined ? { itemType: data.choice.itemType } : {}) },
-    picked: areaId === here.areaId && topicId === here.topicId,
-    available: !match.archived && (data.placesRead.status !== 'ready' || data.places.some((place) => place.id === here.areaId)),
+    picked: kind === 'area' && data.choice.areaId === node.id && (place?.topics.length === 0 || data.choice.topicId === NO_TOPIC),
+    available: !match.archived && (data.placesRead.status !== 'ready' || place !== undefined),
   };
 }
 
@@ -177,7 +187,7 @@ export interface CaptureData {
   readonly matchesRead: CaptureRead;
   /** Where something new can go: current areas with their topics. */
   readonly places: readonly PlaceArea[];
-  /** What was picked in the place fields (`actions.choose`), for `choosePlace` and `destinationOf`. Empty each time capture opens. */
+  /** What was picked in the place fields (`actions.choose`), for `choosePlace`. Empty each time capture opens. */
   readonly choice: PlaceChoice;
   /** An area or a topic is among the matches. The question is then "Matches", not "Is this the same thing?", and the fields' heading "Choose a home", not "Something different?". */
   readonly hasDestinations: boolean;
@@ -234,7 +244,7 @@ export interface CaptureActions {
   partOf(nodeId: string): Promise<Resolved<'resolveAsPart'>>;
   /** "Do it again", on a finished match: a new open occurrence, linked to the finished one, with this thought as its original. */
   again(nodeId: string): Promise<Resolved<'doAgain'>>;
-  /** A place or a type picked in the fields, or a match that is one (`destinationOf(…).choice`). It takes the place of what was picked before, and stores nothing. */
+  /** A place or a type picked in the fields. It takes the place of what was picked before, and stores nothing. */
   choose(choice: PlaceChoice): void;
   /** Moves the highlight among the matches. It stops at either end. */
   highlightNext(): void;
@@ -252,6 +262,14 @@ export interface CaptureActions {
   related(nodeId: string, extra?: { readonly topicId?: string; readonly title?: string; readonly itemType?: ItemType }): Promise<Resolved<'resolveAsRelated'>>;
   /** Something new: an item in a topic, a topic in an area, or an area. */
   placeNew(target: NewNodeTarget): Promise<Resolved<'resolveAsNew'>>;
+  /**
+   * "Put in this area" and "Put in this topic", on a match that is one: a new
+   * item there, of the type picked, else the topic's own type, else a task.
+   * An area's topic is `topicFor`'s, and never a finished project. An area
+   * with no other topic stores nothing and is picked in the place fields,
+   * where a topic can be chosen or made.
+   */
+  putIn(nodeId: string): Promise<Resolved<'resolveAsNew'>>;
   /** Stores it and leaves it in the Inbox. */
   later(): Promise<RunOutcome<'captureThought'> | null>;
   /** Answers the "do it again?" offer with yes. */
@@ -297,6 +315,7 @@ function joined(draft: string, text: string | undefined): string {
 type Captured = { readonly ok: true; readonly thoughtId: string; readonly outcome: RunOutcome<'captureThought'> } | { readonly ok: false; readonly outcome: RunOutcome<'captureThought'> };
 
 const NEW_OCCURRENCE = 'New occurrence linked to the finished item.';
+const placeTopic = (topic: NodeView): PlaceArea['topics'][number] => ({ id: topic.id, title: topic.title, isProject: topic.isProject === true, defaultType: topic.defaultType });
 const inTheInbox = (): PlacedNotice => ({ message: 'Waiting in the Inbox.', openId: null });
 
 /** The address of the place a node lives in: "Garden › To buy". */
@@ -491,6 +510,14 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
       return outcome;
     };
 
+    const place = (target: NewNodeTarget, about: string | null): Promise<Resolved<'resolveAsNew'>> =>
+      answer(
+        'resolveAsNew',
+        (thoughtId) => ({ thoughtId, as: target }),
+        about,
+        (value) => ({ message: value === null ? 'Placed.' : `Placed in ${homeOf(value.node)}.`, nodeId: value?.node.id ?? null }),
+      );
+
     /** The matches as shown now, for moving the highlight. */
     const move = (by: 1 | -1): void => {
       const ids = shownIds.current;
@@ -563,13 +590,33 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
           nodeId,
           (value) => ({ message: 'Created next to the related item, and linked to it.', nodeId: value?.node.id ?? null }),
         ),
-      placeNew: (target) =>
-        answer(
-          'resolveAsNew',
-          (thoughtId) => ({ thoughtId, as: target }),
-          null,
-          (value) => ({ message: value === null ? 'Placed.' : `Placed in ${homeOf(value.node)}.`, nodeId: value?.node.id ?? null }),
-        ),
+      placeNew: (target) => place(target, null),
+      putIn: async (nodeId) => {
+        const match = shown.current?.find((one) => one.node.id === nodeId)?.node;
+        const picked = now.current.choice.itemType;
+        if (match === undefined || match.kind === 'item') return null;
+        const placeIn = (topic: Pick<NodeView, 'id' | 'defaultType'>) => place({ kind: 'item', topicId: topic.id, itemType: picked ?? topic.defaultType ?? 'task' }, nodeId);
+        if (match.kind === 'topic') return placeIn(match);
+        // The turn is taken while the area's topics are read, so nothing else is answered meanwhile.
+        if (!takeTurn(nodeId)) return null;
+        let topic: PlaceArea['topics'][number] | null;
+        let finished: boolean;
+        try {
+          // What is archived or in the trash is not among these topics.
+          const { topics } = await runtime.read('getAreaTree', { areaId: nodeId });
+          topic = topicFor(topics.filter((one) => one.topic.status !== 'done').map((one) => placeTopic(one.topic)), picked ?? 'task');
+          finished = topics.length > 0;
+        } catch (error) {
+          patch({ busy: false, refusal: toFacadeError(error), uncertain: false });
+          return null;
+        }
+        patch({ busy: false });
+        // Closed while it was read: nothing is placed.
+        if (!now.current.open) return null;
+        if (topic !== null) return placeIn(topic);
+        patch({ choice: { areaId: nodeId, ...(finished ? { topicId: NO_TOPIC } : {}), ...(picked !== undefined ? { itemType: picked } : {}) } });
+        return null;
+      },
       later: async () => {
         const before = now.current;
         if (before.busy) return null;
@@ -632,7 +679,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
                 {
                   id: tree.data.area.id,
                   title: tree.data.area.title,
-                  topics: tree.data.topics.map(({ topic }) => ({ id: topic.id, title: topic.title, isProject: topic.isProject === true, defaultType: topic.defaultType })),
+                  topics: tree.data.topics.map(({ topic }) => placeTopic(topic)),
                 },
               ],
         ),
@@ -680,7 +727,7 @@ export const useCaptureOpener = (): ((text?: string) => void) => {
  *   multi-line field Enter is a new line. It is off while the matches shown
  *   are for earlier text, while an answer is on its way, and when nothing
  *   matches, so Enter never picks a match that was not seen. On an area or
- *   a topic it picks that place instead (`destinationOf`), and stores nothing.
+ *   a topic it puts the thought there instead (`actions.putIn`).
  * - Ctrl+j and Ctrl+k (`capture.nextMatch`, `capture.previousMatch`) move
  *   the highlight among the matches.
  * - Ctrl+Enter (`capture.later`) decides later: the thought goes to the Inbox.
@@ -702,7 +749,7 @@ export function useCaptureCommands(): void {
     () => {
       if (chosen === null) return;
       if (destination === null) void view.actions.same(chosen.row.id);
-      else view.actions.choose(destination.choice);
+      else void view.actions.putIn(chosen.row.id);
     },
     ready && data.matching === false && chosen !== null && destination?.available !== false,
   );

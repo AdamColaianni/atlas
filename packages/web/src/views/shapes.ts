@@ -288,7 +288,7 @@ export interface NodeRow {
 
 /**
  * How often a routine comes round, kept in the item's `fields.rhythm`. The
- * four values are core's (`RHYTHMS`), and the words are the screens' own; a
+ * six values are core's (`RHYTHMS`), and the words are the screens' own; a
  * value stored by anything else is shown as it is.
  */
 export const RHYTHM_LABELS: Readonly<Record<Rhythm, string>> = {
@@ -296,6 +296,8 @@ export const RHYTHM_LABELS: Readonly<Record<Rhythm, string>> = {
   weekly: 'Weekly',
   'every-two-weeks': 'Every two weeks',
   monthly: 'Monthly',
+  'every-six-months': 'Every six months',
+  yearly: 'Yearly',
 };
 
 /** The rhythm a task gets when it is made a routine. */
@@ -304,7 +306,7 @@ export const DEFAULT_RHYTHM: Rhythm = 'weekly';
 export interface RhythmValue {
   /** One of `RHYTHMS`, or null when none is set or the stored value is not one of them. */
   readonly value: Rhythm | null;
-  /** "Weekly"; the stored text when it is not one of the four; "No rhythm set" when there is none. */
+  /** "Weekly"; the stored text when it is not one of the six; "No rhythm set" when there is none. */
   readonly label: string;
 }
 
@@ -392,6 +394,10 @@ function privateLabel(node: NodeView, privateAreas: ReadonlySet<string> | null):
   if (privateAreas === null || node.kind !== 'item' || node.topicTitle === null) return 'Private through its parent';
   return `Private through ${node.topicTitle}`;
 }
+
+/** Whether it can be added to Do next: an open task that is not archived. */
+export const canGoOnDoNext = (node: Pick<NodeView, 'itemType' | 'status' | 'isArchived'>): boolean =>
+  node.itemType === 'task' && node.status === 'open' && !node.isArchived;
 
 export function rowOf(node: NodeView, context: RowContext): NodeRow {
   const address = addressOf(node);

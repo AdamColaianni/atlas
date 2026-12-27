@@ -172,7 +172,10 @@ function Header({ frame, menu, showMenu, phone, sheet }: { frame: FrameView; men
         className="field capture"
         onSubmit={(e) => {
           e.preventDefault();
-          if (capture.data?.draft.trim()) capture.actions.begin();
+          if (!capture.data?.draft.trim()) return;
+          // Closing capture gives the focus back to where it was opened from. That is the field, also after a press on the arrow: a key typed there would act on the open item.
+          cap.current?.focus();
+          capture.actions.begin();
         }}
       >
         <span id="pen">
@@ -368,6 +371,7 @@ export function Shell() {
       <Capture
         placed={(id) => {
           placed.current = id;
+          document.getElementById('cap')?.focus();
           select(id);
         }}
       />

@@ -45,6 +45,10 @@ class ScreensTest {
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
     fun phone() = pictures("390x860")
 
+    // Set the device density for the activity and every dialog window. 393 × 877 dp at 365 dpi gives 896 × 2000 px.
+    @Test @Config(qualifiers = "w393dp-h877dp-365dpi")
+    fun phonePixels() = pictures("896x2000")
+
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
     fun areaDrawsFromTreeWithoutSourcesOrBatches() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -167,7 +171,7 @@ class ScreensTest {
         field("URL").assertDoesNotExist()
         text("Cancel").performClick()
 
-        // A legacy rhythm on a place has the same four choices as a routine.
+        // A legacy rhythm on a place has the same choices as a routine.
         run {
             check(app.run("editNode", buildJsonObject {
                 put("nodeId", topicId)
@@ -179,7 +183,7 @@ class ScreensTest {
         waitFor { shows("Edit topic") }
         field("Rhythm").assertDoesNotExist()
         fun rhythm(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("sheet")))
-        for (name in listOf("Daily", "Weekly", "Every two weeks", "Monthly")) {
+        for (name in RHYTHMS.keys) {
             check(rhythm(name).fetchSemanticsNode().size.let { it.width >= 48 && it.height >= 48 })
         }
         rhythm("Every two weeks").assertIsSelected()
@@ -253,34 +257,36 @@ class ScreensTest {
         val at = daily.fetchSemanticsNode().positionInWindow
         daily.performClick().assertIsOn()
         check(at == daily.fetchSemanticsNode().positionInWindow)
-        text("Today: 3 things").assertExists()
-        text("1 deadline, 1 routine due, 1 birthday").assertExists()
+        for (label in listOf("Lock screen", "Counts only", "Titles", "Private things always show as a count.",
+            "Stay silent when nothing is due", "Based on this phone’s last sync", "Based on this phone's last sync")) {
+            compose.onNodeWithText(label, substring = true).assertDoesNotExist()
+        }
+        text("Sample entries").assertExists()
+        text("Return books").assertExists()
+        text("Deadline · Home › Library").assertExists()
         val time = field("Time of day").performScrollTo()
         time.performTextReplacement("0730")
         time.performImeAction()
         waitFor { notificationSettingsIn(phone.settings.kept).time == java.time.LocalTime.of(7, 30) }
-        text("Counts only").performScrollTo()
-        scrollBy(136f)
+        text("Add overdue and slipped things").performScrollTo()
+        scrollBy(78f)
         shot("daily-on")
-        text("Preview").performScrollTo()
-        val preview = text("Preview").fetchSemanticsNode().positionInWindow
-        val after = compose.onNodeWithText("Based on this phone’s last sync", substring = true)
-        val below = after.fetchSemanticsNode().positionInWindow
-        text("Titles").performClick()
-        compose.onNodeWithText("Return books · deadline", substring = true).assertExists()
-        compose.onNodeWithText("1 private thing", substring = true).assertExists()
-        check(text("Preview").fetchSemanticsNode().positionInWindow == preview && after.fetchSemanticsNode().positionInWindow == below)
-        after.performScrollTo()
-        scrollBy(36f)
+        text("Birthday · Family › People").performScrollTo()
+        scrollBy(41f)
+        text("· 07:30").assertIsDisplayed()
+        text("Routine due · Garden › Pots").assertIsDisplayed()
         shot("daily-preview")
         for (label in listOf("Deadlines today", "Dates and birthdays today", "Routines due today")) tap(label)
         text("No notification today.").assertExists()
-        tap("Stay silent when nothing is due")
-        text("Nothing due today").assertExists()
         for (label in listOf("Windows ending today", "Windows starting today", "Add overdue and slipped things")) tap(label)
-        text("Today: 2 things · 2 from before").assertExists()
+        text("Window ending · Garden › To buy").assertExists()
+        text("Window starting · Home › Outside").assertExists()
+        text("Overdue · Home › Repairs").assertExists()
+        text("Slipped · Garden › Pond").assertExists()
+        text("Slipped · Garden › Pond").performScrollTo()
+        shot("daily-preview-late")
         val expected = NotificationSettings(true, 7, 30, deadlines = false, dates = false, routines = false,
-            windowsEnding = true, windowsStarting = true, late = true, titles = true, silent = false)
+            windowsEnding = true, windowsStarting = true, late = true)
         waitFor { notificationSettingsIn(phone.settings.kept) == expected }
         fun permission(value: NotificationPermission) = compose.runOnIdle {
             phone.allowed = value
@@ -367,7 +373,9 @@ class ScreensTest {
             waitFor { shown(name) }
         }
         fun choose(from: String, day: String) {
-            val button = field(from).assertIsDisplayed()
+            val button = if (from == "mm/dd/yyyy") compose.onNode(hasText(from) and hasAnyAncestor(hasContentDescription("Date")))
+                else field(from)
+            button.assertIsDisplayed()
             check(button.fetchSemanticsNode().size.height >= 48)
             button.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithContentDescription("2026-12-$day").performClick()
@@ -383,6 +391,10 @@ class ScreensTest {
             }
         }
         open("routine", "Check tire pressure", "rhythm", "weekly")
+        for (name in listOf("Daily", "Weekly", "Every two weeks", "Monthly", "Every six months", "Yearly")) {
+            check(field(name).assertIsDisplayed().fetchSemanticsNode().size.let { it.width >= 48 && it.height >= 48 })
+        }
+        shot("rhythms")
         field("Deadline").assertDoesNotExist()
         field("No date set").assertIsDisplayed()
         field("Never done").assertIsDisplayed()
@@ -422,6 +434,9 @@ class ScreensTest {
             val line = compose.onNodeWithText("$summary · Last done Thu, Dec 24", useUnmergedTree = true)
             check(line.fetchSemanticsNode().size.height <= 20) { "$summary wrapped" }
         }
+        val unset = compose.onNodeWithText("No date set", useUnmergedTree = true).fetchSemanticsNode()
+        val rhythm = compose.onNodeWithText("No rhythm set · Last done Thu, Dec 24", useUnmergedTree = true).fetchSemanticsNode()
+        check(unset.positionInWindow.x == rhythm.positionInWindow.x)
         shot("routine-rows")
         compose.onNodeWithText("Check tire pressure").performClick()
         waitFor { shown("12/31/2026") }
@@ -438,11 +453,27 @@ class ScreensTest {
         switch.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitFor { shown("Next · Mon, Mar 15, 2027") }
         switch.assertIsOn()
-        field("Sat, Mar 15, 2025").assertIsDisplayed()
+        field("03/15/2025").assertIsDisplayed()
         shot("date-yearly")
         switch.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitFor { !shown("Next · Mon, Mar 15, 2027") }
         switch.assertIsOff()
+
+        val clearDate = compose.onNodeWithContentDescription("Clear date")
+        clearDate.performClick()
+        waitFor { !shown("03/15/2025") }
+        val position = switch.assertIsDisplayed().fetchSemanticsNode().positionInWindow
+        shot("date-unset")
+        switch.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitFor { shown("No upcoming date") }
+        switch.assertIsOn()
+        choose("mm/dd/yyyy", "29")
+        waitFor { shown("Next · Tue, Dec 29") }
+        check(position == switch.assertIsOn().fetchSemanticsNode().positionInWindow)
+        shot("date-picked")
+        clearDate.performClick()
+        waitFor { !shown("12/29/2026") }
+        switch.assertIsOn()
 
         open("person", "Romy Green", "birthday", "1992-05-08")
         switch.assertDoesNotExist()
@@ -525,6 +556,109 @@ class ScreensTest {
     }
 
     private fun parity(check: Parity.() -> Unit) = pictures("390x860", parity = check)
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun putInAreaUsesTheChosenType() = parity {
+        val garden = item("Buy a hose splitter").areaId
+        check(engine { run("createTopic", buildJsonObject {
+            put("areaId", garden)
+            put("title", "Herbs")
+            put("defaultType", "idea")
+        }, quiet = true) } is Outcome.Applied)
+        val thought = "Garden"
+        compose.runOnIdle {
+            app.capture.type(thought)
+            app.capture.begin()
+            app.capture.choose(PlaceChoice(type = "idea"))
+        }
+        waitFor { !app.capture.matches.value.looking && shows("Put in this area") }
+        compose.onNodeWithText("Put in this area").performScrollTo().performClick()
+        waitFor { !app.capture.state.value.open }
+        check(app.capture.state.value.draft.isEmpty())
+        compose.onNodeWithText("Placed in Garden › Herbs.").assertIsDisplayed()
+        shot("put-in-area")
+        val placed = engine { reads.answerOf(ReviewReads.ofType("idea")) }.single { it.title == thought }
+        check(placed.topicTitle == "Herbs" && placed.areaId == garden)
+
+        val words = "Hanging herbs"
+        compose.runOnIdle {
+            app.capture.type(words)
+            app.capture.begin()
+        }
+        waitFor { !app.capture.matches.value.looking && shows("Put in this topic") }
+        compose.onNodeWithText("Put in this topic").performScrollTo().performClick()
+        waitFor { !app.capture.state.value.open }
+        val idea = engine { reads.answerOf(ReviewReads.ofType("idea")) }.single { it.title == words }
+        check(idea.topicTitle == "Herbs")
+        compose.runOnIdle { app.show(Opened.Item(idea.id)) }
+        see("Item settings")
+        compose.onNode(hasText("idea") and hasAnyAncestor(hasTestTag("sheet"))).assertIsDisplayed()
+        shot("put-in-topic-type")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun areaWithOnlyFinishedProjectsLeavesTheTopicBlank() = parity {
+        val orchard = engine { finishedOrchard() }
+        compose.runOnIdle {
+            app.capture.type("Orchard path")
+            app.capture.begin()
+        }
+        waitFor { !app.capture.matches.value.looking && shows("Put in this area") }
+        compose.onNodeWithText("Put in this area").performScrollTo().performClick()
+        see("Choose a topic below")
+        compose.onNodeWithText("Choose a topic").assertIsDisplayed()
+        compose.onNodeWithText("Place as new").assertIsNotEnabled()
+        check(app.capture.state.value.choice == PlaceChoice(orchard, ""))
+        shot("area-finished-only")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun routinesOnDoNext() = parity {
+        val topic = item("Buy a hose splitter").topicId!!
+        val names = listOf("Water the seedlings", "Turn the compost", "Check the timer", "Clean the tools", "Prune the hedge")
+        engine {
+            names.forEachIndexed { index, title ->
+                check(run("createItem", buildJsonObject {
+                    put("title", title)
+                    put("topicId", topic)
+                    put("itemType", "routine")
+                    putJsonObject("fields") { put("rhythm", RHYTHMS.values.elementAt(index)) }
+                }, quiet = true) is Outcome.Applied)
+            }
+            val nodes = reads.answerOf(routineNodes).associateBy { it.title }
+            for ((title, day) in listOf(names[1] to 27, names[0] to 24)) {
+                check(run("setDeadline", buildJsonObject {
+                    put("nodeId", nodes.getValue(title).id)
+                    put("deadline", "2026-12-$day")
+                }, quiet = true) is Outcome.Applied)
+            }
+        }
+        fun data() = (app.doNext.value as View.Ready).data
+        waitFor { data().routines.size == 6 && data().routines.count { it.deadline != null } == 2 }
+        check(data().routines.take(2).map { it.title } == names.take(2))
+        val heading = 2 + data().slipped.size + (if (data().overdue.isEmpty()) 0 else 1 + data().overdue.size)
+        list().performScrollToIndex(heading)
+        list().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, -32f) }
+        compose.onNodeWithText("Routines").assertIsDisplayed()
+        icon("Log today ${names.first()}")
+        waitFor { data().routines.first().routine?.doneToday == true }
+        compose.onNodeWithText("Daily · Last done Thu, Dec 24").assertIsDisplayed()
+        compose.onNodeWithText("Next due Fri, Dec 25").assertIsDisplayed()
+        shot("do-next-routines")
+        list().performScrollToNode(hasText("Show all 6"))
+        shot("routines-folded")
+        val last = data().routines.last().title
+        compose.onNodeWithText(last).assertDoesNotExist()
+        tap("Show all 6")
+        list().performScrollToNode(hasText(last))
+        val before = compose.onNodeWithText(last).assertIsDisplayed().fetchSemanticsNode().positionInWindow
+        shot("routines-before")
+        dock("Inbox")
+        see("Unsorted")
+        dock("Do next")
+        check(compose.onNodeWithText(last).assertIsDisplayed().fetchSemanticsNode().positionInWindow == before)
+        shot("routines-return")
+    }
 
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
     fun earlierMonthsKeepTheVisibleRows() = parity {
@@ -815,10 +949,12 @@ class ScreensTest {
     private fun pictures(size: String, datesOnly: Boolean = false, settingsOnly: Boolean = false, parity: (Parity.() -> Unit)? = null) {
         val width = size.substringBefore("x").toInt()
         val height = size.substringAfter("x").toInt()
-        val phone = width == 390
-        val status = if (phone) 48 else 0
-        val nav = if (phone) 24 else 0
-        val gesture = if (phone) 30 else 0
+        val pixels = width == 896
+        val phone = width == 390 || pixels
+        val status = if (pixels) 150 else if (phone) 48 else 0
+        val nav = if (pixels) 56 else if (phone) 24 else 0
+        val gesture = if (pixels) 69 else if (phone) 30 else 0
+        val gutterPx = if (pixels) 32f else 14f
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         SampleEngine().use { engine ->
             val device = if (settingsOnly) NotificationsTest.Phone() else null
@@ -867,17 +1003,19 @@ class ScreensTest {
                         check(pencil == null) { "$name still shows capture under the sheet" }
                     }
                     if (pencil != null) {
-                        check(pencil.boundsInRoot.right == width - 14f) { "$name $size pencil ${pencil.boundsInRoot}" }
-                    }
-                    if (name == "timeline-live-full") {
-                        val exit = compose.onNodeWithText("Exit full screen").fetchSemanticsNode().boundsInWindow
-                        check(exit.top >= status)
+                        check(pencil.boundsInRoot.right == width - gutterPx) { "$name $size pencil ${pencil.boundsInRoot}" }
                     }
                     val bottom = compose.onAllNodesWithTag("dock").fetchSemanticsNodes().singleOrNull()
                     if (bottom != null) {
                         check(bottom.boundsInWindow.bottom == height - nav.toFloat()) { "$name ${bottom.boundsInWindow}" }
                         val page = hasAnyAncestor(hasTestTag("page"))
                         val controls = page and (hasClickAction() or hasScrollAction())
+                        val undo = compose.onAllNodes(hasText("Undo") and hasAnyAncestor(hasTestTag("bottom-tools")))
+                            .fetchSemanticsNodes().singleOrNull()
+                        if (undo != null) {
+                            check(undo.size.height >= 48 && undo.boundsInRoot.left == gutterPx)
+                            check(compose.onNodeWithTag("page").fetchSemanticsNode().boundsInRoot.bottom <= undo.boundsInRoot.top)
+                        }
                         for (node in compose.onAllNodes(controls).fetchSemanticsNodes()) {
                             check(node.boundsInRoot.isEmpty || node.boundsInRoot.bottom <= bottom.boundsInRoot.top) {
                                 "$name $size: page control ${node.boundsInRoot} under bottom tools ${bottom.boundsInRoot}"
@@ -912,7 +1050,8 @@ class ScreensTest {
                         val buttons = listOf("Cancel", "Decide later in Inbox", "Place as new").map {
                             compose.onAllNodesWithText(it).onLast().assertIsDisplayed().fetchSemanticsNode().boundsInWindow
                         }
-                        check(buttons.all { it.height == 44f && it.top == buttons.first().top } &&
+                        val heightPx = with(compose.density) { target.roundToPx().toFloat() }
+                        check(buttons.all { it.height == heightPx && it.top == buttons.first().top } &&
                             buttons.zipWithNext().all { (a, b) -> a.right < b.left }) { "$name $size action order or wrap: $buttons" }
                     }
                     when {
@@ -928,7 +1067,6 @@ class ScreensTest {
                         name.startsWith("detail-") -> sheet("detail", "Buy a hose splitter", "Item settings", "When will you get to it?")
                         name in listOf("thought-initial", "thought-changed", "thought-clear", "thought-error") ->
                             sheet("thought", "Inbox thought", "Edit wording…")
-                        name.startsWith("full-") -> fixed("full", hasText("Exit full screen"))
                         name in listOf("waiting-lookup", "waiting-suggestion") -> sheet("waiting", "Waiting on", "Mark waiting")
                         name.startsWith("schedule-") -> sheet("bulk", "Schedule 2 items", "Next week", "Schedule")
                         name == "calendar" || name.startsWith("calendar-") -> {
@@ -949,9 +1087,8 @@ class ScreensTest {
                                 check(positions.getOrPut("mail $label") { at } == at)
                             }
                         }
-                        name.startsWith("put-") -> {
-                            val group = name.removeSuffix("-selected").removeSuffix("-topic")
-                            sheet(group, "Buy concert tickets", "Choose a home", "Place as new")
+                        name == "put-capture" || name == "put-inbox" -> {
+                            sheet(name, "Buy concert tickets", "Choose a home", "Place as new")
                             compose.onNodeWithText("Same").assertDoesNotExist()
                             compose.onNodeWithText("Add to notes").assertDoesNotExist()
                             compose.onNodeWithText("Link as new").assertDoesNotExist()
@@ -989,6 +1126,12 @@ class ScreensTest {
                             fixed("feedback", hasTestTag("page"))
                             fixed("feedback", hasTestTag("dock"))
                             fixed("feedback", hasText("Slipped"))
+                            if (name == "feedback-message" || name == "feedback-long") {
+                                val message = "Placed in Community choir › Concerts for the coming year."
+                                if (name == "feedback-message") compose.onNodeWithText("Undo").assertDoesNotExist()
+                                val bounds = compose.onNodeWithText(message).fetchSemanticsNode().boundsInWindow
+                                check(positions.getOrPut("message bounds") { bounds } == bounds)
+                            }
                             if (name == "feedback-offline") compose.onNodeWithText("Offline · Saved here").assertIsDisplayed()
                         }
                         name == "closest-loading" -> {
@@ -1082,6 +1225,33 @@ class ScreensTest {
                 waitFor { app.engine.state.value == EngineState(mark, trouble) }
             }
             try {
+                if (pixels) {
+                    val samples = examples { true }
+                    for (name in listOf("inbox-scrolled", "move", "area-routines", "routine", "put-capture", "change-type", "dates-private",
+                        "timeline", "next-folded", "month-folded", "preferences")) {
+                        compose.runOnIdle { scene = { key(name) { samples.getValue(name)() } } }
+                        bars()
+                        if (name == "preferences") {
+                            compose.onNodeWithText("UTC").performScrollTo().performClick()
+                            bars()
+                        }
+                        shot(name)
+                        if (name == "move" || name == "preferences") {
+                            val field = compose.onNodeWithContentDescription("Filter")
+                            field.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+                            keyboard(900)
+                            check(field.assertIsDisplayed().fetchSemanticsNode().size.height >= 108)
+                            shot("ime-$name")
+                            if (name == "preferences") {
+                                field.performTextReplacement("new y")
+                                compose.onNodeWithText("America/New_York").assertIsDisplayed()
+                                shot("zone-filter")
+                            }
+                            keyboard(0)
+                        }
+                    }
+                    return
+                }
                 if (parity != null) {
                     compose.runOnIdle { engine.connect(app.engine) }
                     waitFor { app.doNext.value is View.Ready && app.inboxCount.value > 0 }
@@ -1118,6 +1288,8 @@ class ScreensTest {
                 keyboard(390, hasContentDescription("Capture a thought…"))
                 compose.onNodeWithContentDescription("Capture a thought").assertDoesNotExist()
                 shot("keyboard")
+                check(compose.onNodeWithTag("page").fetchSemanticsNode().boundsInRoot.bottom ==
+                    compose.onNodeWithTag("dock").fetchSemanticsNode().boundsInRoot.top)
                 keyboard(0, hasContentDescription("Capture a thought…"))
                 val today = compose.onNodeWithText("Today").fetchSemanticsNode().positionInWindow
                 fun captureDraft(name: String, text: String, ask: () -> Unit) {
@@ -1168,6 +1340,8 @@ class ScreensTest {
                 tap("Same")
                 waitFor { !app.capture.state.value.open && app.inboxCount.value == 4 }
                 compose.onNodeWithText("Unsorted").assertIsDisplayed()
+                compose.mainClock.advanceTimeBy(5000)
+                shot("inbox-undo")
                 tap("Undo")
                 waitFor { app.inboxCount.value == 5 }
                 field.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus).assertIsFocused()
@@ -1180,9 +1354,13 @@ class ScreensTest {
                 waitFor { app.capture.matches.value.rows.isNotEmpty() && !app.capture.matches.value.looking }
                 shot("capture")
                 compose.onAllNodesWithText("Put in this topic").onFirst().performScrollTo().performClick()
-                waitFor { app.capture.state.value.choice.topicId != null && app.capture.place.value.choice == app.capture.state.value.choice &&
-                    app.capture.place.value.topic?.id == app.capture.state.value.choice.topicId }
+                waitFor { !app.capture.state.value.open }
+                check(app.capture.state.value.draft.isEmpty())
+                compose.onNodeWithText("Placed in Garden › Spring planting.").assertIsDisplayed()
                 shot("capture-topic-live")
+                field.performTextInput("Concert tickets")
+                icon("Review thought")
+                waitFor { app.capture.place.value.area != null && !app.capture.matches.value.looking }
                 compose.onNodeWithText("Area").performScrollTo()
                 compose.onAllNodesWithText(app.capture.place.value.area!!.title).onLast().performClick()
                 shot("picker")
@@ -1222,12 +1400,10 @@ class ScreensTest {
                 icon("Review thought")
                 waitFor { !app.capture.matches.value.looking && app.capture.matches.value.rows.any { it.row.kind == "area" } }
                 tap("Put in this area")
-                waitFor { app.capture.place.value.choice.areaId != null && app.capture.place.value.topic != null }
-                check(app.capture.place.value.area?.private == true && app.capture.place.value.topic?.private == true)
-                shot("capture-area-live")
-                tap("Place as new")
                 waitFor { !app.capture.state.value.open }
-                compose.onNodeWithText("Placed in Community choir", substring = true).assertIsDisplayed()
+                check(app.capture.state.value.draft.isEmpty())
+                compose.onNodeWithText("Placed in Community choir › People.").assertIsDisplayed()
+                shot("capture-area-live")
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(5, java.util.concurrent.TimeUnit.SECONDS)
                 say("needs-update")
                 shot("update")
@@ -1256,12 +1432,32 @@ class ScreensTest {
                 compose.onNodeWithText("Dark").performScrollTo().performClick().assertIsSelected()
                 compose.onNodeWithText("Light").performClick().assertIsSelected()
                 shot("theme")
+                compose.onNodeWithText("UTC").performScrollTo().performClick()
+                bars()
+                val zoneFilter = compose.onNodeWithContentDescription("Filter")
+                val zoneSheet = compose.onNodeWithTag("sheet")
+                val zoneTop = zoneSheet.fetchSemanticsNode().boundsInWindow.top
+                zoneFilter.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+                keyboard(390)
+                val zones = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("sheet")))
+                val bounds = zones.fetchSemanticsNode().boundsInWindow
+                check(bounds.bottom == height - 390 - 6f && bounds.height >= 100)
+                zones.performScrollToIndex(25)
+                shot("zone-keyboard")
+                zoneFilter.performTextReplacement("NeW y")
+                compose.onNodeWithText("America/New_York").assertIsDisplayed()
+                check(zoneSheet.fetchSemanticsNode().boundsInWindow.top == zoneTop)
+                shot("zone-filter")
+                zoneFilter.performTextReplacement("new york ")
+                compose.onNodeWithText("America/New_York").assertIsDisplayed()
+                shot("filter-trailing-space")
+                zoneFilter.performTextReplacement("New_Y")
+                compose.onNodeWithText("America/New_York").assertIsDisplayed()
+                keyboard(0)
+                icon("Close")
                 tap("Timeline")
                 waitFor { compose.onAllNodesWithText("Manage periods").fetchSemanticsNodes().isNotEmpty() }
                 shot("timeline-live")
-                tap("Full screen")
-                shot("timeline-live-full")
-                tap("Exit full screen")
                 tap("Manage periods")
                 waitFor { compose.onAllNodesWithText("View list").fetchSemanticsNodes().isNotEmpty() }
                 shot("periods-live")
@@ -1499,6 +1695,21 @@ class ScreensTest {
                     }
                     shot(name)
                     when (name) {
+                        "detail-clear", "thought-clear" -> {
+                            val sheet = hasAnyAncestor(hasTestTag("sheet"))
+                            val undo = compose.onNode(hasText("Undo") and sheet and !hasAnyAncestor(hasScrollAction()))
+                                .assertIsDisplayed().fetchSemanticsNode()
+                            check(undo.size.height >= 48 && undo.boundsInWindow.left == gutterPx + 4)
+                            val body = compose.onNode(hasScrollAction() and sheet and !hasAnyAncestor(hasScrollAction()))
+                            check(body.fetchSemanticsNode().boundsInWindow.bottom <= undo.boundsInWindow.top)
+                            if (name == "detail-clear") {
+                                val deadline = compose.onNodeWithContentDescription("Deadline").performScrollTo()
+                                val control = deadline.assertIsDisplayed().fetchSemanticsNode()
+                                check(control.boundsInWindow.height == control.size.height.toFloat())
+                                check(control.boundsInWindow.bottom <= undo.boundsInWindow.top)
+                                shot("item-undo")
+                            }
+                        }
                         "trash" -> {
                             compose.onNode(hasText("Note from Atlas") and hasAnyAncestor(hasTestTag("page"))).assertIsDisplayed()
                             compose.onNodeWithText("Scrubbed").assertIsDisplayed()
@@ -1517,7 +1728,23 @@ class ScreensTest {
                         "create-area", "create-topic", "period-edit", "period-new", "selection-list", "list-edit", "list-rule" -> form(name, "Name")
                         "fields", "notes" -> form(name, "Notes")
                         "thought-edit" -> form(name, "Your words")
-                        "move", "merge", "link", "person-choose", "add" -> form(name, "Filter")
+                        "move" -> {
+                            val choices = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("sheet")))
+                            fun checkList() {
+                                val footer = compose.onNodeWithTag("sheet-actions").fetchSemanticsNode().boundsInWindow
+                                val list = choices.fetchSemanticsNode().boundsInWindow
+                                check(list.height >= 96 && list.bottom == footer.top) { "Move list $list above $footer" }
+                            }
+                            checkList()
+                            form(name, "Filter")
+                            keyboard(390)
+                            checkList()
+                            choices.performScrollToIndex(16)
+                            compose.onNodeWithText("Planting bed 14").assertIsDisplayed().performClick()
+                            compose.onNodeWithText("Move").assertIsEnabled()
+                            keyboard(0)
+                        }
+                        "merge", "link", "person-choose", "add" -> form(name, "Filter")
                         "link-url" -> form(name, "URL")
                         "link-folder" -> form(name, "Absolute folder path")
                         "waiting-edit" -> form(name, "Person or event")
@@ -1559,13 +1786,11 @@ class ScreensTest {
                             compose.onNodeWithText("Edited the original wording").performScrollTo().assertIsDisplayed()
                         }
                         "put-capture", "put-inbox" -> {
-                            tap("Put in this area")
-                            compose.onNodeWithText("Selected · Concerts · idea").assertIsDisplayed()
-                            shot("$name-selected")
-                            tap("Put in this topic")
-                            compose.onNodeWithText("Selected · To buy · idea").assertIsDisplayed()
-                            shot("$name-topic")
+                            for (label in listOf("Put in this area", "Put in this topic")) {
+                                check(compose.onNodeWithText(label).assertIsEnabled().fetchSemanticsNode().size.height >= 48)
+                            }
                         }
+                        "destination-empty" -> compose.onNodeWithText("No topics here · Create a topic below").assertIsDisplayed()
                         "hand", "add" -> {
                             val filter = compose.onNodeWithContentDescription("Filter")
                             filter.performScrollTo().performTextReplacement("Garden")
@@ -1581,6 +1806,21 @@ class ScreensTest {
                             compose.onNodeWithText("2 selected").assertIsDisplayed()
                             shot("$name-ime-empty")
                             keyboard(0)
+                        }
+                        "next-folded", "month-folded" -> {
+                            val list = compose.onNode(hasScrollToIndexAction())
+                            val toggle = hasText("Show all 8")
+                            list.performScrollToNode(toggle)
+                            val fifth = compose.onAllNodesWithText("Repair the cold frame").onFirst()
+                            val before = fifth.assertIsDisplayed().fetchSemanticsNode().positionInWindow
+                            compose.onAllNodes(toggle).onFirst().performClick()
+                            check(fifth.fetchSemanticsNode().positionInWindow == before)
+                            shot("$name-expanded")
+                            list.performScrollToNode(hasText("Show recent"))
+                            compose.onAllNodesWithText("Check the timer").onFirst().assertIsDisplayed()
+                            tap("Show recent")
+                            list.performScrollToNode(toggle)
+                            compose.onAllNodes(toggle).onFirst().assertIsDisplayed()
                         }
                         "busyweek" -> {
                             tap("Show all 35")
@@ -1635,6 +1875,14 @@ class ScreensTest {
                             }
                             shot("capture-motion")
                             compose.runOnIdle { motion.scaleFactor = 1f }
+                        }
+                        "today-folded-order" -> {
+                            tap("Reorder")
+                            val move = compose.onNodeWithContentDescription("Move Repair the cold frame down")
+                            move.performScrollTo().assertIsDisplayed()
+                            shot("today-fifth-down")
+                            move.performClick()
+                            compose.onNodeWithContentDescription("Move Test the soil down").assertIsDisplayed()
                         }
                         "today-order" -> {
                             tap("Reorder")
@@ -1715,33 +1963,35 @@ private fun drawSystem(file: File, status: Int, nav: Int, ime: Int, dark: Boolea
     val canvas = Canvas(bitmap)
     modal?.draw(canvas)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val w = bitmap.width.toFloat()
-    val h = bitmap.height.toFloat()
+    val scale = if (status == 150) 365f / 160 else 1f
+    canvas.scale(scale, scale)
+    val w = bitmap.width / scale
+    val h = bitmap.height / scale
     if (status > 0) {
         paint.color = Color.BLACK
-        canvas.drawCircle(w / 2, status / 2f, 11f, paint)
+        canvas.drawCircle(w / 2, status / (2 * scale), 11f, paint)
         paint.color = if (dark) Color.WHITE else Color.BLACK
         paint.textSize = 14f
         canvas.drawText("10:24", 26f, 32f, paint)
         canvas.drawText("5G   86%", w - 84f, 32f, paint)
     }
     if (ime > 0) {
-        val y = h - ime
+        val y = h - ime / scale
         paint.color = Color.rgb(15, 26, 31)
         canvas.drawRect(0f, y, w, h, paint)
         paint.color = Color.LTGRAY
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = 14f
-        canvas.drawText("Keyboard · $ime dp", w / 2, y + 42, paint)
+        canvas.drawText("Keyboard · ${(ime / scale).toInt()} dp", w / 2, y + 42, paint)
         if (ime >= 260) {
             paint.textSize = 21f
             listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { i, row ->
                 row.forEachIndexed { j, letter ->
-                    canvas.drawText(letter.toString(), w / 2 + (j - (row.length - 1) / 2f) * w / 10, y + (i + 2) * ime / 7, paint)
+                    canvas.drawText(letter.toString(), w / 2 + (j - (row.length - 1) / 2f) * w / 10, y + (i + 2) * ime / scale / 7, paint)
                 }
             }
             paint.color = Color.DKGRAY
-            canvas.drawRoundRect(w * .26f, h - ime / 5, w * .74f, h - ime / 10, 22f, 22f, paint)
+            canvas.drawRoundRect(w * .26f, h - ime / scale / 5, w * .74f, h - ime / scale / 10, 22f, 22f, paint)
         }
     }
     if (nav > 0) {

@@ -99,4 +99,21 @@ describe('a routine logged on two devices offline', () => {
     expect(read(world.server, id)).toEqual({ due: '2025-07-26', done: ['2025-07-19', '2025-07-17'] });
     expectAllAlike([a, b]);
   });
+
+  test('a server that does not know the rhythm keeps the text and every log, and the date waits for a newer server', () => {
+    const { a, b, id } = apart();
+    expect(local(world, a, 'editNode', { nodeId: id, fields: { rhythm: 'every-six-months' } })).toBeNull();
+    expect(log(a, id, '2025-07-19')).toBeNull();
+    expect(read(a.db, id).due).toBe('2026-01-19');
+    app.old = true;
+    for (const device of [a, b]) settle(world, device);
+    expect(read(world.server, id)).toEqual({ due: '2025-07-15', done: ['2025-07-19'] });
+    expect(getNode(world.server, id).node.fields).toEqual({ rhythm: 'every-six-months' });
+    expectAllAlike([a, b]);
+    app.old = false;
+    expect(log(b, id, '2025-07-18')).toBeNull();
+    for (const device of [b, a]) settle(world, device);
+    expect(read(world.server, id).due).toBe('2026-01-19');
+    expectAllAlike([a, b]);
+  });
 });

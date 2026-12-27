@@ -16,9 +16,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
+internal val routineNodes = ReviewReads.ofType("routine")
+
 /** What Do next and the Inbox's number are made of. Of the thoughts there is only how many. */
 @Serializable
-private data class Last(val settings: Settings, val periods: List<Period>, val doNext: DoNext, val overdue: List<Node>, val areas: List<AreaSummary>, val inbox: Int, val anchors: List<WindowAnchor> = emptyList())
+private data class Last(val settings: Settings, val periods: List<Period>, val doNext: DoNext, val overdue: List<Node>, val routines: List<Node>, val areas: List<AreaSummary>, val inbox: Int, val anchors: List<WindowAnchor> = emptyList())
 
 private const val SETTLED_MS = 300L
 
@@ -57,6 +59,7 @@ class LastScreen(private val store: PrivateStore) {
             Queries.periods.key to periods,
             Queries.doNext.key to doNext,
             Queries.overdue.key to overdue,
+            routineNodes.key to routines,
             Queries.areas.key to areas,
             usedAnchors.key to anchors,
         )
@@ -124,6 +127,7 @@ class LastScreen(private val store: PrivateStore) {
                     reads.fresh(Queries.periods) ?: return@launch,
                     reads.fresh(Queries.doNext) ?: return@launch,
                     reads.fresh(Queries.overdue) ?: return@launch,
+                    reads.fresh(routineNodes) ?: return@launch,
                     reads.fresh(Queries.areas) ?: return@launch,
                     reads.fresh(Queries.inbox)?.size ?: return@launch,
                     reads.fresh(usedAnchors) ?: return@launch,

@@ -63,7 +63,7 @@ data class Again(val nodeId: String, val title: String, val counted: String, val
 
 data class MatchRow(
     val row: Row, val why: String, val done: Boolean,
-    val areaId: String? = null, val archived: Boolean = false,
+    val areaId: String? = null, val archived: Boolean = false, val defaultType: String? = null,
 )
 data class Matches(val rows: List<MatchRow> = emptyList(), val looking: Boolean = false, val problem: String? = null, internal val first: Node? = null)
 
@@ -145,7 +145,8 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
                                 if (match.done) "Finished" + (match.doneAt?.let { " " + context.format.date(context.format.dayOf(it)) } ?: "") else null,
                                 if (match.archived) "Archived" else null,
                             )
-                            MatchRow(context.row(match.node), more.joinToString(" · "), match.done, match.node.areaId, match.archived)
+                            MatchRow(context.row(match.node), more.joinToString(" · "), match.done,
+                                match.node.areaId, match.archived, match.node.defaultType)
                         },
                         first = found.data.firstOrNull()?.node,
                     )
@@ -338,7 +339,49 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
         val picked = now.value.choice
         if (place.loading || (picked.areaId != null && picked.areaId != place.area?.id) ||
             (picked.topicId != null && picked.topicId != topic.id) || (picked.type != null && picked.type != place.type)) return
-        answer("resolveAsNew", null, { put("thoughtId", it); putJsonObject("as") { put("kind", "item"); put("topicId", topic.id); put("itemType", place.type) } }) { answer ->
+        placeInTopic(topic.id, place.type)
+    }
+
+    internal fun placeInTopic(topicId: String, type: String = now.value.choice.type ?: "task") {
+        val state = now.value
+        if (!state.canAnswer) return
+        turn(null) { resolveNew(state, topicId, type) }
+    }
+
+    fun putIn(match: MatchRow) {
+        val state = now.value
+        if (!state.canAnswer || match.archived) return
+        val id = match.row.id
+        turn(id) {
+            val topic = if (match.row.kind == "topic") Choice(id, match.row.title, match.defaultType) else {
+                val topics = try {
+                    atlas.reads.answerOf(Queries.areaTree(id)).topics.map { it.topic }
+                } catch (error: EngineError) {
+                    now.update { it.copy(problem = error.message) }
+                    return@turn
+                }
+                // Same order as topicFor on Linux. An unset default counts as task.
+                val wanted = state.choice.type ?: "task"
+                val available = topics.filter { it.status != "done" }
+                val fitting = available.filter { it.isProject != true && (it.defaultType ?: "task") == wanted }
+                val preferred = fitting.find { wanted == "task" && it.title == "To-dos" }
+                val destination = preferred ?: fitting.firstOrNull() ?: available.firstOrNull()
+                if (destination == null) {
+                    // An explicit blank keeps the fields from suggesting a finished project.
+                    choose(PlaceChoice(id, if (topics.isEmpty()) null else "", state.choice.type))
+                    return@turn
+                }
+                Choice(destination.id, destination.title, destination.defaultType)
+            }
+            resolveNew(state, topic.id, state.choice.type ?: topic.type ?: "task")
+        }
+    }
+
+    private suspend fun resolveNew(state: CaptureState, topicId: String, type: String) {
+        answerInTurn(state, "resolveAsNew", {
+            put("thoughtId", it)
+            putJsonObject("as") { put("kind", "item"); put("topicId", topicId); put("itemType", type) }
+        }) { answer ->
             finish(answer?.node?.let { node -> "Placed in ${listOfNotNull(node.areaTitle, node.topicTitle).joinToString(" › ")}." } ?: "Placed.", answer?.node)
         }
     }
@@ -397,16 +440,18 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
     private fun answer(name: String, about: String?, input: kotlinx.serialization.json.JsonObjectBuilder.(thoughtId: String) -> Unit, done: (OperationAnswer?) -> Unit) {
         val state = now.value
         if (!state.canAnswer) return
-        turn(about) {
-            // The answer, not the storing, is what Undo takes back.
-            val placing = state.placing ?: store(state.draft, quiet = true) ?: return@turn
-            // From here on the thought exists: a refused answer must not store it twice.
-            now.update { it.copy(placing = placing) }
-            val asked: JsonObject = buildJsonObject { input(placing.thoughtId) }
-            when (val outcome = atlas.run(name, asked)) {
-                is Outcome.Applied -> done(outcome.answer)
-                is Outcome.Failed -> refused(outcome)
-            }
+        turn(about) { answerInTurn(state, name, input, done) }
+    }
+
+    private suspend fun answerInTurn(state: CaptureState, name: String, input: kotlinx.serialization.json.JsonObjectBuilder.(String) -> Unit, done: (OperationAnswer?) -> Unit) {
+        // The answer, not the storing, is what Undo takes back.
+        val placing = state.placing ?: store(state.draft, quiet = true) ?: return
+        // From here on the thought exists: a refused answer must not store it twice.
+        now.update { it.copy(placing = placing) }
+        val asked: JsonObject = buildJsonObject { input(placing.thoughtId) }
+        when (val outcome = atlas.run(name, asked)) {
+            is Outcome.Applied -> done(outcome.answer)
+            is Outcome.Failed -> refused(outcome)
         }
     }
 

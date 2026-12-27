@@ -26,7 +26,7 @@ Rules:
 
 1. Scheduling is one choice from a few next windows.
 2. An item whose window has not opened stays out of the Do next candidates. It is visible on the timeline, which shows that it is handled.
-3. When a window opens, its items appear as candidates for Do next. No notification is sent at that moment. The Android app can send one a day that lists what is due that day, and if chosen the windows that open; it is off by default.
+3. When a window opens, its items appear as candidates for Do next. No notification is sent at that moment. The Android app can tell once a day what is due that day, one notification for each thing, and if chosen of the windows that open; it is off by default.
 4. When a window closes with the item unfinished, the item has **slipped** and asks for one decision: do it now, give it a new window, move it to someday, or archive it. Items never pile up silently in the past.
 
 An example: "Mend the marionette", one item in the Puppet theater area, window "September 2025" or "before Lampfest". The thought is captured once. When it comes back and is typed again, the app answers with the item and its window, and records a repeat.
@@ -36,10 +36,10 @@ An example: "Mend the marionette", one item in the Puppet theater area, window "
 A routine's **next due date** is its deadline. It is marked on the timeline on its day, and it reads as overdue after it.
 
 1. The date is set and cleared as any deadline is. A routine has none until one is set.
-2. A routine's rhythm is daily, weekly, every two weeks, or monthly. One step of it is one day, seven days, fourteen days, or one calendar month.
+2. A routine's rhythm is daily, weekly, every two weeks, monthly, every six months, or yearly. One step of it is one day, seven days, fourteen days, or one, six, or twelve calendar months.
 3. A log for today sets the date to today plus one step, whatever the date was, also one set by hand.
 4. A log for an earlier day is entered late. It counts one step from the newest day the routine was done, and the date moves there only if that is later than the date it has. It never moves the date earlier.
-5. A month counted from a day the next month does not have ends on that month's last day. A monthly routine follows the day it was done: one done on January 31 is next due on February 28, and done on that day, next on March 28. It does not go back to the 31st.
+5. Months counted from a day the month they lead to does not have end on that month's last day. A monthly routine follows the day it was done: one done on January 31 is next due on February 28, and done on that day, next on March 28. It does not go back to the 31st.
 6. Days are days in the user's time zone. A day that has not come yet cannot be logged. One that an earlier version of Atlas stored is kept in the log and decides nothing until that day.
 7. A routine with no date gets none by being logged. One with no rhythm, or with a rhythm of any other wording, keeps the date it has.
 8. Undoing a log takes back the entry and puts the date back that was there before it. If the routine was logged again since, the later log is undone first.

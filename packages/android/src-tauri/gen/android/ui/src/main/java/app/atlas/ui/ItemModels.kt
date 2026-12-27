@@ -118,6 +118,9 @@ internal object ItemQueries {
 
     /** By the ids asked for, at most 500; one that was merged away gives the node it went into. */
     fun nodes(ids: List<String>) = Query("getNodes", buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } }; put("includeTrashed", true) }, MapSerializer(String.serializer(), Node.serializer()))
+
+    /** One node, which may be in the trash. */
+    fun seen(id: String) = Query("getNodes", buildJsonObject { putJsonArray("ids") { add(id) }; put("includeTrashed", true) }, MapSerializer(String.serializer(), Seen.serializer()))
     fun thought(id: String) = Query("getThought", buildJsonObject { put("thoughtId", id) }, Thought.serializer())
     const val HISTORY_PAGE = 5000
     fun thoughtHistory(id: String, after: Long = 0, limit: Int = HISTORY_PAGE) = Query("listVisibleEvents", buildJsonObject {

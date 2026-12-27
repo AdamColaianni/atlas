@@ -421,10 +421,9 @@ async function offline() {
     await press(inDialog('//label[starts-with(normalize-space(.), "Topic")]//option[@value="+"]'));
     await says('New topic');
     await fill(inDialog('//input[@name="title"]'), 'Seeds');
-    await press(inDialog(button('Create topic')));
-    await until('the new topic to be chosen', async () => (await app.script('return [...document.querySelectorAll("[role=dialog] select")][1]?.selectedOptions[0]?.innerText ?? ""')) === 'Seeds');
     await shot('place-dialog');
-    await press(inDialog(button('Place as new')));
+    // The thought goes into the topic made for it.
+    await press(inDialog(button('Create topic')));
     await says('Placed in Garden › Seeds.');
     await says('Inbox zero.');
     await see(NAV('Garden'));

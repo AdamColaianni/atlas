@@ -64,7 +64,7 @@ class CaptureFieldTest {
                 assertEquals("half a thought more\nhttps://example.org/sheds", app.capture.state.value.draft)
                 assertEquals(listOf("Garden and shed"), app.forms.keys.flatMap { app.forms.of(it)!!.values.values })
 
-                // From the review of the thought, the menu, a search, and the full screen.
+                // From the review of the thought, the menu, a search, and Timeline.
                 compose.runOnIdle(app.capture::begin)
                 asked(app.capture::toField)
                 compose.onNodeWithContentDescription("Navigation").performClick()
@@ -72,8 +72,7 @@ class CaptureFieldTest {
                 compose.onNodeWithContentDescription("Search Atlas").performClick()
                 asked(app.capture::toField)
                 tap("Timeline")
-                waitFor { shows("Full screen") }
-                tap("Full screen")
+                waitFor { shows("Manage periods") }
                 asked(app.capture::toField)
                 assertEquals("half a thought more\nhttps://example.org/sheds", app.capture.state.value.draft)
             } finally {

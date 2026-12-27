@@ -262,7 +262,8 @@ export function SidePanel({
   keepFocus = false,
 }: OverlayProps & { phone: boolean; label?: string; /** It opened by itself: typing goes on where it was. */ keepFocus?: boolean }) {
   const [keep] = useState(keepFocus);
-  const ref = useModal<HTMLElement>(true, { modal: phone, onClose: close, keepFocus: keep && !phone });
+  // The panel itself takes the focus, not its Close button, which Space would press.
+  const ref: RefObject<HTMLElement | null> = useModal<HTMLElement>(true, { modal: phone, onClose: close, keepFocus: keep && !phone, initialFocus: () => ref.current });
   return (
     <section ref={ref} id="detail" tabIndex={-1} aria-label={label} role={phone ? 'dialog' : 'region'} aria-modal={phone || undefined}>
       <IconButton className="x" name="close" label="Close" onClick={close} />

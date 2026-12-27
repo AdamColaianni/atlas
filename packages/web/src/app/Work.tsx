@@ -3,6 +3,9 @@ import {
   useSelection,
   useCommand,
   useCommandWhen,
+  useOverlays,
+  useNavigation,
+  fieldKind,
   useNodePicker,
   moveTargets,
   useWindowChoices,
@@ -18,7 +21,7 @@ import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Editor } from '../ui/overlay.js';
 import { useRowKeys } from './Rows.js';
-import { focusedRow, useCommandWithin } from './row-focus.js';
+import { useCommandWithin, useCursorRow } from './row-focus.js';
 import { ListForm } from './ListForm.js';
 
 import { Picks } from './Picks.js';
@@ -106,6 +109,7 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
   const items = rows.filter((r) => r.kind === 'item'),
     selection = useSelection(items.map((r) => r.id)),
     action = useAction(),
+    overlays = useOverlays(),
     ids = selection.ids;
   const done = () => {
     action.clear();
@@ -121,8 +125,9 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
   };
   useCommand('list.extendNext', () => extend('next'), !!items.length);
   useCommand('list.extendPrevious', () => extend('previous'), !!items.length);
+  const cursor = useCursorRow();
   const focusedItem = () => {
-    const id = focusedRow()?.closest<HTMLElement>('[data-i]')?.dataset.i;
+    const id = cursor()?.closest<HTMLElement>('[data-i]')?.dataset.i;
     return id && items.some((i) => i.id === id) ? id : null;
   };
   const toggle = (range = false) => {
@@ -143,6 +148,8 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
     !!items.length,
   );
   useCommand('list.clear', done, !!mode);
+  // Escape in a field only leaves the field.
+  useCommandWhen('overlay.close', done, () => mode === 'select' && !overlays.depth && fieldKind({ target: document.activeElement }) === null);
   useCommand('list.reorder', () => set(mode === 'order' ? null : 'order'), reorder && mode !== 'select');
   useCommand('item.schedule', () => show('schedule'), !!ids.length);
   useCommand('item.move', () => show('move'), !!ids.length);
@@ -157,8 +164,7 @@ export function useWork(rows: readonly NodeRow[], actions: NodeActions, { reorde
   const apply = (remove: boolean) => {
     void action.run(async () => actionResult(await (remove ? actions.trashMany(ids) : actions.archiveMany(ids))), done);
   };
-  // The rows chosen are deleted from one of the rows, never with focus somewhere else.
-  useCommandWhen('item.trash', () => apply(true), () => !!ids.length && !!focusedRow());
+  useCommand('item.trash', () => apply(true), !!ids.length);
   useCommand('item.archive', () => apply(false), !!ids.length);
   const bar = mode ? (
     <>
@@ -250,8 +256,10 @@ export function Ordered({
     const arrows = from.arrow ? Array.from(row.querySelectorAll<HTMLButtonElement>('[data-arrow]:not(:disabled)')) : [];
     (arrows.find((one) => one.dataset.arrow === from.arrow) ?? arrows[0] ?? row.querySelector<HTMLElement>('[data-cursor]') ?? row).focus();
   }, [index, action.busy]);
-  useCommandWithin(handle, 'item.moveUp', () => move('up'));
-  useCommandWithin(handle, 'item.moveDown', () => move('down'));
+  const { selected } = useNavigation();
+  const open = selected === row.id ? row.id : null;
+  useCommandWithin(handle, 'item.moveUp', () => move('up'), true, open);
+  useCommandWithin(handle, 'item.moveDown', () => move('down'), true, open);
   function receive(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     const moving = drag?.current,
@@ -276,6 +284,7 @@ export function Ordered({
         ref={handle}
         tabIndex={link ? -1 : 0}
         data-cursor={link ? undefined : ''}
+        data-i={row.id}
         role="group"
         aria-label={row.title}
         title={REORDER_HINT}

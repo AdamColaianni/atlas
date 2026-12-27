@@ -336,15 +336,17 @@ internal fun Sheet(
             val body = Modifier.weight(1f, fill = top != null).fillMaxWidth()
             if (detail) {
                 Box(body) {
-                    Column(Modifier.fillMaxSize().verticalScroll(scroll)
+                    Column(Modifier.fillMaxSize().padding(bottom = toolSpace).verticalScroll(scroll)
                         .padding(start = 21.dp, end = 21.dp, top = 18.dp, bottom = pageTail), content = content)
-                    if (notice != null || undo != null) Box(Modifier.align(Alignment.BottomEnd).padding(gutter)) {
-                        Feedback(if (problem == null) notice else null, undo)
+                    val message = notice.takeIf { problem == null }
+                    if (message != null || undo != null) Box(Modifier.align(Alignment.BottomStart)
+                        .height(toolSpace).padding(horizontal = gutter, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
+                        Feedback(message, undo)
                     }
                 }
             } else if (choices == null) {
                 Column(body.verticalScroll(scroll).padding(horizontal = gutter, vertical = 18.dp), content = content)
-            } else BoxWithConstraints(body.padding(horizontal = gutter, vertical = 18.dp)) {
+            } else BoxWithConstraints(body.padding(start = gutter, end = gutter, top = 18.dp)) {
                 // The IME can leave less space than the form itself needs. Allow
                 // its top fields to scroll out, keeping room for three short rows.
                 val fieldsHeight = maxHeight - minOf(183.dp, maxHeight * .5f)
@@ -393,10 +395,10 @@ internal fun FormActions(
 }
 
 @Composable
-internal fun SheetTitle(title: String, close: () -> Unit) {
+internal fun SheetTitle(title: String, close: () -> Unit, size: Dp = target) {
     Line(Modifier.fillMaxWidth()) {
         Title(title, 21, Modifier.weight(1f))
-        TapIcon(Mark.Close, "Close", click = close)
+        TapIcon(Mark.Close, "Close", size = size, click = close)
     }
     Space(12)
 }
@@ -411,16 +413,35 @@ internal fun PairChoice(label: String, first: String, second: String, secondChos
 }
 
 @Composable
-internal fun Picker(label: String, value: String, options: List<String>, choose: (String) -> Unit) {
+internal fun Picker(label: String, value: String, options: List<String>, searchable: Boolean = false, choose: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    SelectField(label, value, options.isNotEmpty()) { open = true }
-    if (open) Sheet({ open = false }) {
-        SheetTitle(label) { open = false }
-        LazyColumn(Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .7f).dp)) {
-            items(options) { option ->
+    SelectField(label, value, options.isNotEmpty(), minHeight = if (searchable) 48.dp else target) { open = true }
+    if (!open) return
+    if (!searchable) {
+        Sheet({ open = false }) {
+            SheetTitle(label, { open = false })
+            LazyColumn(Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .7f).dp)) {
+                items(options) { option ->
+                    ChoiceLine(option, selected = option == value) { open = false; choose(option) }
+                }
+            }
+        }
+        return
+    }
+    var filter by remember { mutableStateOf("") }
+    val query = filter.trim().replace('_', ' ')
+    val matches = if (query.isEmpty()) options else options.filter { it.replace('_', ' ').contains(query, ignoreCase = true) }
+    Sheet({ open = false }, top = 64.dp, choices = {
+        LazyColumn(Modifier.fillMaxWidth().keepFieldFocus()) {
+            if (matches.isEmpty()) item { Empty("No matches.") }
+            items(matches) { option ->
                 ChoiceLine(option, selected = option == value) { open = false; choose(option) }
             }
         }
+    }) {
+        SheetTitle(label, { open = false }, size = 48.dp)
+        Input("Filter", filter, { filter = it }, hint = "Filter", showLabel = false)
+        Space(8)
     }
 }
 

@@ -15,6 +15,7 @@ internal enum class Answer { Same, Part, Related, Again }
 internal data class CaptureActions(
     val close: () -> Unit, val later: () -> Unit, val place: () -> Unit,
     val choose: (PlaceChoice) -> Unit, val answer: (Row, Answer) -> Unit, val again: () -> Unit,
+    val putIn: (MatchRow) -> Unit,
     val createArea: (() -> Unit)? = null, val createTopic: ((Choice) -> Unit)? = null,
 )
 
@@ -43,8 +44,12 @@ internal fun CaptureSheet(state: CaptureState, matches: Matches, place: Place, a
     }
     // Switch the contents of the same modal. Replacing the dialog replays its entrance.
     val viewport = if (picker == null) scroll else rememberScrollState()
+    val refused = state.problem?.let {
+        matches.rows.find { it.row.id == state.answered && (it.row.kind == "area" || it.row.kind == "topic") }
+    }
+    val problem = state.problem ?: place.problem?.takeIf { !loadingPlace && picker == null && offer == null }
     Sheet(close, busy = state.busy, scroll = viewport, top = 36.dp,
-        problem = state.problem ?: place.problem?.takeIf { !loadingPlace && picker == null && offer == null }, footer = {
+        problem = problem.takeIf { refused == null }, footer = {
             if (offer == null && picker == null) {
                 Rule()
                 Line(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), gap = 5) {
@@ -126,7 +131,8 @@ internal fun CaptureSheet(state: CaptureState, matches: Matches, place: Place, a
                     Space(10)
                     val active = state.canAnswer && !matches.looking && matches.problem == null
                     if (row.kind == "area" || row.kind == "topic") {
-                        DestinationAnswer(match, state.choice, place, active, loadingPlace, actions.choose)
+                        DestinationAnswer(match, state.choice, place, active, loadingPlace, actions.putIn)
+                        if (match == refused && state.problem != null) Problem(state.problem)
                     } else {
                         @Composable fun RowScope.option(title: String, answer: Answer, main: Boolean = false) {
                             val narrow = answer == Answer.Same && !match.done
@@ -167,36 +173,27 @@ internal fun CaptureSheet(state: CaptureState, matches: Matches, place: Place, a
     }
 }
 
-// Selecting a destination fills the existing fields. Keep the result where the
-// tap happened, even when the fields are off screen. Only Place as new saves.
+// An area without an available topic needs another choice below.
 @Composable
 private fun DestinationAnswer(
-    match: MatchRow, choice: PlaceChoice, place: Place, active: Boolean, loading: Boolean, choose: (PlaceChoice) -> Unit,
+    match: MatchRow, choice: PlaceChoice, place: Place, active: Boolean, loading: Boolean, putIn: (MatchRow) -> Unit,
 ) {
     val area = match.row.kind == "area"
     val areaId = if (area) match.row.id else match.areaId
-    val topicId = if (area) null else match.row.id
-    val picked = choice.areaId == areaId && choice.topicId == topicId && areaId != null
+    val picked = area && choice.areaId == areaId && !loading && place.problem == null &&
+        (place.topics.isEmpty() || choice.topicId == "")
     val available = !match.archived && areaId != null && (loading || place.problem != null || place.areas.any { it.id == areaId })
     val label = if (area) "Put in this area" else "Put in this topic"
     if (!picked || !available) {
-        Button(label, Modifier.fillMaxWidth(), filled = true, enabled = active && available) {
-            choose(PlaceChoice(areaId, topicId, choice.type))
+        Button(label, Modifier.fillMaxWidth().heightIn(min = 48.dp), filled = true, enabled = active && available) {
+            putIn(match)
         }
     } else {
-        val summary = when {
-            loading -> "Loading…"
-            place.problem != null -> "Destination unavailable"
-            place.topic == null -> if (place.topics.isEmpty()) "No topics here · Create a topic below" else "Choose a topic below"
-            else -> "Selected · ${place.topic.title} · ${place.type.replace('_', ' ')}"
-        }
-        val unavailable = !loading && (place.problem != null || place.topic == null)
-        Line(Modifier.fillMaxWidth().heightIn(min = target).background(if (unavailable) colors.warnBg else colors.tint, control)
+        Line(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.warnBg, control)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = 10.dp)) {
-            if (!loading && place.topic != null) Glyph(Mark.Check, colors.acc, 16)
-            if (!loading) PrivacyMark(place.topic?.private == true)
-            Words(summary, 13, if (unavailable) colors.warn else colors.acc, 600, lines = 1)
+            Words(if (choice.topicId == "") "Choose a topic below" else "No topics here · Create a topic below",
+                13, colors.warn, 600)
         }
     }
 }

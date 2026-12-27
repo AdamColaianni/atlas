@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { OverlayStack, type OverlayOptions } from './focus.js';
-import { CommandRegistry, ROOT_SCOPE, type CommandHandler, type CommandId, type CommandInfo, type KeyPress } from './shortcuts.js';
+import { CommandRegistry, ROOT_SCOPE, isComposing, type CommandHandler, type CommandId, type CommandInfo, type HandlerRank, type KeyPress } from './shortcuts.js';
 
 /**
  * The page's one keyboard listener and its two registries, for components.
@@ -35,13 +35,22 @@ export function InteractionProvider({ children, commands, overlays }: Interactio
         event.preventDefault();
         return;
       }
-      // While anything is open, Escape is the stack's alone: when the stack leaves it (typed in a field beside a panel), no command closes the panel instead.
-      if (event.key === 'Escape' && value.overlays.depth > 0) return;
+      const escape = event.key === 'Escape' && !isComposing(event);
+      // While anything is open, Escape is the stack's alone: when the stack leaves it (typed in a field beside a panel), no command closes the panel instead, and the field loses the focus.
+      if (event.key === 'Escape' && value.overlays.depth > 0) {
+        if (escape) value.overlays.dropFocus();
+        return;
+      }
       // A modal overlay opened straight on the stack, with no scope of its own, still keeps keys from the page behind it.
       if (value.overlays.modalOpen && value.commands.activeScope === ROOT_SCOPE) return;
       if (value.commands.handleKey(event) === 'handled') event.preventDefault();
+      // Nothing left to close.
+      else if (escape) value.overlays.dropFocus();
     };
-    const onFocusIn = (): void => value.overlays.contain();
+    const onFocusIn = (): void => {
+      value.overlays.focusTaken();
+      value.overlays.contain();
+    };
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('focusin', onFocusIn);
     return () => {
@@ -75,16 +84,17 @@ export function useCommand(command: CommandId, run: (press: KeyPress | null) => 
   useCommandWhen(command, run, () => enabled);
 }
 
-/** Focus can change without a render. Check the same condition when listing a command and when running it. */
-export function useCommandWhen(command: CommandId, run: CommandHandler['run'], enabled: () => boolean): void {
+/** Focus can change without a render. Check the same condition when listing a command and when running it. `rank`: whose turn it is among those that can. */
+export function useCommandWhen(command: CommandId, run: CommandHandler['run'], enabled: () => boolean, rank: () => HandlerRank = () => 'page'): void {
   const { commands } = useInteraction();
   const scope = useContext(ScopeContext);
-  const latest = useRef({ run, enabled });
-  latest.current = { run, enabled };
+  const latest = useRef({ run, enabled, rank });
+  latest.current = { run, enabled, rank };
   useEffect(() => {
     const handler: CommandHandler = {
       run: (press) => latest.current.run(press),
       enabled: () => latest.current.enabled(),
+      rank: () => latest.current.rank(),
     };
     return commands.register(command, handler, scope);
   }, [commands, command, scope]);

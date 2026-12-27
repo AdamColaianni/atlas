@@ -18,7 +18,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
-/** A node with the few fields that only search, the trash, and people look at. */
+/** A node with the few fields that only search, the trash, people, and a tapped notification look at. */
 @Serializable(with = SeenSerializer::class)
 internal data class Seen(val node: Node, /** Itself, or inside something archived. */ val archived: Boolean, val trashed: Boolean, val trashedAt: String?)
 

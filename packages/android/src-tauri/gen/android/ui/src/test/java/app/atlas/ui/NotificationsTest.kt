@@ -23,13 +23,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What the daily notification says, when, and from what: the file, against the real engine. Words are made up. */
+/** What the notifications of a day say, when, and from what: the file, against the real engine. Words are made up. */
 class NotificationsTest {
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val today = LocalDate.of(2026, 12, 24)
     private val on = NotificationSettings(on = true)
 
-    private fun entry(kind: DueKind, title: String, private: Boolean = false, id: String = title, status: String? = "open", itemType: String? = null) = DueEntry(id, kind, title, private, status, itemType)
+    private fun entry(kind: DueKind, title: String, private: Boolean = false, id: String = title, status: String? = "open", itemType: String? = null, area: String? = "Workshop", topic: String? = "Shelves") =
+        DueEntry(id, kind, title, private, status, itemType, area, topic)
+    private fun said(entries: List<DueEntry>?, settings: NotificationSettings) = notificationsFor(entries, settings)?.summary?.let { it.title to it.text }
+    private fun things(entries: List<DueEntry>, settings: NotificationSettings) = notificationsFor(entries, settings)!!.things.map { "${it.text.title} | ${it.text.text}" }
     private fun due(vararg days: DueDay, overdue: List<DueEntry> = emptyList(), slipped: List<DueEntry> = emptyList()) =
         DueDays("UTC", "2026-12-24", "2026-12-23", "2027-01-23", days.toList(), overdue, slipped)
 
@@ -47,16 +50,28 @@ class NotificationsTest {
     private val every = on.copy(windowsEnding = true, windowsStarting = true, late = true)
 
     @Test
-    fun `it counts what was chosen, each thing once, and names nothing`() {
-        assertEquals(NotificationText("Today: 4 things", "2 deadlines, 1 routine due, 1 date"), notificationText(day, on))
+    fun `there is one for each thing, with what it is and where it lives, and one that holds them together`() {
+        val told = notificationsFor(day, on)!!
+        assertEquals("Today: 4 things" to "2 deadlines, 1 routine due, 1 date", told.summary.title to told.summary.text)
         assertEquals(
-            NotificationText("Today: 6 things · 2 from before", "2 deadlines, 1 routine due, 1 date, 1 window ending, 1 window starting, 1 overdue, 1 slipped"),
-            notificationText(day, every),
+            listOf("Return the drill | Deadline · Workshop › Shelves", "Renew the permit | Deadline · Workshop › Shelves", "Water the ferns | Routine due · Workshop › Shelves", "Lantern walk | Date · Workshop › Shelves"),
+            things(day, on),
         )
-        assertEquals(NotificationText("Today: 1 thing", "1 routine due"), notificationText(day, on.copy(deadlines = false, dates = false)))
+        assertEquals("Return the drill", told.things.first().id)
+        assertEquals("Deadline\nWorkshop › Shelves", told.things.first().text.full)
+        assertEquals("Return the drill · Deadline · Workshop › Shelves", told.summary.full.lines().first())
+        assertEquals(
+            "Today: 6 things · 2 from before" to "2 deadlines, 1 routine due, 1 date, 1 window ending, 1 window starting, 1 overdue, 1 slipped",
+            said(day, every),
+        )
+        assertEquals(listOf("Fix the latch | Overdue · Workshop › Shelves", "Sort the screws | Slipped · Workshop › Shelves"), things(day, every).takeLast(2))
         // Not a deadline that counts, and still a window that does.
-        assertEquals("2 windows ending", notificationText(day, on.copy(deadlines = false, dates = false, routines = false, windowsEnding = true))!!.text)
-        assertEquals(NotificationText("From before today: 2 things", "1 overdue, 1 slipped"), notificationText(day.takeLast(2), every))
+        assertEquals(listOf("Paint the gate | Window ending · Workshop › Shelves", "Return the drill | Window ending · Workshop › Shelves"),
+            things(day, on.copy(deadlines = false, dates = false, routines = false, windowsEnding = true)))
+        assertEquals("From before today: 2 things" to "1 overdue, 1 slipped", said(day.takeLast(2), every))
+        // A topic lives in its area, and a file from before has no places.
+        assertEquals(listOf("Attic | Deadline · Workshop"), things(listOf(entry(DueKind.DEADLINE, "Attic", topic = null)), on))
+        assertEquals(listOf("Attic | Deadline"), things(listOf(entry(DueKind.DEADLINE, "Attic", area = null, topic = null)), on))
     }
 
     @Test
@@ -66,46 +81,48 @@ class NotificationsTest {
             entry(DueKind.DATE, "Ines", private = true, itemType = "person"), entry(DueKind.DATE, "Harbour fair", itemType = "date"),
             entry(DueKind.ROUTINE, "Water the ferns", itemType = "routine"), entry(DueKind.ROUTINE, "Oil the vise", itemType = "routine"),
         )
-        assertEquals("2 routines due, 2 dates, 2 birthdays", notificationText(dates, on)!!.text)
-        assertEquals("1 birthday", notificationText(dates.take(1), on)!!.text)
-        assertEquals("Lantern walk · date\nPim · birthday", notificationText(dates.take(2), on.copy(titles = true))!!.text)
-        assertEquals("2 routines due", notificationText(dates, on.copy(dates = false))!!.text)
+        assertEquals("2 routines due, 2 dates, 2 birthdays", said(dates, on)!!.second)
+        assertEquals(listOf("Lantern walk | Date · Workshop › Shelves", "Pim | Birthday · Workshop › Shelves"), things(dates.take(2), on))
+        assertEquals("2 routines due", said(dates, on.copy(dates = false))!!.second)
         // A person's deadline is a deadline.
-        assertEquals("1 deadline", notificationText(listOf(entry(DueKind.DEADLINE, "Pim", itemType = "person")), on)!!.text)
+        assertEquals("1 deadline", said(listOf(entry(DueKind.DEADLINE, "Pim", itemType = "person")), on)!!.second)
     }
 
     @Test
-    fun `with titles, a private thing is still only counted`() {
-        assertEquals(
-            NotificationText("Today: 4 things", "Return the drill · deadline\nWater the ferns · routine due\nLantern walk · date\n1 private thing"),
-            notificationText(day, on.copy(titles = true)),
-        )
-        val many = (1..10).map { entry(DueKind.DEADLINE, "Letter $it") } + entry(DueKind.DATE, "One", private = true) + entry(DueKind.DATE, "Two", private = true)
-        val lines = notificationText(many, on.copy(titles = true))!!.text.lines()
-        assertEquals(listOf("Letter 7 · deadline", "3 more", "2 private things"), lines.drop(6))
-        val long = notificationText(listOf(entry(DueKind.DATE, "long\nwords ".repeat(40))), on.copy(titles = true))!!.text
-        assertTrue(long, long.length < 100 && long.endsWith("… · date") && !long.contains('\n'))
+    fun `a long title opens out to all of it, and a day with more than Android keeps says how many are left`() {
+        val (_, long) = notificationsFor(listOf(entry(DueKind.DATE, "long\nwords ".repeat(40))), on)!!.things.single()
+        assertTrue(long.title, long.title.length <= 80 && long.title.endsWith("…") && !long.title.contains('\n'))
+        assertEquals("long words ".repeat(40).trim(), long.full.lines().first())
+        val many = notificationsFor((1..30).map { entry(DueKind.DEADLINE, "Letter $it") }, on)!!
+        assertEquals("Today: 30 things", many.summary.title)
+        assertEquals(24, many.things.size)
+        assertEquals(ThingNotification(null, NotificationText("7 more things", "Open Atlas to see them.")), many.things.last())
+        assertEquals(24, notificationsFor((1..24).map { entry(DueKind.DEADLINE, "Letter $it") }, on)!!.things.mapNotNull { it.id }.size)
     }
 
     @Test
-    fun `a day with nothing is silent, or said to have nothing of what is counted`() {
+    fun `a day with nothing that is told of has no notification`() {
         val none = due().on(today)
         assertEquals(emptyList<DueEntry>(), none)
-        assertNull(notificationText(none, on))
-        assertNull(notificationText(day.takeLast(2), on))
-        assertEquals(NotificationText("Nothing due today", "Counted: deadlines, routines due, dates and birthdays."), notificationText(none, on.copy(silent = false)))
-        assertEquals("Counted: deadlines, routines due, dates and birthdays, windows ending, windows starting.", notificationText(none, every.copy(silent = false))!!.text)
-        assertEquals("Every kind is switched off in Settings.", notificationText(day, NotificationSettings(true, deadlines = false, dates = false, routines = false, silent = false))!!.text)
+        assertNull(notificationsFor(none, on))
+        assertNull(notificationsFor(day.takeLast(2), on))
+        assertNull(notificationsFor(day, NotificationSettings(true, deadlines = false, dates = false, routines = false)))
     }
 
     @Test
-    fun `with no file, or one that has run out, it says that nothing is saved, also when it is to be silent`() {
-        val nothingSaved = NotificationText("Atlas has nothing saved for today", "Open Atlas to see what is due.")
-        for (text in listOf(null, "", "{\"written\":1,\"due\":{\"timeZo")) assertEquals(nothingSaved, notificationText(dueIn(text)?.on(today), on))
+    fun `with no file, or one that has run out, it says that nothing is saved`() {
+        val nothingSaved = DayNotifications(NotificationText("Atlas has nothing saved for today", "Open Atlas to see what is due."), emptyList())
+        for (text in listOf(null, "", "{\"written\":1,\"due\":{\"timeZo")) assertEquals(nothingSaved, notificationsFor(dueIn(text)?.on(today), on))
         assertNotNull(due().on(LocalDate.of(2027, 1, 23)))
         assertNull(due().on(LocalDate.of(2027, 1, 24)))
         assertNull(due().on(LocalDate.of(2026, 12, 22)))
-        assertEquals(nothingSaved, notificationText(due().on(LocalDate.of(2027, 1, 24)), on))
+        assertEquals(nothingSaved, notificationsFor(due().on(LocalDate.of(2027, 1, 24)), on))
+    }
+
+    @Test
+    fun `a settings file from before still loads, without the settings that are gone`() {
+        val old = notificationSettingsIn("""{"on":true,"hour":7,"minute":30,"routines":false,"late":true,"titles":true,"silent":false}""")
+        assertEquals(NotificationSettings(on = true, hour = 7, minute = 30, routines = false, late = true), old)
     }
 
     @Test
@@ -120,7 +137,7 @@ class NotificationsTest {
             listOf(DueKind.ROUTINE to "Water the ferns", DueKind.OVERDUE to "Fix the latch", DueKind.OVERDUE to "Return the drill", DueKind.SLIPPED to "Paint the gate"),
             then.map { it.kind to it.title },
         )
-        assertEquals("1 routine due, 2 overdue, 1 slipped", notificationText(then, on.copy(late = true))!!.text)
+        assertEquals("1 routine due, 2 overdue, 1 slipped", said(then, on.copy(late = true))!!.second)
     }
 
     @Test
@@ -262,6 +279,7 @@ class NotificationsTest {
                 )
                 assertEquals(listOf(true, false, false, false, false), entries.map { it.private })
                 assertEquals(listOf("task", "routine", "date", "task", "task"), entries.map { it.itemType })
+                assertEquals(setOf("Workshop" to "Shelves"), entries.map { it.areaTitle to it.topicTitle }.toSet())
                 assertEquals("UTC", phone.days!!.timeZone)
 
                 atlas.did("markDone", buildJsonObject { put("nodeId", drill) })
@@ -269,16 +287,16 @@ class NotificationsTest {
                 assertNotNull(phone.due.kept)
                 until("the new one is there") { phone.days!!.on(today)!!.none { it.id == drill } }
 
-                notifications.change { it.copy(titles = true).at(LocalTime.of(7, 30)) }
+                notifications.change { it.at(LocalTime.of(7, 30)) }
                 until("it is kept") { phone.armed.size == 2 }
                 assertEquals(true to true, phone.armed.last())
                 notifications.change { it.copy(late = true) }
                 until("it is kept") { phone.armed.size == 3 }
                 assertEquals(true to false, phone.armed.last())
                 phone.settings.full = true
-                notifications.change { it.copy(silent = false) }
+                notifications.change { it.copy(dates = false) }
                 until("it is said") { notifications.problem.value != null }
-                assertTrue(notifications.settings.value.silent)
+                assertTrue(notifications.settings.value.dates)
                 phone.settings.full = false
 
                 phone.posted = true
@@ -290,6 +308,25 @@ class NotificationsTest {
                 delay(1000)
                 assertNull(phone.due.kept)
                 assertEquals(asked, engine.reads.count { "getDueDays" in it })
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `once Android allows them the alarm is set again, so that a day that is owed is told of`() = runBlocking {
+        withContext(main) {
+            SampleEngine("--empty").use { engine ->
+                val scope = CoroutineScope(SupervisorJob() + main)
+                val phone = Phone(allowed = NotificationPermission.BLOCKED)
+                phone.settings.kept = """{"on":true}"""
+                val atlas = Atlas(engine, MemoryDrafts(), scope, notifications = Notifications(phone))
+                engine.connect(atlas.engine)
+                until("the start has set it") { phone.armed.size == 1 }
+                phone.allowed = NotificationPermission.GRANTED
+                atlas.notifications!!.refresh()
+                until("it is set again") { phone.armed.size == 2 }
+                assertEquals(true to false, phone.armed.last())
                 scope.cancel()
             }
         }

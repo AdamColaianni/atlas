@@ -54,7 +54,7 @@ import {
   type Privacy,
   type Row,
 } from './types.js';
-import { checkRepeats, storedDateOf } from './yearly.js';
+import { checkDate, checkRepeats, storedDateOf } from './yearly.js';
 
 /**
  * Tree operations: creating, renaming, editing, moving, reordering, changing
@@ -268,7 +268,10 @@ export function createItemIn(tx: Tx, input: z.output<typeof createItemInputSchem
   }
   refuseArchivedParent(topic);
   const itemType = input.itemType ?? topic.defaultType ?? 'task';
-  if (itemType === 'date') checkRepeats(input.fields);
+  if (itemType === 'date') {
+    checkRepeats(input.fields);
+    checkDate(input.fields);
+  }
   const id = tx.newId();
   insertRow(tx, 'nodes', {
     id,
@@ -337,6 +340,8 @@ export function editNode(db: AtlasDb, ctx: OperationContext, input: EditNodeInpu
     const node = requireNode(tx.db, parsed.nodeId, tx, editable());
     const patch: Row = {};
     checkRepeats(parsed.fields);
+    // A date item that is a topic for now keeps its date. Of anything else, `date` is a field like any other.
+    if (node.itemType === 'date' || node.fields['promotedFromType'] === 'date') checkDate(parsed.fields);
     if (parsed.body !== undefined) patch['body'] = parsed.body === '' ? null : parsed.body;
     if (parsed.fields !== undefined) patch['fields'] = JSON.stringify(mergeFields(node.fields, parsed.fields));
     if (parsed.privacy !== undefined) {
@@ -486,7 +491,10 @@ export function changeItemType(db: AtlasDb, ctx: OperationContext, input: Change
   return mutate(db, ctx, 'node.type', (tx) => {
     const item = requireNode(tx.db, parsed.itemId, tx, { kind: 'item', ...editable() });
     if (item.itemType === parsed.itemType && parsed.fields === undefined) return item;
-    if (parsed.itemType === 'date') checkRepeats(parsed.fields);
+    if (parsed.itemType === 'date') {
+      checkRepeats(parsed.fields);
+      checkDate(parsed.fields);
+    }
     const counting = parsed.itemType === 'date' ? null : countsBackFrom(tx, item);
     if (counting !== null) {
       throw new RuleError(

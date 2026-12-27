@@ -14,7 +14,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
@@ -60,7 +59,16 @@ internal fun YearlyMark(label: String = "Yearly") {
 @Composable
 internal fun EntryDetails(row: Row) {
     if (row.yearly) { Space(4); YearlyMark(yearlyLabel(row.kind)) }
-    if (row.routine != null) { Space(4); RoutineDue(row) }
+    if (row.routine != null) {
+        RoutineSummary(row.routine)
+        Space(4)
+        RoutineDue(row)
+    }
+}
+
+@Composable
+private fun RoutineSummary(routine: Routine) {
+    Words("${routine.rhythm} · " + (routine.lastDone?.let { "Last done $it" } ?: "Never done"), 13, colors.mute)
 }
 
 @Composable
@@ -80,7 +88,7 @@ private fun RoutineDue(row: Row) {
 internal fun TaskRow(
     row: Row, today: Boolean = false, home: Boolean = true, typeLabel: Boolean = false,
     open: (() -> Unit)? = null, finish: (() -> Unit)? = null, remove: (() -> Unit)? = null,
-    plus: (() -> Unit)? = null, dueDate: String? = null, checkSize: Dp = target, actions: (@Composable () -> Unit)? = null,
+    plus: (() -> Unit)? = null, dueDate: String? = null, actions: (@Composable () -> Unit)? = null,
 ) {
     val routine = row.routine
     val finished = row.done || routine?.doneToday == true
@@ -90,7 +98,7 @@ internal fun TaskRow(
         .padding(start = 4.dp, end = if (remove != null) 9.dp else 11.dp, top = if (today) 6.dp else 10.dp, bottom = if (today) 11.dp else 12.dp)) {
         val canFinish = row.doable && finish != null && routine?.doneToday != true
         val label = if (routine != null) "Log today" else if (row.done) "Reopen" else "Finish"
-        Box(Modifier.size(checkSize).clip(control).then(if (canFinish) Modifier.clickable(role = Role.Checkbox, onClick = finish!!)
+        Box(Modifier.size(48.dp).clip(control).then(if (canFinish) Modifier.clickable(role = Role.Checkbox, onClick = finish!!)
             .semantics { contentDescription = "$label ${row.title}"; toggleableState = androidx.compose.ui.state.ToggleableState(finished) }
             else Modifier), contentAlignment = Alignment.Center) {
             if (finished) {
@@ -106,7 +114,7 @@ internal fun TaskRow(
                     if (typeLabel) Words(row.kind.replace('_', ' ').replaceFirstChar { it.uppercase() }, 13, colors.mute, 500)
                     Line(gap = 4) {
                         row.locked?.let { Glyph(Mark.Lock, colors.mute, 15, it) }
-                        Words(row.title, if (today) 16 else 15, if (row.done) colors.mute else colors.ink, if (today) 650 else 500,
+                        Words(row.title, if (today) 17 else 16, if (row.done) colors.mute else colors.ink, if (today) 650 else 500,
                             modifier = Modifier.weight(1f, false), strike = row.done && row.finished == null)
                         if (dueDate != null) {
                             Glyph(Mark.Deadline, colors.acc, 15, "Due")
@@ -121,40 +129,43 @@ internal fun TaskRow(
                     }
                 }
             }
-            if (routine != null) {
-                Words("${routine.rhythm} · " + (routine.lastDone?.let { "Last done $it" } ?: "Never done"), 13, colors.mute)
-            }
+            if (routine != null) RoutineSummary(routine)
             val address = listOfNotNull(row.home.takeIf { home && it.isNotEmpty() }, row.progress)
-            if (address.isNotEmpty()) { Space(2); Words(address.joinToString(" · "), 13, colors.mute) }
+            @Composable fun addressLine() {
+                if (address.isNotEmpty()) { Space(2); Words(address.joinToString(" · "), 13, colors.mute) }
+            }
+            if (routine == null) addressLine()
             if (row.yearly) { Space(4); YearlyMark(yearlyLabel(row.kind)) }
             if (row.finished != null) { Space(2); Words("Finished ${row.finished}", 13, colors.done, 600) }
-            else if (row.repeats > 0 || row.window != null || deadline != null || row.waiting != null || row.pulledForward || nextBadge || routine != null) {
+            else if (routine != null || row.repeats > 0 || row.window != null || deadline != null || row.waiting != null || row.pulledForward || nextBadge) {
                 Space(4)
                 Wrap {
+                    if (routine != null) RoutineDue(row)
                     if (nextBadge) Pill("Do next", colors.acc, colors.tint, Mark.Next)
                     if (row.pulledForward) Pill("Pulled forward")
                     if (row.repeats > 0) Pill("×${row.repeats}", colors.proj, colors.projBg, Mark.Repeat)
                     WindowBadge(row)
-                    if (routine != null) RoutineDue(row)
-                    else if (deadline != null) {
+                    if (deadline != null) {
                         if (row.overdue) Pill("Overdue · $deadline", colors.warn, colors.warnBg, Mark.Deadline)
                         else Line(gap = 4) { Glyph(Mark.Deadline, colors.acc, 15); Words("Due $deadline", 12, weight = 650) }
                     }
                 }
             }
+            if (routine != null) addressLine()
             if (actions != null) { Space(10); actions() }
         }
-        if (plus != null) Box(Modifier.align(Alignment.CenterVertically).size(46.dp).clip(control)
+        if (plus != null) Box(Modifier.align(Alignment.CenterVertically).size(48.dp).clip(control)
             .border(1.dp, colors.acc, control).clickable(role = Role.Button, onClick = plus), contentAlignment = Alignment.Center) {
             Glyph(Mark.Plus, colors.acc, 24, "Add to Do next")
         }
-        if (remove != null) TapIcon(Mark.Close, "Remove ${row.title} from Do next", click = remove)
+        if (remove != null) TapIcon(Mark.Close, "Remove ${row.title} from Do next", size = 48.dp, click = remove)
     }
     row.routineOffer?.let { RoutineOffer(row.title, true, it) }
 }
 
-// Scroll range only. Keep the viewport and the last row still even when feedback expires.
-internal val pageTail = 104.dp
+// The frame reserves space for the pencil and Undo. Only taller notices need extra scroll range.
+internal val toolSpace = 64.dp
+internal val pageTail = 104.dp - toolSpace
 internal val pagePadding = PaddingValues(start = gutter, end = gutter, top = 18.dp, bottom = pageTail)
 
 // Draw a continuous card around separately composed lazy rows, including very long queues.
@@ -216,6 +227,14 @@ private fun Today(data: DoNextData, ordering: Boolean, toggle: (() -> Unit)?) {
     Rule()
 }
 
+internal const val SECTION_LIMIT = 5
+
+@Composable
+internal fun SectionToggle(total: Int, expanded: Boolean, toggle: () -> Unit) {
+    Link(if (expanded) "Show recent" else "Show all $total", if (expanded) Mark.Up else Mark.Down,
+        Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp), click = toggle)
+}
+
 internal enum class TaskAction { Finish, Remove, Add, Now, Window, Someday, Archive }
 
 @Composable
@@ -234,13 +253,19 @@ internal fun DoNextScreen(
     state: View<DoNextData>, scroll: LazyListState, retry: () -> Unit, act: (Row, TaskAction) -> Unit,
     open: ((Row) -> Unit)? = null, carry: (() -> Unit)? = null,
     shift: ((String, Int) -> Unit)? = null,
+    sections: MutableState<Set<String>> = remember(scroll) { mutableStateOf(setOf()) },
     offer: (@Composable () -> Unit)? = null,
 ) {
     val data = (state as? View.Ready)?.data
     val canOrder = shift != null && (data?.entries?.size ?: 0) > 1
     var ordering by remember(canOrder) { mutableStateOf(false) }
     BackHandler(ordering) { ordering = false }
-    var all by remember { mutableStateOf(false) }
+    var expanded by sections
+    fun toggle(name: String, start: Int) {
+        val fold = name in expanded
+        expanded = if (fold) expanded - name else expanded + name
+        if (fold && scroll.firstVisibleItemIndex > start) scroll.requestScrollToItem(start)
+    }
     WorkList(state, scroll, retry, overlay = {
         // The first lazy item holds the entire Today card. Drawing over the list
         // leaves the scroll offset and viewport unchanged as the card goes by.
@@ -271,16 +296,26 @@ internal fun DoNextScreen(
                         Empty(if (candidates) "Nothing picked yet. Choose from the candidates below."
                             else "Nothing picked yet. Open a task in Areas and tap “+\u00a0Do\u00a0next”.")
                     }
-                    it.entries.forEachIndexed { i, row ->
+                    val all = "Today" in expanded
+                    val visible = if (all) it.entries else it.entries.take(SECTION_LIMIT)
+                    visible.forEachIndexed { i, row ->
                         if (i > 0) Rule()
                         if (ordering && shift != null) OrderLine(row.id, row.title, i, it.entries.size, shift, row)
                         else TaskRow(row, today = true, open = open?.let { { it(row) } },
                             finish = { act(row, TaskAction.Finish) }, remove = { act(row, TaskAction.Remove) })
                     }
+                    if (it.entries.size > SECTION_LIMIT) {
+                        Rule()
+                        SectionToggle(it.entries.size, all) {
+                            if (all && scroll.firstVisibleItemScrollOffset > 0) scroll.requestScrollToItem(0)
+                            toggle("Today", 0)
+                        }
+                    }
                 }
             }
         }
         if (data == null) return@WorkList
+        var heading = 1
         fun group(name: String, icon: Mark, rows: List<Row>, warning: Boolean = false, count: Boolean = true) {
             val slipped = icon == Mark.Slip
             item(name) {
@@ -290,8 +325,10 @@ internal fun DoNextScreen(
                 }
                 if (rows.isEmpty()) Panel { Empty(if (slipped) "Nothing slipped." else "None.") }
             }
-            val more = icon == Mark.Open && rows.size > 8 && !all
-            val visible = if (more) rows.take(8) else rows
+            val start = heading
+            val more = rows.size > SECTION_LIMIT
+            val all = name in expanded
+            val visible = if (all) rows else rows.take(SECTION_LIMIT)
             itemsIndexed(visible, key = { _, row -> "$name/${row.id}" }) { i, row ->
                 Slice(i == 0, !more && i == visible.lastIndex) {
                     TaskRow(row, open = open?.let { { it(row) } }, finish = { act(row, TaskAction.Finish) },
@@ -314,10 +351,14 @@ internal fun DoNextScreen(
                         }))
                 }
             }
-            if (more) item { Slice(false, true) { Link("Show all ${rows.size}", modifier = Modifier.padding(horizontal = 14.dp)) { all = true } } }
+            if (more) item("$name/toggle/${visible.size}") {
+                Slice(false, true) { SectionToggle(rows.size, all) { toggle(name, start) } }
+            }
+            heading += 1 + visible.size + if (more) 1 else 0
         }
         if (data.overdue.isNotEmpty()) group("Overdue", Mark.Deadline, data.overdue, true, false)
         group("Slipped", Mark.Slip, data.slipped, true)
+        if (data.routines.isNotEmpty()) group("Routines", Mark.Routine, data.routines)
         group("Window open now", Mark.Open, data.open)
         group("Keeps coming back", Mark.Repeat, data.returning, count = false)
         // Routine suggestions are a separate, later read. They mustn't move the candidates.
@@ -349,7 +390,7 @@ internal fun InboxScreen(
         itemsIndexed(entries, key = { _, entry -> entry.id }) { i, entry ->
             Slice(false, i == entries.lastIndex) {
                 Column(Modifier.fillMaxWidth().then(if (inspect != null) Modifier.clickable { inspect(entry) } else Modifier)
-                    .padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    .padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Line(gap = 5) {
                         if (entry.private) Glyph(Mark.Lock, label = "Private", size = 16)
                         Words(if (entry.erased) "Scrubbed" else entry.text, weight = 500)
@@ -359,8 +400,8 @@ internal fun InboxScreen(
                         Space(3)
                         Words("Closest · ${entry.closest}", 13, colors.mute)
                     }
-                    Space(3)
-                    Line(Modifier.fillMaxWidth(), 6) {
+                    Space(10)
+                    Line(Modifier.fillMaxWidth(), 10) {
                         Words(entry.captured, 12, colors.mute, modifier = Modifier.weight(1f))
                         Button("Move to Trash", Modifier.heightIn(min = 48.dp), danger = true) { trash(entry) }
                         if (!entry.erased) Button("Place…", Modifier.heightIn(min = 48.dp), filled = true) { place(entry) }
