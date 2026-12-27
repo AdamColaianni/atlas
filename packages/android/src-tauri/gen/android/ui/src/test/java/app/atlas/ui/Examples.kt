@@ -12,8 +12,8 @@ import kotlinx.serialization.json.put
 /** States outside the live walkthrough. No preview data ships in the app. */
 internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Composable () -> Unit> {
     val emptyFrame = FrameActions({}, {}, {}, {}, {}, {})
-    fun screen(name: String, page: Destination, query: String? = null, body: @Composable () -> Unit) {
-        put(name) { Frame(FrameState(page, query = query, inbox = 4, capacity = "2/5"), emptyFrame, content = body) }
+    fun screen(name: String, page: Destination, query: String? = null, undo: Boolean = false, body: @Composable () -> Unit) {
+        put(name) { Frame(FrameState(page, query = query, inbox = 4, capacity = "2/5", undo = undo), emptyFrame, content = body) }
     }
     val garden = Choice("g", "Garden")
     val planting = Choice("p", "Spring planting")
@@ -260,7 +260,7 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
             InboxEntry("m$i", title, "Thu, Dec 24, 3:21 PM", false, i == 3, null, if (i == 4) "Buy a hose splitter" else null)
         }
         Frame(FrameState(Destination.Inbox, connection = connectionOf("offline"), inbox = thoughts.size,
-            undo = true, notice = "Placed in Garden › To buy."), emptyFrame) {
+            undo = true, notice = "Placed in Garden › Vegetables."), emptyFrame) {
             InboxScreen(View.Ready(thoughts), rememberLazyListState(1, 155), {}, {}, {}, {})
         }
     }
@@ -348,7 +348,10 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         }
         sheet("thought-$stage") {
             CompositionLocalProvider(LocalSheetNotice provides notice) {
-                ThoughtSheet(ThoughtState(original, public, history, problem = refused), detail.copy(undo = undo))
+                val edits = (1..8).map { i ->
+                    HistoryLine("edit-$i", "Edited the original wording", "You · Phone · Dec ${25 - i}, 9:12 am")
+                }
+                ThoughtSheet(ThoughtState(original, public, edits, historyOpen = true, problem = refused), detail.copy(undo = undo))
             }
         }
     }
@@ -527,9 +530,11 @@ internal fun examples(loadedSources: (String) -> Boolean) = buildMap<String, @Co
         PreferencesScreen(PreferencesState(View.Ready(HostConnection("https://atlas.example.org", true)), connectionOf("connected"), colors == Night,
             addressDraft = address, onDraft = { address = it }), {}, {}, {}, {}, { LimitPreference(settings, {}) })
     }
-    for (name in listOf("preferences", "devices", "limit-refused")) screen(name, Destination.Settings) {
-        PreferencesScreen(PreferencesState(View.Ready(HostConnection("https://atlas.example.org", true)), connectionOf("connected"), colors == Night),
-            {}, {}, {}, {}, { LimitPreference(if (name == "limit-refused") settings.copy(limitProblem = "Choose a limit greater than zero.") else settings, {}) }, { OtherPreferences(settings, {}, {}) }, { Devices(settings.devices) })
+    for (name in listOf("preferences", "preferences-undo", "devices", "limit-refused")) {
+        screen(name, Destination.Settings, undo = name == "preferences-undo") {
+            PreferencesScreen(PreferencesState(View.Ready(HostConnection("https://atlas.example.org", true)), connectionOf("connected"), colors == Night),
+                {}, {}, {}, {}, { LimitPreference(if (name == "limit-refused") settings.copy(limitProblem = "Choose a limit greater than zero.") else settings, {}) }, { OtherPreferences(settings, {}, {}) }, { Devices(settings.devices) })
+        }
     }
     val seeds = work[0].copy(title = "Order tomato seeds", window = "This week", deadline = null)
     val two = Matches(listOf(MatchRow(seeds, "Shares words", false),

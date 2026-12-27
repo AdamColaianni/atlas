@@ -297,10 +297,6 @@ internal fun SelectField(label: String, value: String, enabled: Boolean = true, 
     }
 }
 
-// Block taps through the gaps between tools without adding a clickable accessibility target.
-internal fun Modifier.feedbackBand(color: Color) =
-    fillMaxWidth().height(64.dp).background(color).pointerInput(Unit) {}
-
 // Sheets can be siblings of the frame. Supply its transient notice above both.
 internal val LocalSheetNotice = compositionLocalOf<String?> { null }
 // Sheets may be siblings of the frame or layered (a form over an item).
@@ -342,10 +338,14 @@ internal fun Sheet(
                 Box(body) {
                     Column(Modifier.fillMaxSize().verticalScroll(scroll)
                         .padding(start = 21.dp, end = 21.dp, top = 18.dp, bottom = pageTail), content = content)
-                    val message = notice.takeIf { problem == null }
-                    if (message != null || undo != null) Box(Modifier.align(Alignment.BottomStart)
-                        .feedbackBand(colors.panel).testTag("sheet-tools").padding(horizontal = gutter, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
-                        Feedback(message, undo)
+                    val message = problem ?: notice
+                    if (message != null || undo != null) FloatingTools(Modifier.align(Alignment.BottomStart).testTag("sheet-tools"), undo, message) {
+                        if (message != null) key(message) {
+                            Words(message, 14, if (problem == null) colors.ink else colors.warn, 500,
+                                Modifier.weight(1f, fill = false).messagePill(if (problem == null) colors.soft else colors.warnBg)
+                                    .padding(horizontal = 12.dp, vertical = 4.dp).wrapContentHeight()
+                                    .verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite })
+                        }
                     }
                 }
             } else if (choices == null) {
@@ -359,7 +359,7 @@ internal fun Sheet(
                     choices()
                 }
             }
-            if (problem != null) Box(Modifier.heightIn(max = 92.dp).verticalScroll(rememberScrollState())) { Problem(problem) }
+            if (!detail && problem != null) Box(Modifier.heightIn(max = 92.dp).verticalScroll(rememberScrollState())) { Problem(problem) }
             // Keep the IME in place through pointer-up on a pinned action.
             Column(Modifier.fillMaxWidth().keepFieldFocus().testTag("sheet-actions")) { footer() }
         }

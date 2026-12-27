@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -211,13 +212,30 @@ private val FrameState.message get() = problem ?: trouble ?: warning ?: notice
 // Measure the real button at the current font size. When absent, leave its space
 // beside the message without placing a touch target or accessibility action.
 @Composable
-private fun UndoSlot(undo: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun UndoSlot(undo: (() -> Unit)?) {
     val slot = if (undo == null) Modifier.clearAndSetSemantics {} else Modifier
     Link("Undo", Mark.Undo, slot.layout { child, constraints ->
         val button = child.measure(constraints)
         layout(button.width, button.height) { if (undo != null) button.place(0, 0) }
-    }.heightIn(min = 48.dp).then(modifier), selected = true, click = undo ?: {})
+    }.heightIn(min = 52.dp).shadow(3.dp, control), selected = true, click = undo ?: {})
 }
+
+// Only the individual pills draw or intercept touches. Keep gaps open to the page underneath.
+@Composable
+internal fun FloatingTools(
+    modifier: Modifier, undo: (() -> Unit)?, message: String?, content: @Composable RowScope.() -> Unit,
+) {
+    Row(modifier.fillMaxWidth().padding(start = gutter, end = gutter, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+        if (undo != null || message != null) UndoSlot(undo)
+        content()
+    }
+}
+
+@Composable
+internal fun Modifier.messagePill(background: Color) =
+    shadow(4.dp, card).clip(card).background(background).border(1.dp, colors.line, card)
+        .heightIn(min = 52.dp, max = 88.dp).pointerInput(Unit) {}
 
 @Composable
 internal fun BottomTools(
@@ -240,23 +258,19 @@ internal fun BottomTools(
             Button("Open Settings", filled = true) { expanded = false; settings() }
         }
     }
-    val feedback = undo != null || message != null
-    if (!capture && !feedback) return
-    val tools = if (feedback) Modifier.feedbackBand(colors.bg).testTag("bottom-tools") else Modifier.fillMaxWidth()
-    Row(tools.padding(start = gutter, end = gutter, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
-        if (feedback) UndoSlot(undo, Modifier.shadow(3.dp, control))
+    if (!capture && undo == null && message == null) return
+    FloatingTools(Modifier.testTag("bottom-tools"), undo, message) {
         if (message != null) {
             val problem = state.problem != null || state.trouble != null || warning != null
             val bg = if (problem) colors.warnBg else colors.panel
-            Line(Modifier.weight(1f).shadow(4.dp, card).clip(card).background(bg).border(1.dp, colors.line, card)
-                .heightIn(min = 52.dp).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), 4) {
+            Line(Modifier.weight(1f).wrapContentWidth(Alignment.Start).messagePill(bg)
+                .padding(start = 12.dp, end = if (state.problem == null) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp), 4) {
                 key(state.problem, state.trouble, warning, state.notice) {
                     val action = if (!attention) Modifier else Modifier.heightIn(min = target)
                         .clickable(role = Role.Button, onClickLabel = if (direct) "Open Settings" else "Show sync details") {
                             if (direct) settings() else expanded = true
                         }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                         .then(action).semantics { liveRegion = if (problem) LiveRegionMode.Assertive else LiveRegionMode.Polite },
                         verticalArrangement = Arrangement.Center) {
                         state.problem?.let { Words(it, 14, colors.warn, 600) }
@@ -279,17 +293,6 @@ internal fun BottomTools(
                 .clickable(role = Role.Button, onClick = write), contentAlignment = Alignment.Center) {
                 Glyph(Mark.Pen, colors.on, 24, "Capture a thought")
             }
-        }
-    }
-}
-
-@Composable
-internal fun Feedback(text: String?, undo: (() -> Unit)?) {
-    Line(Modifier.shadow(4.dp, card).clip(card).background(colors.soft).border(1.dp, colors.line, card).padding(4.dp)) {
-        UndoSlot(undo)
-        if (text != null) key(text) {
-            Words(text, 14, colors.ink, 500, Modifier.weight(1f).padding(end = 8.dp)
-                .verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
 }
