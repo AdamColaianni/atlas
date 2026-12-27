@@ -143,6 +143,7 @@ describe('the keyboard cursor is the row that has focus', () => {
     const before = await onDoNext();
     await openShell({ world, at: routes[at]!, selected: items.tomatoSeeds });
     await screen.findByText('Item settings');
+    if (at === 'What changed') use(within(region('Added')).getByRole('button', { name: /^Show all / }));
     const other = () =>
       Array.from(document.querySelectorAll<HTMLElement>('#view [data-cursor]')).find((one) => one.textContent.includes('Buy a hose splitter'))!;
     focus(other());
@@ -175,6 +176,7 @@ describe('the keyboard cursor is the row that has focus', () => {
     expect((await world.runtime.run('setSetting', { key: 'do_next_limit', value: before.length })).ok).toBe(true);
     const at: Route = name === 'area' ? { name, areaId: world.ids.areas.garden } : name === 'search' ? { name, query: 'hose' } : { name };
     await openShell({ world, at });
+    if (name === 'changes') use(within(region('Added')).getByRole('button', { name: /^Show all / }));
     focus(Array.from(document.querySelectorAll<HTMLElement>('#view [data-cursor]')).find((one) => one.textContent.includes('Buy a hose splitter'))!);
     press('D', { shiftKey: true });
     await screen.findByText(/Do next is full\. Finish or remove one first\./);

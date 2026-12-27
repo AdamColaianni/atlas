@@ -730,6 +730,15 @@ html:has(.areas-head) {
 .book {
   max-width: 940px;
 }
+.pages [data-changes-fold] {
+  width: 100%;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  overflow-anchor: none;
+}
+.pages [data-changes-fold]:hover {
+  background: var(--soft);
+}
 .book .head .tools {
   flex: none;
 }

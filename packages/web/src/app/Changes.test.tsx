@@ -2,10 +2,69 @@
 import { cleanup, screen, fireEvent, waitFor, render, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as atlas from '../index.js';
+import { focus, press, use } from '../test/shell.js';
 import { providers } from '../test/render.js';
 import { createSyncedWorld, createWorld, made, type SyncedWorld } from '../test/world.js';
 import { enter, click } from './screen-fixture.js';
 import Changes from './Changes.js';
+
+it.each([5, 6])('shows the five newest of %i additions and folds only when needed', async (count) => {
+  const world = createWorld({ empty: true });
+  try {
+    for (let i = 1; i <= count; i++) {
+      world.now = new Date(world.now.getTime() + 1000);
+      world.engine.run('createArea', { title: 'Garden ' + i, areaKind: 'area' });
+    }
+    render(<Changes />, { wrapper: providers(world.runtime) });
+    const added = within(await screen.findByRole('region', { name: 'Added' }));
+    const rows = () => added.getAllByRole('button', { name: /Garden/ });
+    expect(rows()).toHaveLength(5);
+    expect(rows()[0]!.textContent).toContain('Garden ' + count);
+    if (count === 5) {
+      expect(added.getAllByRole('button')).toHaveLength(5);
+      return;
+    }
+    expect(added.queryByText('Garden 1')).toBeNull();
+    use(added.getByRole('button', { name: 'Show all 6', expanded: false }));
+    expect(rows()).toHaveLength(6);
+    expect(rows()[5]!.textContent).toContain('Garden 1');
+    use(added.getByRole('button', { name: 'Show recent', expanded: true }));
+    expect(rows()).toHaveLength(5);
+    expect(added.getByRole('button', { name: 'Show all 6' })).toBeTruthy();
+  } finally {
+    cleanup();
+    world.close();
+  }
+});
+
+it('moves j and k through visible rows and folds again on returning to the week', async () => {
+  const world = createWorld();
+  try {
+    await enter(world, { name: 'changes' }, <Changes />);
+    const added = () => screen.getByRole('region', { name: 'Added' });
+    const rows = () => added().querySelectorAll<HTMLElement>('[data-cursor]');
+    const finished = screen.getByRole('region', { name: 'Finished' }).querySelector('[data-cursor]');
+    focus(rows()[4]!);
+    press('j');
+    expect(document.activeElement).toBe(finished);
+    press('k');
+    expect(document.activeElement).toBe(rows()[4]);
+    use(within(added()).getByRole('button', { name: /^Show all / }));
+    expect(document.activeElement).toBe(rows()[5]);
+    press('k');
+    expect(document.activeElement).toBe(rows()[4]);
+    press('j');
+    expect(document.activeElement).toBe(rows()[5]);
+    fireEvent.click(screen.getByLabelText('Previous week'));
+    await screen.findByText('Buy a hose splitter');
+    click('This week');
+    await screen.findAllByText('Order compost');
+    expect(rows()).toHaveLength(5);
+  } finally {
+    cleanup();
+    world.close();
+  }
+});
 
 it('reviews earlier weeks and returns to this week after retry and reconnect', async () => {
   const world = createWorld();
@@ -110,6 +169,37 @@ describe('an agent’s batch', () => {
     expect(screen.queryByText('Undone')).toBeNull();
     expect(await title(item)).toBe('Borrowed book, mine');
   });
+});
+
+it('opens all pages of just the chosen section, including agent changes', async () => {
+  const world = await createSyncedWorld();
+  const useWeek = atlas.useWhatChangedView;
+  const smallPages = vi.spyOn(atlas, 'useWhatChangedView').mockImplementation((options) => useWeek({ ...options, pageSize: 5 }));
+  try {
+    for (let i = 1; i <= 11; i++) {
+      world.agentBatch('Added garden ' + i, (run) => run('createArea', { title: 'Garden ' + i, areaKind: 'area' }));
+    }
+    await world.settle();
+    render(<Changes />, { wrapper: providers(world.runtime) });
+    const added = await screen.findByRole('region', { name: 'Added' });
+    const batches = () => document.querySelectorAll('.review');
+    expect(batches()).toHaveLength(5);
+    use(within(added).getByRole('button', { name: 'Show all 11' }));
+    await within(added).findByText('Show recent');
+    expect(added.querySelectorAll('[data-cursor]')).toHaveLength(11);
+    expect(batches()).toHaveLength(5);
+    use(screen.getByRole('button', { name: 'Show all 11' }));
+    await waitFor(() => expect(batches()).toHaveLength(11));
+    use(within(added).getByText('Show recent'));
+    expect(added.querySelectorAll('[data-cursor]')).toHaveLength(5);
+    expect(batches()).toHaveLength(11);
+    use(screen.getByText('Show recent'));
+    expect(batches()).toHaveLength(5);
+  } finally {
+    cleanup();
+    smallPages.mockRestore();
+    world.close();
+  }
 });
 
 it('shows full totals and appends one section at a time, retrying in place', async () => {
