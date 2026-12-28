@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { POSSIBLE_DUPLICATE_LABEL } from './capture.js';
 import { effectiveTimeZone, resolveClock } from './clock.js';
-import { addDays } from './dates.js';
+import { addDays, dateInTimeZone, monthBounds } from './dates.js';
 import { DO_NEXT_LIST_ID } from './database.js';
 import { NotFoundError, RuleError } from './errors.js';
 import { EVENT_COLUMNS, TRASHED_THOUGHT, getRow, nodesOfEvent, parseInput, readNodeEvents, selectRow, selectRows, thoughtInTrash, toEvent, type AtlasDb } from './events.js';
@@ -813,6 +813,61 @@ export function getTimeline(db: AtlasDb, input: TimelineInput, options: ReadOpti
       'v.deadline, v.position, v.id',
     ),
   };
+}
+
+// ------------------------------------------------------- a timeline's months
+
+/**
+ * The month (`YYYY-MM`) a timeline lists planned work under: the month its
+ * window starts in while that is ahead, this month while it is open, and the
+ * month it ended in once it is over. Null when no month lists it by its
+ * window: a routine's window stays off the timeline, an item that takes its
+ * dates from its project is inside the project, and what is slipped, or over
+ * and overdue, has a place of its own above the months.
+ */
+export function plannedMonthOf(
+  node: Pick<NodeView, 'itemType' | 'windowKind' | 'effectiveStart' | 'effectiveEnd' | 'slipped' | 'overdue'>,
+  today: string,
+): string | null {
+  const { effectiveStart: start, effectiveEnd: end } = node;
+  if (node.itemType === 'routine' || node.windowKind === null || node.slipped || start === null || end === null) return null;
+  if (end < today && node.overdue) return null;
+  return (start > today ? start : end < today ? end : today).slice(0, 7);
+}
+
+/** What to ask `getTimeline` for before `timelineMonth`. It compares finishes in UTC, so a day more on each side holds every finish of the month in any zone. */
+export function timelineMonthRange(month: string): { from: string; to: string } {
+  const { start, end } = monthBounds(month);
+  return { from: addDays(start, -1), to: end === '9999-12-31' ? end : addDays(end, 1) };
+}
+
+/** What a timeline lists under one month, each thing once. */
+export interface TimelineMonth {
+  /** Planned in the month (`plannedMonthOf`), then what no month lists by a window and is due, or has its date, in this one. */
+  readonly left: NodeView[];
+  /** Finished in the month, by the day in `timeZone`, newest first. Archived things are left out. */
+  readonly finished: NodeView[];
+}
+
+/**
+ * One month out of a timeline that covers `timelineMonthRange`. A dated mark
+ * names its item only by id, so `dated` holds the date items and the people.
+ * A deadline that has passed is overdue, which is above the months.
+ */
+export function timelineMonth(timeline: Timeline, month: string, timeZone: string, dated: readonly NodeView[]): TimelineMonth {
+  const { today } = timeline;
+  const left = new Map<string, NodeView>();
+  for (const node of timeline.planned) if (plannedMonthOf(node, today) === month) left.set(node.id, node);
+  const marked = new Map([...timeline.deadlines, ...dated].map((node) => [node.id, node]));
+  for (const flag of timeline.flags) {
+    const node = marked.get(flag.nodeId);
+    if (node === undefined || flag.date.slice(0, 7) !== month || node.status === 'done' || plannedMonthOf(node, today) !== null) continue;
+    if (flag.kind === 'date' || !node.overdue) left.set(node.id, node);
+  }
+  const finished = timeline.finished.filter(
+    (node) => node.doneAt !== null && !node.isArchived && dateInTimeZone(new Date(node.doneAt), timeZone).slice(0, 7) === month,
+  );
+  return { left: [...left.values()], finished: finished.reverse() };
 }
 
 // -------------------------------------------------------------- due by day

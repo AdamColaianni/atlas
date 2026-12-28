@@ -1,12 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { useChangesWeek, useNodeActions, useWhatChangedView, type ChangesSection, type WhatChangedView } from '../index.js';
-import { Button, Card, IconButton, Quiet, RowMarks, Empty } from '../ui/controls.js';
-import { usePaging } from './paging.js';
+import { Button, Card, IconButton, RowMarks, Empty } from '../ui/controls.js';
+import { SECTION_LIMIT, useFolds, usePaging } from './paging.js';
 import { Icon } from '../ui/icons.js';
 import { Batch } from './History.js';
 import { useDoNextKey, useRowKeys, useVisit } from './Rows.js';
-
-const recent = 5;
 
 export default function Changes() {
   const week = useChangesWeek();
@@ -28,27 +26,13 @@ export default function Changes() {
 }
 
 function Week({ view }: { view: WhatChangedView }) {
-  const [expanded, setExpanded] = useState<Partial<Record<ChangesSection, boolean>>>({});
-  const toggled = useRef<HTMLButtonElement | null>(null);
+  const folds = useFolds<ChangesSection>(),
+    expanded = folds.open;
   const { data } = view,
     { more, status } = usePaging(view, 'changes'),
     visit = useVisit();
   useRowKeys();
   const problem = useDoNextKey(data ? [...data.added, ...data.finished, ...data.slipped].map((entry) => entry.row) : [], useNodeActions());
-
-  useLayoutEffect(() => {
-    const button = toggled.current;
-    toggled.current = null;
-    if (!button) return;
-    const card = button.parentElement!;
-    if (button.getAttribute('aria-expanded') === 'false') {
-      card.scrollIntoView?.({ block: 'nearest' });
-    } else if (button === document.activeElement) {
-      // Continue at the first new row without scrolling the earlier ones away.
-      const first = card.children[recent] as HTMLElement;
-      (first.querySelector('summary') ?? first).focus({ preventScroll: true });
-    }
-  }, [expanded]);
 
   // A large week can span several reads. Keep fetching the opened section until it is complete.
   useEffect(() => {
@@ -60,33 +44,18 @@ function Week({ view }: { view: WhatChangedView }) {
   function toggle(section: ChangesSection) {
     if (!data) return null;
     const count = data.counts[section];
-    const all = !!expanded[section];
-    const show = 'Show all ' + count;
     if (data.hasMore[section]) {
-      return more('changes-more-' + section, count > recent ? show : 'Show more', () => {
-        if (count > recent) setExpanded({ ...expanded, [section]: true });
+      return more('changes-more-' + section, count > SECTION_LIMIT ? 'Show all ' + count : 'Show more', () => {
+        if (count > SECTION_LIMIT) folds.unfold(section);
         view.actions.loadMore(section);
       });
     }
-    if (count <= recent) return null;
-    return (
-      <Quiet
-        data-changes-fold=""
-        aria-expanded={all}
-        onClick={({ currentTarget }) => {
-          toggled.current = currentTarget;
-          setExpanded({ ...expanded, [section]: !all });
-        }}
-      >
-        <Icon name={all ? 'up' : 'down'} />
-        {all ? 'Show recent' : show}
-      </Quiet>
-    );
+    return folds.toggle(section, count);
   }
 
   function group(section: Exclude<ChangesSection, 'agentBatches'>, label: string, icon: string) {
     if (!data) return null;
-    const rows = data[section].slice(0, expanded[section] ? undefined : recent);
+    const rows = folds.shown<(typeof data)[typeof section][number]>(section, data[section]);
     return (
       <>
         <h2>
@@ -132,7 +101,7 @@ function Week({ view }: { view: WhatChangedView }) {
                   <span className="pill">{data.counts.agentBatches}</span>
                 </h2>
                 <div className="group topic">
-                  {data.agentBatches.slice(0, expanded.agentBatches ? undefined : recent).map((b) => (
+                  {folds.shown('agentBatches', data.agentBatches).map((b) => (
                     <Batch key={b.id} id={b.id} owner={b.id} card={b} undo={view.actions.undoBatch} />
                   ))}
                   {toggle('agentBatches')}

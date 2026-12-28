@@ -1,6 +1,7 @@
 package app.atlas.ui
 
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -83,6 +84,18 @@ data class Warnings(val routineCandidates: List<RoutineCandidate>, val crowdedAr
 /** The past side goes two whole months back, as on the web. */
 internal fun historyFrom(today: String): LocalDate = LocalDate.parse(today).withDayOfMonth(1).minusMonths(2)
 
+/**
+ * The month (`2027-03`) planned work is listed under, by core's rule (`plannedMonthOf` in `packages/core/src/queries.ts`):
+ * where its window starts while that is ahead, this month while it is open, and where it ended once it is over. Null when
+ * no month lists it by its window: a routine, what takes its dates from its project, and what is under Slipped or Overdue.
+ */
+internal fun plannedMonth(node: Node, today: String): String? {
+    val start = node.effectiveStart ?: return null
+    val end = node.effectiveEnd ?: return null
+    if (node.itemType == "routine" || node.windowKind == null || node.slipped || end < today && node.overdue) return null
+    return (if (start > today) start else if (end < today) end else today).take(7)
+}
+
 /** The phone's list has no control for later dates, so it holds them all. */
 private const val LAST_DAY = "9999-12-31"
 
@@ -96,6 +109,10 @@ object PlanQueries {
             put("from", start.toString())
             put("to", end.toString())
         }, TimelineDates.serializer())
+
+    /** Finishes are compared in UTC, so a day more on each side holds every finish of the month in any zone (core's `timelineMonthRange`). */
+    fun month(month: YearMonth) = range(month.atDay(1).minusDays(1), minOf(month.atEndOfMonth().plusDays(1), LocalDate.parse(LAST_DAY)))
+
     val openTasks = Query("listByType", buildJsonObject { put("itemType", "task"); put("includeDone", false) }, ListSerializer(Node.serializer()))
 
     val slipped = Query("listSlipped", null, ListSerializer(Node.serializer()))

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { asPhone } from '../test/phone.js';
 import { focus, openShell, press, settle } from '../test/shell.js';
@@ -29,6 +29,49 @@ it('opens a deadline without finishing its task', async () => {
   fireEvent.click(bike.getByRole('button', { name: /Due Tue, Mar 16.*Replace the rear tire/ }));
   expect(router.location().selected).toBe(world.ids.items.rearTire);
   await screen.findByText('Item settings');
+});
+
+it('opens the scheduled work for just the month clicked on the timeline', async () => {
+  await run('setWindow', { nodeId: world.ids.items.frontWheel, window: { kind: 'month', month: '2027-04' } });
+  const { router } = await openShell({ world, at: { name: 'timeline' } });
+  const march = screen.getByRole('link', { name: 'View list · March 2027' });
+  expect(march.getAttribute('href')).toBe('#periods/2027-03');
+  fireEvent.click(march);
+  const left = within(await screen.findByRole('region', { name: 'Left to do' }));
+  expect(left.getByText('Replace the rear tire')).toBeTruthy();
+  expect(screen.queryByText('True the front wheel')).toBeNull();
+  expect(router.location().route).toEqual({ name: 'periods', month: '2027-03' });
+});
+
+it('lists on a month’s page what the timeline shows under that month, from no area’s tree', async () => {
+  const { items, periods } = world.ids;
+  await run('setDeadline', { nodeId: items.mowerBlade, deadline: '2027-04-20' });
+  await run('setWindow', { nodeId: items.frontWheel, window: { kind: 'period', periodId: periods.summer } });
+  await run('markDone', { nodeId: items.tomatoSeeds, doneAt: '2027-02-10T12:00:00.000Z' });
+  const { router } = await openShell({ world, at: { name: 'timeline' } });
+  await settle();
+  const asked = vi.spyOn(world.runtime.reads, 'subscribe');
+  const open = async (month: string, name: string) => {
+    act(() => router.navigate({ name: 'periods', month }));
+    await screen.findByRole('heading', { name });
+    const titles = (region: string) => Array.from(screen.getByRole('region', { name: region }).querySelectorAll('.tt'), (title) => title.firstChild!.textContent);
+    return { left: titles('Left to do'), finished: titles('Finished') };
+  };
+  const due = 'Sharpen the mower blade', long = 'True the front wheel', done = 'Start tomato seeds indoors';
+  const february = await open('2027-02', 'February 2027');
+  expect(february).toEqual({ left: [], finished: [done] });
+  // What runs now is under this month, once. What has slipped is not.
+  const march = await open('2027-03', 'March 2027');
+  expect(march.left).toEqual(expect.arrayContaining(['Spring planting', 'Build the raised bed', 'Replace the rear tire']));
+  expect(march.left).toHaveLength(new Set(march.left).size);
+  for (const title of [due, long, done, 'Buy a hose splitter', 'Oil the chain']) expect(march.left).not.toContain(title);
+  expect(march.finished.toSorted()).toEqual(['Order compost', 'Patch the inner tube']);
+  const april = await open('2027-04', 'April 2027');
+  expect(april).toEqual({ left: ['Charity ride', due, 'Spring concert'], finished: [] });
+  expect((await open('2027-05', 'May 2027')).left).toEqual([long]);
+  expect((await open('2027-06', 'June 2027')).left).toEqual([]);
+  expect(asked.mock.calls.filter(([name]) => name === 'getTimeline')).not.toHaveLength(0);
+  expect(asked.mock.calls.filter(([name]) => name === 'getAreaTree')).toHaveLength(0);
 });
 
 it('opens the area from a grouped period bar', async () => {
@@ -80,6 +123,33 @@ it('groups each area’s marks under its name, each with its dates and its lock'
   // No raw date anywhere.
   for (const mark of document.querySelectorAll('#tlw [title], #tlw [aria-label]'))
     expect((mark.getAttribute('title') ?? '') + mark.getAttribute('aria-label')).not.toMatch(/\d{4}-\d\d-\d\d/);
+});
+
+it('keeps the three newest finishes on one day and opens the others from one keyboard stop', async () => {
+  // Bike already has one finish today.
+  for (let i = 1; i <= 8; i++) {
+    world.now = new Date(world.now.getTime() + 1000);
+    const { id } = world.engine.run('createItem', { topicId: world.ids.topics.maintenance, title: 'Repair ' + i, itemType: 'task' });
+    world.engine.run('markDone', { nodeId: id });
+  }
+  const { router } = await openShell({ world, at: { name: 'timeline' } });
+  const bike = within(screen.getByRole('group', { name: 'Bike' }));
+  const dots = bike.getAllByRole('button', { name: /^Finished / });
+  expect(dots.map((dot) => dot.title.split(' · ')[1])).toEqual(['Repair 8', 'Repair 7', 'Repair 6']);
+  const more = bike.getByRole('button', { name: /\+6 more finished items/ });
+  expect(more.textContent).toBe('+6');
+  focus(dots[2]!);
+  press('j');
+  expect(document.activeElement).toBe(more);
+  press('o');
+  const list = within(await screen.findByRole('dialog'));
+  // Ticked off by mistake: it is opened again from here, and is one fewer.
+  fireEvent.click(list.getByRole('button', { name: 'Reopen Repair 1' }));
+  await waitFor(() => expect(list.queryByText('Repair 1')).toBeNull());
+  expect(bike.getByText('+5')).toBeTruthy();
+  fireEvent.click(list.getByText('Patch the inner tube').closest('button')!);
+  expect(router.location().selected).toBe(world.ids.items.innerTube);
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('marks yearly dates and birthdays in the chart and the month list', async () => {

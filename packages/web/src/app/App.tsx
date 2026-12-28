@@ -14,6 +14,7 @@ import {
   useNavigation,
   useThemePreference,
   type AtlasRuntime,
+  type FrameData,
   type FrameView,
   type NavEntry,
   type Router,
@@ -253,11 +254,28 @@ const screens = {
 /** The tree is one screen whatever is chosen in it: choosing keeps the place on the page, the focus, and Reorder. Any other address is a screen of its own. */
 const screenOf = (route: Route) => (route.name === 'tree' ? 'tree' : formatHash(route));
 
+const OFFLINE_AFTER_MS = 2000;
+/**
+ * What the line above the page says. The line takes room, so "offline" has to
+ * last a moment first: until then the line stays as it was, and a connection
+ * that comes straight back moves nothing. Anything else is said at once.
+ */
+function useSettledConnection(connection: FrameData['connection'] | undefined) {
+  const [settled, setSettled] = useState(connection?.state === 'offline' ? undefined : connection);
+  const waiting = connection?.state === 'offline' && settled?.state !== 'offline';
+  useEffect(() => {
+    if (!waiting) return setSettled(connection);
+    const timer = setTimeout(() => setSettled(connection), OFFLINE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [connection, waiting]);
+  return waiting ? settled : connection;
+}
+
 export function Shell() {
   // Once the first screen is up, fetch the rest, so no later screen opens on "Loading…".
   useEffect(() => warm([...Object.values(screens), item, thought]), []);
   const frame = useFrame();
-  const connection = frame.data?.connection;
+  const connection = useSettledConnection(frame.data?.connection);
   const { theme } = useThemePreference();
   const { route, selected, select } = useNavigation();
   const phone = useSyncExternalStore(listen, isPhone);

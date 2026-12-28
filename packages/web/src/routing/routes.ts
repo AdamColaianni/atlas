@@ -1,6 +1,6 @@
 import type { ItemType } from '@atlas/core/browser';
 import { ITEM_TYPES } from '../core-values.js';
-import { isUlid } from '@atlas/core/browser';
+import { isUlid, monthSchema } from '@atlas/core/browser';
 
 /**
  * The address of every screen, as a hash: `#<path>?<query>`.
@@ -10,7 +10,7 @@ import { isUlid } from '@atlas/core/browser';
  * (`#tree/<area>/<topic>`), one list (`#lists/<list>`), search
  * (`#search?q=…`), `#trash`, `#settings`, `#changes` (`#changed` is read as
  * the same screen), the periods (`#periods`, and `#periods/<period>` for one
- * period's list), and the open work that involves one person
+ * period's list or `#periods/YYYY-MM` for a month), and the open work that involves one person
  * (`#people/<person>`).
  *
  * The selected item, which the detail panel shows, is `sel=<id>` in the
@@ -31,8 +31,8 @@ export type Route =
   | { readonly name: 'area'; readonly areaId: string }
   | { readonly name: 'tree'; readonly areaId?: string; readonly topicId?: string }
   | { readonly name: 'search'; readonly query: string }
-  /** Manage periods, or one period's list of what is left and what is finished. */
-  | { readonly name: 'periods'; readonly periodId?: string }
+  /** Manage periods, or the list for a named period or calendar month. */
+  | { readonly name: 'periods'; readonly periodId?: string; readonly month?: string }
   /** Everything open that involves one person. Without a person: the people to pick from. */
   | { readonly name: 'people'; readonly personId?: string }
   | { readonly name: 'trash' }
@@ -73,7 +73,7 @@ export const ROUTES = {
   tree: { pattern: 'tree/:areaId?/:topicId?', label: 'Tree', group: 'structure' },
   area: { pattern: 'a/:areaId', label: 'Area', group: 'none' },
   search: { pattern: 'search', label: 'Search', group: 'none' },
-  periods: { pattern: 'periods/:periodId?', label: 'Periods', group: 'none' },
+  periods: { pattern: 'periods/:periodIdOrMonth?', label: 'Periods', group: 'none' },
   people: { pattern: 'people/:personId?', label: 'People', group: 'none' },
   trash: { pattern: 'trash', label: 'Trash', group: 'system' },
   settings: { pattern: 'settings', label: 'Settings', group: 'system' },
@@ -134,6 +134,8 @@ function routeFrom(parts: readonly string[], query: URLSearchParams): Route {
     case 'search':
       return { name: 'search', query: query.get('q') ?? '' };
     case 'periods': {
+      const month = monthSchema.safeParse(decode(parts[1]));
+      if (month.success) return { name: 'periods', month: month.data };
       const periodId = id(parts[1]);
       return { name: 'periods', ...(periodId !== undefined ? { periodId } : {}) };
     }
@@ -170,6 +172,7 @@ function pathOf(route: Route): string {
     case 'types':
       return route.type !== undefined ? `types/${route.type}` : 'types';
     case 'periods':
+      if (route.month !== undefined) return `periods/${route.month}`;
       return route.periodId !== undefined ? `periods/${route.periodId}` : 'periods';
     case 'people':
       return route.personId !== undefined ? `people/${route.personId}` : 'people';

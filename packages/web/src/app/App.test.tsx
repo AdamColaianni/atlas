@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CaptureProvider, Router, forgetDevicePreferences } from '../index.js';
 import { providers } from '../test/render.js';
 import { createWorld, made, type World } from '../test/world.js';
@@ -47,14 +47,37 @@ async function closed() {
 it('keeps one quiet connection line outside the header, including in full screen', async () => {
   await show();
   const line = document.querySelector('main > .connection-line')!;
-  act(() => world.runtime.syncMark.set('offline'));
-  expect(line.textContent).toBe('Offline · Saved here');
+  const mark = (now: Parameters<typeof world.runtime.syncMark.set>[0]) => act(() => world.runtime.syncMark.set(now));
+  // The style gives the line room only while it is not :empty.
+  const empty = () => line.matches(':empty');
+  mark('connected');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    // A connection that comes straight back says nothing, and each drop counts from its own start.
+    for (let drop = 0; drop < 3; drop++) {
+      mark('offline');
+      wait(1500);
+      expect(empty()).toBe(true);
+      mark('connected');
+    }
+    // A stopped sync is said at once, and stays while the app tries again.
+    mark('server-behind');
+    expect(line.textContent).toBe('Server is behind this device · Sync stopped');
+    mark('offline');
+    wait(1500);
+    expect(line.textContent).toBe('Server is behind this device · Sync stopped');
+    wait(1000);
+    expect(line.textContent).toBe('Offline · Saved here');
+  } finally {
+    vi.useRealTimers();
+  }
   fireEvent.keyDown(document, { key: 'g' });
   fireEvent.keyDown(document, { key: 't' });
   fireEvent.click(await screen.findByText('Full screen'));
   expect(document.querySelector('.app.full main > .connection-line')).toBe(line);
-  act(() => world.runtime.syncMark.set('connected'));
-  expect(line.textContent).toBe('');
+  mark('connected');
+  expect(empty()).toBe(true);
   expect(document.querySelector('.connection-line')).toBe(line);
 });
 

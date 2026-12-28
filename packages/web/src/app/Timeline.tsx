@@ -1,4 +1,4 @@
-import { useRef, useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Link,
   useNavigation,
@@ -7,6 +7,7 @@ import {
   daysBetween,
   useTimelineRange,
   useTimelineView,
+  type NodeRow,
   type TimelineData,
   type TimelineGroup,
   type TimelineActions,
@@ -14,11 +15,13 @@ import {
 import { Quiet, IconButton, Lock, RowLock, Card, yearlyLabel } from '../ui/controls.js';
 import { Icon } from '../ui/icons.js';
 import { Deadline, WindowLabel } from '../ui/row.js';
+import { Dialog } from '../ui/overlay.js';
 import { ReadStatus, CopyStatus } from '../ui/feedback.js';
 import { Entries, Entry, useDoNextKey, useVisit, useRowKeys } from './Rows.js';
 import { Undo } from './Undo.js';
 
 const DAY = 11;
+const FINISHED_LIMIT = 3;
 function lanes() {
   const ends: number[] = [];
   return {
@@ -52,7 +55,40 @@ function Track({ children, width, height, label, name }: { children: ReactNode; 
 }
 /** A mark's accessible name: what it shows, its dates, and its lock. */
 const said = (...parts: (string | false | null)[]) => parts.filter(Boolean).join(' · ');
-function AreaTrack({ group, x, width, grid }: { group: TimelineGroup; x: (day: string) => number; width: number; grid: ReactNode }) {
+function MoreFinished({ rows, label, actions, style }: { rows: readonly NodeRow[]; label: string; actions: TimelineActions; style?: CSSProperties }) {
+  const [open, setOpen] = useState(false);
+  const { selected } = useNavigation();
+  // A row that opens its item gives way to it.
+  useLayoutEffect(() => setOpen(false), [selected]);
+  const count = '+' + rows.length;
+  const text = count + ' more finished ' + (rows.length === 1 ? 'item' : 'items');
+  const name = said(text, label);
+  return (
+    <>
+      <button
+        className="more-finished"
+        data-cursor=""
+        style={style}
+        title={name}
+        aria-label={name}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        {style ? count : text}
+      </button>
+      {open && (
+        <Dialog title={said('Finished', label)} withClose close={() => setOpen(false)}>
+          <Card label={name} className="finished-list">
+            {rows.map((row) => (
+              <Entry key={row.id} row={row} actions={actions} when />
+            ))}
+          </Card>
+        </Dialog>
+      )}
+    </>
+  );
+}
+function AreaTrack({ group, actions, x, width, grid }: { group: TimelineGroup; actions: TimelineActions; x: (day: string) => number; width: number; grid: ReactNode }) {
   const { area } = group,
     { navigate, selected } = useNavigation(),
     visit = useVisit(),
@@ -99,22 +135,41 @@ function AreaTrack({ group, x, width, grid }: { group: TimelineGroup; x: (day: s
       </button>
     );
   });
-  const finished = group.finished.map(({ row, day }) => {
-    const left = x(day.date) - 17,
-      top = 8 + plan.size * 40 + done.place(left, 34) * 34;
-    return (
-      <button
-        key={row.id}
-        data-cursor=""
-        data-i={row.id}
-        className="tick"
-        title={said('Finished ' + day.label, row.title)}
-        aria-label={said('Finished ' + day.label, row.title, row.privateLabel)}
-        style={{ left, top }}
-        onClick={() => visit(row)}
-      />
-    );
-  });
+  // Keep days left to right for lane placement, newest finish first within each day.
+  const byDay = new Map<string, { label: string; rows: NodeRow[] }>();
+  for (const { row, day } of group.finished) {
+    const stack = byDay.get(day.date);
+    if (stack) stack.rows.push(row);
+    else byDay.set(day.date, { label: day.label, rows: [row] });
+  }
+  const finished: ReactNode[] = [];
+  for (const [date, { label, rows }] of byDay) {
+    const center = x(date);
+    const top = (left: number, size: number) => 8 + plan.size * 40 + done.place(left, size) * 34;
+    rows.reverse();
+    for (const row of rows.slice(0, FINISHED_LIMIT)) {
+      finished.push(
+        <button
+          key={row.id}
+          data-cursor=""
+          data-i={row.id}
+          className="tick"
+          title={said('Finished ' + label, row.title)}
+          aria-label={said('Finished ' + label, row.title, row.privateLabel)}
+          style={{ left: center - 17, top: top(center - 17, 34) }}
+          onClick={() => visit(row)}
+        />,
+      );
+    }
+    if (rows.length > FINISHED_LIMIT) {
+      const rest = rows.slice(FINISHED_LIMIT);
+      const size = Math.max(34, 20 + String(rest.length).length * 9);
+      const left = Math.max(0, Math.min(center - size / 2, width - size));
+      finished.push(
+        <MoreFinished key={date} rows={rest} actions={actions} label={said(label, area.title)} style={{ left, top: top(left, size), width: size }} />,
+      );
+    }
+  }
   return (
     <Track
       name={area.title}
@@ -242,9 +297,10 @@ function Chart({ data, actions }: { data: TimelineData; actions: TimelineActions
             </Track>
             <Track label="Month" width={width} height={38}>
               {data.months.map((m) => (
-                <div className="band" key={m.month} style={{ left: x(m.start), width: x(m.end) - x(m.start) + DAY }}>
+                <Link className="band" key={m.month} to={{ name: 'periods', month: m.month }} aria-label={'View list · ' + m.label}
+                  style={{ left: x(m.start), width: x(m.end) - x(m.start) + DAY }}>
                   <span>{m.label}</span>
-                </div>
+                </Link>
               ))}
             </Track>
           </div>
@@ -259,6 +315,7 @@ function Chart({ data, actions }: { data: TimelineData; actions: TimelineActions
             <AreaTrack
               key={g.area.id}
               group={g}
+              actions={actions}
               x={x}
               width={width}
               grid={
@@ -313,7 +370,7 @@ function Agenda({ data, actions }: { data: TimelineData; actions: TimelineAction
         )}
         {data.agenda.map((m) => (
           <div key={m.month.month}>
-            <h2>{m.month.label}</h2>
+            <h2><Link to={{ name: 'periods', month: m.month.month }}>{m.month.label}</Link></h2>
             <Card label={m.month.label}>
               {m.periods.map((p) => (
                 <Link key={p.id} className={'period-row ' + p.status} to={p.to}>
@@ -347,9 +404,12 @@ function Agenda({ data, actions }: { data: TimelineData; actions: TimelineAction
               Finished since {data.months[0]?.label} · {data.finishedRecently.length}
             </summary>
             <Card label="Finished">
-              {data.finishedRecently.map((row) => (
+              {data.finishedRecently.slice(0, FINISHED_LIMIT).map((row) => (
                 <Entry key={row.id} row={row} actions={actions} when />
               ))}
+              {data.finishedRecently.length > FINISHED_LIMIT && (
+                <MoreFinished rows={data.finishedRecently.slice(FINISHED_LIMIT)} actions={actions} label={'Since ' + data.months[0]?.label} />
+              )}
             </Card>
           </details>
         )}

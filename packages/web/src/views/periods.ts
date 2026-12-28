@@ -1,4 +1,4 @@
-import type { List, ListView as CoreListView, Period } from '@atlas/core/browser';
+import { timelineMonth, timelineMonthRange, type List, type ListView as CoreListView, type ListViewEntry, type NodeView, type Period } from '@atlas/core/browser';
 import { useMemo } from 'react';
 import { WAS_MADE } from '../data/form-drafts.js';
 import { SKIP, useAtlas, useRead, useReadMany, useRun } from '../data/hooks.js';
@@ -258,15 +258,28 @@ export function usePeriodsView(): PeriodsView {
   );
 }
 
-export interface PeriodPageData {
-  readonly period: PeriodCard;
-  /** Things to do that are still open or waiting. */
+export interface SchedulePageData {
+  readonly period: Pick<PeriodCard, 'title' | 'range' | 'statusLabel'>;
+  /** Things to do that are still open or waiting. On a month's page, its dates and birthdays too. */
   readonly left: readonly ListEntryRow[];
   readonly finished: readonly ListEntryRow[];
   /** Scheduled to the period and not things to do: facts, links, notes ("lines kept as written"). Empty: no such section. */
   readonly kept: readonly ListEntryRow[];
   /** Every row's id in the order shown, for selection and the keyboard. */
   readonly order: readonly string[];
+}
+
+export interface PeriodPageData extends SchedulePageData {
+  readonly period: PeriodCard;
+}
+
+function sections(entries: readonly ListViewEntry[], context: RowContext, toDo = (row: ListEntryRow) => row.doable) {
+  const rows = listEntryRows(entries, context);
+  const open = rows.filter((row) => row.bucket === 'left');
+  const left = open.filter(toDo);
+  const kept = open.filter((row) => !toDo(row));
+  const finished = rows.filter((row) => row.bucket === 'finished');
+  return { left, finished, kept, order: [...left, ...finished, ...kept].map((row) => row.id) };
 }
 
 export interface PeriodPageActions extends NodeActions {
@@ -290,12 +303,30 @@ export function usePeriodPage(periodId: string | null): PeriodPageView {
       if (cards === null || context === null || periodId === null) return null;
       const period = cards.find((card) => card.id === periodId);
       if (period === undefined) return null;
-      const rows = listEntryRows(views.get(periodId)?.entries ?? [], context);
-      const open = rows.filter((row) => row.bucket === 'left');
-      const left = open.filter((row) => row.doable);
-      const kept = open.filter((row) => !row.doable);
-      const finished = rows.filter((row) => row.bucket === 'finished');
-      return { period, left, finished, kept, order: [...left, ...finished, ...kept].map((row) => row.id) };
+      return { period, ...sections(views.get(periodId)?.entries ?? [], context) };
     });
   }, [cards, views, reads, context, periodId, actions]);
+}
+
+/** One month as the timeline lists it (core's `timelineMonth`): what is planned, due, or dated in it, and what was finished in it. */
+export function useMonthPage(month: string): ViewModel<SchedulePageData, NodeActions> {
+  const { context, reads } = useRowContext();
+  const actions = useNodeActions();
+  const timeline = useRead('getTimeline', timelineMonthRange(month));
+  // As for the timeline itself: a dated mark names its item and holds nothing else of it.
+  const dateItems = useRead('listByType', { itemType: 'date' });
+  const people = useRead('listByType', { itemType: 'person' });
+  return useMemo(() => viewModel([...reads, timeline, dateItems, people], actions, () => {
+    if (context === null || timeline.data === undefined || dateItems.data === undefined || people.data === undefined) return null;
+    const { format } = context;
+    const { start, end, label } = format.month(month);
+    const status = periodStatus({ startDate: start, endDate: end, archivedAt: null }, format.today);
+    const { left, finished } = timelineMonth(timeline.data, month, format.timeZone, [...dateItems.data, ...people.data]);
+    const entry = (bucket: ListViewEntry['bucket']) => (node: NodeView): ListViewEntry => ({ node, bucket, inherited: false, inheritedFrom: null, progress: null, addedAt: null, note: null });
+    return {
+      period: { title: label, range: format.range(start, end), statusLabel: STATUS_LABELS[status] },
+      // A date to come is one of the things the month still holds, though there is nothing to tick.
+      ...sections([...left.map(entry('left')), ...finished.map(entry('finished'))], context, (row) => row.doable || row.dated !== null),
+    };
+  }), [reads, timeline, dateItems, people, actions, context, month]);
 }

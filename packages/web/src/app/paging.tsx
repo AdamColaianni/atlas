@@ -1,6 +1,51 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ViewModel } from '../index.js';
+import { Quiet } from '../ui/controls.js';
 import { ReadStatus } from '../ui/feedback.js';
+import { Icon } from '../ui/icons.js';
+
+/** How many rows a section shows until the rest is asked for. */
+export const SECTION_LIMIT = 5;
+
+/** Which sections of a screen show all their rows, and the control after a section's last row that shows or folds the rest. */
+export function useFolds<Section extends string>() {
+  const [open, setOpen] = useState<Partial<Record<Section, boolean>>>({});
+  const toggled = useRef<{ button: HTMLButtonElement; last: Element | null } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!toggled.current) return;
+    const { button, last } = toggled.current;
+    toggled.current = null;
+    if (button.getAttribute('aria-expanded') === 'false') {
+      button.parentElement!.scrollIntoView?.({ block: 'nearest' });
+    } else if (button === document.activeElement) {
+      // Continue at the first new row without scrolling the earlier ones away.
+      const first = last?.nextElementSibling as HTMLElement;
+      (first.matches('[data-cursor]') ? first : (first.querySelector<HTMLElement>('[data-cursor], summary') ?? first)).focus({ preventScroll: true });
+    }
+  }, [open]);
+
+  const unfold = (section: Section) => setOpen((now) => ({ ...now, [section]: true }));
+  const shown = <Row,>(section: Section, rows: readonly Row[]) => (open[section] ? rows : rows.slice(0, SECTION_LIMIT));
+  function toggle(section: Section, count: number) {
+    if (count <= SECTION_LIMIT) return null;
+    const all = !!open[section];
+    return (
+      <Quiet
+        data-changes-fold=""
+        aria-expanded={all}
+        onClick={({ currentTarget }) => {
+          toggled.current = { button: currentTarget, last: currentTarget.previousElementSibling };
+          setOpen({ ...open, [section]: !all });
+        }}
+      >
+        <Icon name={all ? 'up' : 'down'} />
+        {all ? 'Show recent' : 'Show all ' + count}
+      </Quiet>
+    );
+  }
+  return { open, unfold, shown, toggle };
+}
 
 type Request = { button: HTMLButtonElement; last: Element | null };
 

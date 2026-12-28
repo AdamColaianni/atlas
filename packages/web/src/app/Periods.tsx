@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigation, usePeriodPage, usePeriodsView, type PeriodCard } from '../index.js';
+import { Link, useMonthPage, useNavigation, usePeriodPage, usePeriodsView, type PeriodCard } from '../index.js';
 import { Button, Card } from '../ui/controls.js';
 import { ReadStatus, useAction } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
@@ -69,12 +69,17 @@ function Manage() {
   );
 }
 function Period({ id }: { id: string }) {
-  const view = usePeriodPage(id),
-    { data, actions } = view;
+  return <SchedulePage view={usePeriodPage(id)} />;
+}
+function Month({ month }: { month: string }) {
+  return <SchedulePage view={useMonthPage(month)} label="month" />;
+}
+function SchedulePage({ view, label = 'period' }: { view: ReturnType<typeof useMonthPage>; label?: string }) {
+  const { data, actions } = view;
   const work = useWork(data ? [...data.left, ...data.finished, ...data.kept] : [], actions);
   return (
     <>
-      <ReadStatus view={view} label="period" />
+      <ReadStatus view={view} label={label} />
       {data && (
         <>
           <div className="head"><h1>{data.period.title}</h1>{work.bar}</div>
@@ -91,12 +96,13 @@ function Period({ id }: { id: string }) {
 }
 export default function Periods() {
   const { route } = useNavigation();
+  if (route.name !== 'periods') return null;
   return (
     <div className="book">
       <div className="crumb">
-        <Link to={{ name: 'timeline' }}>Timeline</Link> › Periods
+        <Link to={{ name: 'timeline' }}>Timeline</Link> › {route.month ? 'Months' : 'Periods'}
       </div>
-      {route.name === 'periods' && route.periodId ? <Period key={route.periodId} id={route.periodId} /> : <Manage />}
+      {route.month ? <Month month={route.month} /> : route.periodId ? <Period key={route.periodId} id={route.periodId} /> : <Manage />}
     </div>
   );
 }

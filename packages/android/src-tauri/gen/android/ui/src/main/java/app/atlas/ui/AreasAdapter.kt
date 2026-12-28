@@ -735,17 +735,10 @@ private fun summaryOf(row: Row): String? = listOfNotNull(
 ).joinToString(" · ").ifEmpty { null }
 
 internal fun scheduleOf(node: Node, context: RowContext, anchor: Node?, anchors: List<EntryLine>?): ScheduleState {
-    val choices = context.windows
-    val value = when (node.windowKind) {
-        "week" -> node.effectiveStart
-        "month" -> node.effectiveStart?.take(7)
-        "period" -> node.periodId
-        else -> ""
-    }
     return ScheduleState(
-        choices = choices,
+        choices = context.windows,
         today = LocalDate.parse(context.format.today),
-        selected = relativeOf(node, anchor ?: context.anchor(node)) ?: choices.find { it.kind == node.windowKind && it.value == value },
+        selected = context.selectedWindow(node, anchor, node.effectiveStart),
         day = node.effectiveStart?.takeIf { node.windowKind == "day" }?.let(LocalDate::parse),
         deadline = node.deadline?.let(LocalDate::parse),
         anchors = anchors?.filter { it.id != node.id },

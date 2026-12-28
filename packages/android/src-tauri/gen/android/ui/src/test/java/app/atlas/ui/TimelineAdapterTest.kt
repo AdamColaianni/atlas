@@ -1,6 +1,7 @@
 package app.atlas.ui
 
 import java.time.LocalDate
+import java.time.YearMonth
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -8,6 +9,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -90,6 +92,53 @@ class TimelineAdapterTest {
         val months = state()!!.run { months + past }
         assertEquals(1, months.count { it.name == "December 2026" })
         assertFalse(months.any { month -> month.work.any { it.id == slip.id } || month.flags.any { it.id == due.id } })
+    }
+
+    @Test
+    fun `a month lists what the timeline shows under it, from no area's tree`() = with { engine ->
+        val tasks = atlas.reads.answerOf(PlanQueries.openTasks).associateBy { it.title }
+        val due = tasks.getValue("Sharpen the mower blade")
+        val long = tasks.getValue("True the front wheel")
+        val waiting = tasks.getValue("Fix the squeaky brake")
+        val done = tasks.getValue("Start tomato seeds indoors")
+        atlas.run("setDeadline", buildJsonObject { put("nodeId", due.id); put("deadline", "2027-06-20") })
+        atlas.run("createPeriod", buildJsonObject { put("title", "Summer"); put("startDate", "2027-05-10"); put("endDate", "2027-08-07") })
+        val summer = periods("Summer").single().id
+        atlas.run("setWindow", buildJsonObject { put("nodeId", long.id); putJsonObject("window") { put("kind", "period"); put("periodId", summer) } })
+        // Over, and waiting: it has not slipped, so the month it ended in keeps it.
+        atlas.run("setWindow", buildJsonObject { put("nodeId", waiting.id); putJsonObject("window") { put("kind", "month"); put("month", "2026-11") } })
+        // Still November 30 in New York.
+        atlas.run("setSetting", buildJsonObject { put("key", "timezone"); put("value", "America/New_York") })
+        atlas.run("markDone", buildJsonObject { put("nodeId", done.id); put("doneAt", "2026-12-01T03:00:00.000Z") })
+        until("the zone is read") { (atlas.rows.value as? View.Ready)?.data?.format?.dayOf("2026-12-01T03:00:00.000Z") == "2026-11-30" }
+        val slip = slipped().values.first()
+
+        val before = engine.reads.size
+        suspend fun month(name: String): Pair<List<String>, List<String>> {
+            val shown = withTimeout(15_000) { planning.month(YearMonth.parse(name)).first { it is View.Ready } } as View.Ready
+            val (left, finished) = shown.data.list.groups.take(2).map { group -> group.rows.map { it.title } }
+            assertEquals(left.distinct(), left)
+            return left to finished
+        }
+        assertEquals(listOf(waiting.title) to listOf(done.title), month("2026-11"))
+        val now = month("2026-12")
+        assertTrue(now.first.containsAll(listOf("Spring planting", "Build the raised bed", "Replace the rear tire")))
+        assertTrue(listOf(due, long, waiting, done, slip).none { it.title in now.first + now.second })
+        assertTrue("Order compost" in now.second)
+        assertEquals(listOf(long.title), month("2027-05").first)
+        assertEquals(listOf(due.title), month("2027-06").first)
+        assertEquals(emptyList<String>(), month("2027-07").first)
+        // January 23 is the ride's own date.
+        assertTrue("Charity ride" in month("2027-01").first)
+        assertTrue(engine.reads.drop(before).any { "getTimeline" in it })
+        assertTrue(engine.reads.none { "getAreaTree" in it })
+
+        // The timeline's own sections put the same things there, each once.
+        scope.launch { planning.timeline.collect {} }
+        until("the timeline is read") { planning.timeline.value is View.Ready }
+        val sections = (planning.timeline.value as View.Ready).data.state.run { months + past }
+        assertEquals(listOf("2026-11"), sections.filter { month -> month.work.any { it.id == waiting.id } }.map { it.calendar.toString() })
+        assertEquals(listOf("2027-05"), sections.filter { month -> month.work.any { it.id == long.id } }.map { it.calendar.toString() })
     }
 
     @Test

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 data class RelativeDraft(val days: String = "", val anchorId: String? = null)
@@ -71,6 +72,8 @@ internal fun Chips(content: @Composable () -> Unit) {
 @Composable
 internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, minSize: Dp = target, change: (ScheduleChange) -> Unit) {
     var relative by remember { mutableStateOf(false) }
+    var later by remember { mutableStateOf(false) }
+    val selectedLater = state.selected?.takeIf { (it.kind == "week" || it.kind == "month") && it !in state.choices }
     val touch = Modifier.sizeIn(minWidth = minSize, minHeight = minSize)
     val selectedRelative = state.selected?.takeIf { it.kind == "relative" }
     Line(Modifier.fillMaxWidth(), 12) {
@@ -86,11 +89,17 @@ internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, minSiz
                 change(ScheduleChange.Window(option))
             }
         }
+        Button(selectedLater?.label ?: "Later week or month…", touch.semantics { selected = selectedLater != null },
+            filled = selectedLater != null, icon = if (selectedLater != null) Mark.Pen else null, compact = true) { later = true }
         if (state.anchors != null) {
             Button(selectedRelative?.label ?: "Before an item’s date…", touch.semantics { selected = selectedRelative != null },
                 filled = selectedRelative != null, compact = true) { relative = !relative }
         }
         Button("Clear", touch, compact = true) { relative = false; change(ScheduleChange.Window(null)) }
+    }
+    if (later) LaterWindow(state, selectedLater, close = { later = false }) {
+        later = false
+        change(ScheduleChange.Window(it))
     }
     if (relative && state.anchors != null) {
         val initial = state.relativeDraft ?: RelativeDraft(selectedRelative?.days?.toString().orEmpty(), selectedRelative?.value)
@@ -121,6 +130,65 @@ internal fun Schedule(state: ScheduleState, showDeadline: Boolean = true, minSiz
         DateLine("Deadline", state.deadline, state.today, compact, minSize, deadline = true) { change(ScheduleChange.Deadline(it)) }
     }
     state.warning?.let { Problem(it) }
+}
+
+@Composable
+private fun LaterWindow(state: ScheduleState, current: WindowChoice?, close: () -> Unit, choose: (WindowChoice) -> Unit) {
+    // Follow the same week boundary and month horizon as windowsFor.
+    val firstWeek = LocalDate.parse(state.choices.last { it.kind == "week" }.value).plusWeeks(1)
+    val firstMonth = YearMonth.from(firstWeek)
+    val lastQuickMonth = YearMonth.parse(state.choices.last { it.kind == "month" }.value)
+    val format = remember(state.today) { Format("UTC", state.today.toString()) }
+    var month by remember(firstMonth) {
+        mutableStateOf(maxOf(firstMonth, current?.let { YearMonth.parse(it.value.take(7)) } ?: firstMonth))
+    }
+    val first = month.atDay(1).with(TemporalAdjusters.nextOrSame(firstWeek.dayOfWeek))
+    val weeks = (0L..4L).map { first.plusWeeks(it) }.filter {
+        it >= firstWeek && YearMonth.from(it) == month && it.plusDays(6).year <= 9999
+    }
+    Sheet(close, top = 160.dp) {
+        SheetTitle("Later week or month", close)
+        Line {
+            if (month.year == firstMonth.year) Spacer(Modifier.size(target))
+            else TapIcon(Mark.Left, "Previous year") {
+                month = maxOf(firstMonth, month.minusYears(1))
+            }
+            Words(month.year.toString(), 17, weight = 650, center = true,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+            if (month.year == 9999) Spacer(Modifier.size(target))
+            else TapIcon(Mark.Right, "Next year") { month = month.plusYears(1) }
+        }
+        repeat(3) { row ->
+            Space(6)
+            Line(gap = 6) {
+                repeat(4) { column ->
+                    val option = month.withMonth(row * 4 + column + 1)
+                    val label = format.month(option.atDay(1).toString())
+                    val outline = if (option == month) Modifier.border(2.dp, colors.acc, control) else Modifier
+                    Button(label.take(3), Modifier.weight(1f).then(outline).semantics { contentDescription = label; selected = option == month },
+                        accent = option == month, enabled = option >= firstMonth, compact = true) { month = option }
+                }
+            }
+        }
+        Space(14)
+        Rule()
+        Space(14)
+        val label = format.month(month.atDay(1).toString())
+        if (month > lastQuickMonth) {
+            val choice = WindowChoice(label, "month", month.toString())
+            Button("All of $label", Modifier.fillMaxWidth().semantics { selected = choice == current },
+                filled = choice == current) { choose(choice) }
+        } else Box(Modifier.fillMaxWidth().heightIn(min = target), contentAlignment = Alignment.Center) {
+            Words("Weeks in $label", 15, weight = 600)
+        }
+        weeks.forEach { day ->
+            Space(6)
+            val start = day.toString()
+            val choice = WindowChoice("Week of ${format.range(start, start)}", "week", start)
+            Button(choice.label, Modifier.fillMaxWidth().semantics { selected = choice == current },
+                filled = choice == current) { choose(choice) }
+        }
+    }
 }
 
 @Composable

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePanelCommand } from './item-request.js';
-import { daysBefore, daysBeforeProblem, formKey, useFormDraft, type SchedulingData, type WindowChoice } from '../index.js';
-import { Button, DateField, Empty, Quiet, RowMarks, WindowButtons } from '../ui/controls.js';
-import { Editor } from '../ui/overlay.js';
+import { addMonths, daysBefore, daysBeforeProblem, formKey, monthOf, useFormDraft, type SchedulingData, type WindowChoice } from '../index.js';
+import { Button, DateField, Empty, IconButton, Quiet, RowMarks, WindowButtons } from '../ui/controls.js';
+import { Dialog, Editor } from '../ui/overlay.js';
 import { useCommandWithin } from './row-focus.js';
 import { Icon } from '../ui/icons.js';
 import { useDraft } from '../ui/draft.js';
@@ -117,6 +117,51 @@ function RelativeWindow({ data, actions, form, close }: ItemProps & { form: Sche
   );
 }
 
+function LaterWindow({ later, close, choose, busy, problem }: {
+  later: SchedulingData['later'];
+  close: () => void;
+  choose: (window: WindowInput) => void;
+  busy: boolean;
+  problem: React.ReactNode;
+}) {
+  const { current, firstMonth } = later;
+  const saved = monthOf(current?.start?.date ?? '');
+  const [browsed, browse] = useState(saved);
+  const month = browsed > firstMonth ? browsed : firstMonth;
+  const year = month.slice(0, 4);
+  const { label, weeks, whole } = later.inMonth(month);
+  const grid = useRef<HTMLDivElement>(null);
+  return (
+    <Dialog title="Later week or month" withClose close={close} initial={() => grid.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? null}>
+      <div className="later-year">
+        <IconButton name="left" label="Previous year" disabled={year === firstMonth.slice(0, 4)}
+          onClick={() => browse(addMonths(month, -12))} />
+        <b aria-live="polite">{year}</b>
+        <IconButton name="right" label="Next year" disabled={year === '9999'} onClick={() => browse(addMonths(month, 12))} />
+      </div>
+      <div className="later-months" role="group" aria-label="Browse months" ref={grid}>
+        {later.months(year).map((option) => (
+          <Button key={option.month} disabled={option.month < firstMonth} aria-label={option.label}
+            aria-pressed={option.month === month} onClick={() => browse(option.month)}>
+            {option.label.slice(0, 3)}
+          </Button>
+        ))}
+      </div>
+      <div className="later-windows" role="group" aria-label="Set window">
+        {whole ? (
+          <Button data-win="" disabled={busy} aria-pressed={current?.kind === 'month' && saved === month}
+            onClick={() => choose({ kind: 'month', month })}>All of {label}</Button>
+        ) : <b>Weeks in {label}</b>}
+        {weeks.map(({ start, label }) => (
+          <Button data-win="" key={start} disabled={busy} aria-pressed={current?.kind === 'week' && current.start?.date === start}
+            onClick={() => choose({ kind: 'week', start })}>{label}</Button>
+        ))}
+      </div>
+      {problem}
+    </Dialog>
+  );
+}
+
 export function Schedule({
   data,
   actions,
@@ -131,6 +176,7 @@ export function Schedule({
   const { problem, run, busy } = useAction();
   const ref = useRef<HTMLDivElement>(null);
   const [relative, show] = useState(false);
+  const [later, showLater] = useState(false);
   const available = !!form.relative.anchors;
   useCommandWithin(ref, 'item.before', () => show(true), available && row.kind !== 'item', id);
   usePanelCommand('item.before', () => show(true), available && row.kind === 'item');
@@ -143,7 +189,7 @@ export function Schedule({
       focused();
     }
   }, [focusSchedule, focused]);
-  const choose = (window: WindowInput | null) => run(() => actions.schedule(id, window));
+  const choose = (window: WindowInput | null) => run(() => actions.schedule(id, window), () => showLater(false));
   const deadline = (value: string) => run(() => actions.setDeadline(id, value || null));
   return (
     <>
@@ -162,11 +208,17 @@ export function Schedule({
             clear={form.canClear ? () => choose(null) : undefined}
             onChoose={({ window }) => choose(window)}
           >
+            <Button data-win="" disabled={busy} aria-haspopup="dialog" aria-pressed={!!form.later.current}
+              onClick={() => showLater(true)}>
+              {form.later.current && <Icon name="pen" />}
+              {form.later.current?.label ?? 'Later week or month…'}
+            </Button>
             <Button id={'before-' + id} data-win="" disabled={busy || !available} aria-pressed={!!form.relative.current}
               onClick={() => show(true)}>
               {form.relative.current?.label ?? 'Before an item’s date…'}
             </Button>
           </WindowButtons>
+          {later && <LaterWindow later={form.later} close={() => showLater(false)} choose={choose} busy={busy} problem={problem} />}
           {relative && <RelativeWindow data={data} actions={actions} form={form} close={() => show(false)} />}
         </div>
         {row.flags.windowOutsideTopic && (
@@ -201,7 +253,7 @@ export function Schedule({
             </div>
           )}
         </div>
-        {problem}
+        {!later && problem}
       </div>
     </>
   );

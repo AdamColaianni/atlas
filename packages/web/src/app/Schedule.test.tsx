@@ -15,6 +15,27 @@ afterEach(() => {
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const events = async (nodeId: string) => (await world.facade.read('getNode', { nodeId })).history.filter((event) => event.entity === 'nodes').length;
 
+it('schedules a later week and a whole month from the same panel button', async () => {
+  const id = world.ids.items.tomatoSeeds;
+  await openShell({ world, selected: id });
+  const opener = await screen.findByText('Later week or month…', { selector: '#detail button' });
+  use(opener);
+  const picker = within(screen.getByRole('dialog', { name: 'Later week or month' }));
+  use(picker.getByLabelText('Next year'));
+  use(picker.getByLabelText('Next year'));
+  use(picker.getByLabelText('September 2029'));
+  use(picker.getByText('Week of Sep 3, 2029'));
+  await noDialog();
+  await waitFor(() => expect(opener.textContent).toBe('Week of Sep 3, 2029'));
+  expect(opener.getAttribute('aria-pressed')).toBe('true');
+  expect(await node(world, id)).toMatchObject({ windowKind: 'week', windowStart: '2029-09-03' });
+  use(opener);
+  use(button('All of September 2029'));
+  await noDialog();
+  await waitFor(() => expect(opener.textContent).toBe('September 2029'));
+  expect(await node(world, id)).toMatchObject({ windowKind: 'month', windowStart: '2029-09-01' });
+});
+
 describe('a date in the panel', () => {
   it.each([
     ['Or a single date', 'windowStart'],

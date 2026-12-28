@@ -260,6 +260,14 @@ internal fun DoNextScreen(
     var ordering by remember(canOrder) { mutableStateOf(false) }
     BackHandler(ordering) { ordering = false }
     var expanded by sections
+    // Something added past the fold opens the rest, so it is in sight.
+    val known = remember { arrayOfNulls<Set<String>>(1) }
+    if (data != null) {
+        val ids = data.entries.map { it.id }
+        val before = known[0]
+        if (before != null && "Today" !in expanded && ids.drop(SECTION_LIMIT).any { it !in before }) expanded = expanded + "Today"
+        SideEffect { known[0] = ids.toSet() }
+    }
     fun toggle(name: String, start: Int) {
         val fold = name in expanded
         expanded = if (fold) expanded - name else expanded + name
@@ -299,7 +307,12 @@ internal fun DoNextScreen(
                     val visible = if (all) it.entries else it.entries.take(SECTION_LIMIT)
                     visible.forEachIndexed { i, row ->
                         if (i > 0) Rule()
-                        if (ordering && shift != null) OrderLine(row.id, row.title, i, it.entries.size, shift, row)
+                        if (ordering && shift != null) OrderLine(row.id, row.title, i, it.entries.size, { id, by ->
+                            // A step past the fold opens the rest, so the row moved stays in sight. So does the step
+                            // before it: a second quick tap comes before the first is drawn.
+                            if (by > 0 && it.entries.size > SECTION_LIMIT && i >= SECTION_LIMIT - 2) expanded = expanded + "Today"
+                            shift(id, by)
+                        }, row)
                         else TaskRow(row, today = true, open = open?.let { { it(row) } },
                             finish = { act(row, TaskAction.Finish) }, remove = { act(row, TaskAction.Remove) })
                     }
@@ -357,8 +370,8 @@ internal fun DoNextScreen(
         }
         if (data.overdue.isNotEmpty()) group("Overdue", Mark.Deadline, data.overdue, true, false)
         group("Slipped", Mark.Slip, data.slipped, true)
-        if (data.routines.isNotEmpty()) group("Routines", Mark.Routine, data.routines)
         group("Window open now", Mark.Open, data.open)
+        if (data.routines.isNotEmpty()) group("Routines", Mark.Routine, data.routines)
         group("Keeps coming back", Mark.Repeat, data.returning, count = false)
         // Routine suggestions are a separate, later read. They mustn't move the candidates.
         if (offer != null) item("offer") { offer() }

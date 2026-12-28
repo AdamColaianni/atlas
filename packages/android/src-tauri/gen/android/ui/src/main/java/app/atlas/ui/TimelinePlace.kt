@@ -22,7 +22,7 @@ private fun TimelineState.sections(history: Boolean, expanded: Set<String>): Lis
         if (parts > 0) add(month.name to 1 + parts)
     }
     if (months.isEmpty()) add("nothing" to 1)
-    if (finished.isNotEmpty()) add(FINISHED to if (history) 1 + finished.size else 1)
+    if (finished.isNotEmpty()) add(FINISHED to if (history) 1 + historyLines.size else 1)
     for (month in past) {
         val name = "past-${month.name}"
         val parts = month.displayCount(name in expanded)

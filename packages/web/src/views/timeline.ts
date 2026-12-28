@@ -1,4 +1,4 @@
-import type { KnownSettings, NodeView, WindowKind } from '@atlas/core/browser';
+import { plannedMonthOf, type KnownSettings, type NodeView, type WindowKind } from '@atlas/core/browser';
 import { useCallback, useMemo, useState } from 'react';
 import { SKIP, useAtlas, useRead } from '../data/hooks.js';
 import { toFacadeError } from '../facade/client.js';
@@ -223,7 +223,9 @@ export interface TimelineData {
   /**
    * The phone's layout, month by month from this month on: the periods that
    * begin (or are running) in it, its deadlines and dated items by date,
-   * and what is scheduled in it. Slipped things are in `slipped`, above.
+   * and what is scheduled in it (core's `plannedMonthOf`). An earlier month
+   * is there only for what was planned in it and is over without having
+   * slipped, such as something waiting. Slipped things are in `slipped`, above.
    */
   readonly agenda: readonly {
     readonly month: MonthValue;
@@ -437,7 +439,7 @@ export function useTimelineView(range: TimelineRange | null, { periodCounts = fa
           to: { name: 'periods', periodId: period.id } as Route,
         }));
 
-        // The phone's month list: each thing under the month it starts in, or this month when it is already running.
+        // The phone's month list. Core says which month planned work is under; a period is under the month it starts in, or this month when it is already running.
         const monthKey = (date: string): string => monthOf(date < view.today ? view.today : date);
         const months = new Map<string, { periods: (typeof periods)[number][]; events: TimelineFlagValue[]; rows: NodeRow[] }>();
         const inMonth = (key: string): { periods: (typeof periods)[number][]; events: TimelineFlagValue[]; rows: NodeRow[] } => {
@@ -449,8 +451,8 @@ export function useTimelineView(range: TimelineRange | null, { periodCounts = fa
           return found;
         };
         for (const node of planned) {
-          if (node.slipped || node.windowKind === null || node.effectiveStart === null) continue;
-          inMonth(monthKey(node.effectiveStart)).rows.push(row(node));
+          const month = plannedMonthOf(node, view.today);
+          if (month !== null) inMonth(month).rows.push(row(node));
         }
         for (const flag of flags) if (flag.date.date >= view.today) inMonth(monthOf(flag.date.date)).events.push(flag);
         for (const period of periods) if (!period.archived && period.end >= view.today) inMonth(monthKey(period.start)).periods.push(period);

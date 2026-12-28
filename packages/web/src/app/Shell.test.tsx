@@ -48,7 +48,7 @@ it('opens the thought panel for a thought’s id in the address', async () => {
   expect(screen.queryByText(/Couldn’t load/)).toBeNull();
 });
 
-it('shows the eight that came back most', async () => {
+it('holds the eight that came back most, five until the rest is asked for', async () => {
   for (let one = 0; one < 9; one++) {
     const { id } = world.engine.run('createItem', { topicId: world.ids.topics.toBuy, title: 'Seed packet ' + one, itemType: 'task' });
     for (let time = 0; time < 5; time++) {
@@ -57,7 +57,10 @@ it('shows the eight that came back most', async () => {
     }
   }
   await openShell({ world });
-  expect(screen.getByRole('region', { name: 'Keeps coming back' }).querySelectorAll('.it')).toHaveLength(8);
+  const returning = screen.getByRole('region', { name: 'Keeps coming back' });
+  expect(returning.querySelectorAll('.it')).toHaveLength(5);
+  fireEvent.click(button('Show all 8', returning));
+  expect(returning.querySelectorAll('.it')).toHaveLength(8);
 });
 
 it('has a routine’s controls and the routine offer in the panel', async () => {

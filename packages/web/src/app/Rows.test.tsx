@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { made, createWorld, type World } from '../test/world.js';
 import type { Route } from '../index.js';
@@ -263,14 +263,15 @@ describe('the keyboard cursor is the row that has focus', () => {
 });
 
 describe('Routines on Do next', () => {
-  it('lists routines below Slipped and logs one without finishing it', async () => {
+  it('lists routines below Window open now and logs one without finishing it', async () => {
     const { id } = world.engine.run('createItem', {
       topicId: world.ids.topics.tools, title: 'Water the beds', itemType: 'routine', fields: { rhythm: 'weekly' },
     });
     world.engine.run('setDeadline', { nodeId: id, deadline: '2027-03-09' });
     await openShell({ world });
     const routines = region('Routines');
-    expect(region('Slipped').nextElementSibling).toBe(screen.getByRole('heading', { name: 'Routines 2' }));
+    expect(region('Slipped').nextElementSibling).toBe(screen.getByRole('heading', { name: /^Window open now/ }));
+    expect(region('Window open now').nextElementSibling).toBe(screen.getByRole('heading', { name: 'Routines 2' }));
     expect(within(routines).getByText('No date set')).toBeTruthy();
     expect(within(routines).getByText('Weekly · Never done')).toBeTruthy();
     expect(row('Water the beds', 'Overdue')).toBeTruthy();
@@ -285,6 +286,64 @@ describe('Routines on Do next', () => {
     await openShell({ world });
     expect(screen.queryByRole('heading', { name: /Routines/ })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Routines' })).toBeNull();
+  });
+});
+
+describe('a long section on Do next', () => {
+  it('shows five rows, then the rest on request, each section by itself', async () => {
+    for (let one = 1; one <= 6; one++) {
+      world.engine.run('createItem', { topicId: world.ids.topics.tools, title: 'Chore ' + one, itemType: 'routine', fields: { rhythm: 'weekly' } });
+      const { id } = world.engine.run('createItem', { topicId: world.ids.topics.toBuy, title: 'Bulb ' + one, itemType: 'task' });
+      world.engine.run('setWindow', { nodeId: id, window: { kind: 'week', start: '2027-03-08' } });
+    }
+    await openShell({ world });
+    const rows = (name: string) => region(name).querySelectorAll<HTMLElement>('[data-cursor]');
+    expect(screen.getByRole('heading', { name: 'Routines 7' })).toBeTruthy();
+    expect([rows('Routines').length, rows('Window open now').length]).toEqual([5, 5]);
+    expect(region('Slipped').querySelector('[data-changes-fold]')).toBeNull();
+    focus(rows('Window open now')[4]!);
+    press('j');
+    expect(active()).toBe(rows('Routines')[0]);
+    use(within(region('Routines')).getByRole('button', { name: 'Show all 7', expanded: false }));
+    expect([rows('Routines').length, rows('Window open now').length]).toEqual([7, 5]);
+    expect(active()).toBe(rows('Routines')[5]);
+    use(within(region('Routines')).getByRole('button', { name: 'Show recent', expanded: true }));
+    expect(rows('Routines')).toHaveLength(5);
+  });
+
+  it('keeps a row of today’s list in sight and in focus when it is moved past the fifth', async () => {
+    world.engine.run('setSetting', { key: 'do_next_limit', value: 9 });
+    for (let one = 1; one <= 5; one++) {
+      const { id } = world.engine.run('createItem', { topicId: world.ids.topics.toBuy, title: 'Bulb ' + one, itemType: 'task' });
+      world.engine.run('addToDoNext', { nodeId: id });
+    }
+    await openShell({ world });
+    const titles = () => Array.from(region('Today').querySelectorAll('.it .tt'), (title) => title.firstChild!.textContent);
+    expect(titles()).toHaveLength(5);
+    focus(row('Bulb 3', 'Today'));
+    press('J', { shiftKey: true });
+    await waitFor(() => expect(titles().slice(3)).toEqual(['Bulb 2', 'Bulb 4', 'Bulb 3', 'Bulb 5']));
+    await waitFor(() => expect(active()).toBe(row('Bulb 3', 'Today')));
+  });
+});
+
+describe('something added to a folded Today', () => {
+  it('opens the rest, so it is in sight', async () => {
+    world.engine.run('setSetting', { key: 'do_next_limit', value: 9 });
+    for (let one = 1; one <= 4; one++) {
+      const { id } = world.engine.run('createItem', { topicId: world.ids.topics.toBuy, title: 'Bulb ' + one, itemType: 'task' });
+      world.engine.run('addToDoNext', { nodeId: id });
+    }
+    await openShell({ world });
+    const count = () => region('Today').querySelectorAll('.it').length;
+    // One past the fold that was there before stays folded.
+    expect(count()).toBe(5);
+    use(within(region('Today')).getByRole('button', { name: 'Show all 6' }));
+    use(within(region('Today')).getByRole('button', { name: 'Show recent' }));
+    expect(count()).toBe(5);
+    await act(() => world.runtime.run('addToDoNext', { nodeId: world.ids.items.mowerBlade }));
+    await waitFor(() => expect(row('Sharpen the mower blade', 'Today')).toBeTruthy());
+    expect(count()).toBe(7);
   });
 });
 

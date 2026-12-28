@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import {
   useCommand,
   useRoutineState,
@@ -16,6 +16,7 @@ import { Dialog } from '../ui/overlay.js';
 import { Row } from '../ui/row.js';
 import { Ordered, useDrag } from './Work.js';
 import { RequestItem } from './item-request.js';
+import { useFolds } from './paging.js';
 import { useCommandWithin } from './row-focus.js';
 import { AfterFinish, Entry, RoutineDone, finishOf, useRowCommands, useRowKeys, useVisit } from './Rows.js';
 
@@ -48,6 +49,7 @@ function Carry({ groups, actions, close }: { groups: readonly CarryGroup[]; acti
 }
 
 type Section = 'today' | 'overdue' | 'slipped' | 'candidate';
+type Fold = Exclude<Section, 'candidate'> | 'open' | 'routines' | 'returning';
 function DayRow({ row, section, actions, full }: { row: NodeRow; section: Section; actions: DoNextActions; full: (title: string) => void }) {
   const { selected } = useNavigation();
   const { id } = row;
@@ -118,7 +120,7 @@ function DayRow({ row, section, actions, full }: { row: NodeRow; section: Sectio
   );
 }
 
-/** How many "Keeps coming back" shows: the most repeated ones. */
+/** How many "Keeps coming back" holds: the most repeated ones. */
 const RETURNING = 8;
 function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
   const [ordering, order] = useState(false);
@@ -126,16 +128,31 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
   const canOrder = data.entries.length > 1;
   useCommand('list.reorder', () => order(!ordering), canOrder);
   const [carry, setCarry] = useState(false);
-  const [all, setAll] = useState(false);
+  const folds = useFolds<Fold>();
   const [full, setFull] = useState('');
   const { slipped, openWindows, oftenRepeated } = data.candidates;
-  const windows = all ? openWindows : openWindows.slice(0, 8);
+  const today = folds.shown('today', data.entries);
+  const known = useRef(data.entries);
+  useLayoutEffect(() => {
+    // Something added past the fold opens the rest, so it is in sight.
+    const before = new Set(known.current.map((row) => row.id));
+    known.current = data.entries;
+    if (data.entries.slice(today.length).some((row) => !before.has(row.id))) folds.unfold('today');
+  }, [data.entries]);
+  const step: DoNextActions['step'] = (id, direction) => {
+    // A step past the fold opens the rest, so the row moved stays in sight and keeps the focus.
+    if (direction === 'down' && today.length < data.entries.length && id === today.at(-1)?.id) folds.unfold('today');
+    return actions.step(id, direction);
+  };
   useRowKeys();
-  const rows = (list: readonly NodeRow[], section: Section, empty = 'None.') =>
+  const rows = (list: readonly NodeRow[], section: Section, fold: Fold, empty = 'None.') =>
     list.length ? (
-      list.map((row) => (
-        <DayRow key={row.id} row={row} section={section} actions={actions} full={setFull} />
-      ))
+      <>
+        {folds.shown(fold, list).map((row) => (
+          <DayRow key={row.id} row={row} section={section} actions={{ ...actions, step }} full={setFull} />
+        ))}
+        {folds.toggle(fold, list.length)}
+      </>
     ) : (
       <Empty>{empty}</Empty>
     );
@@ -158,11 +175,16 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
             </Quiet>
           )}
         </div>
-        {ordering && canOrder ? data.entries.map((row, index) => (
-          <Ordered key={row.id} row={row} index={index} count={data.entries.length} drag={drag}
-            step={(direction) => actions.step(row.id, direction)}
-            drop={(moving, at) => actions.drop(moving.id, { at, nodeId: row.id })} />
-        )) : rows(data.entries, 'today', 'Nothing picked yet. Choose from the candidates below.')}
+        {ordering && canOrder ? (
+          <>
+            {today.map((row, index) => (
+              <Ordered key={row.id} row={row} index={index} count={data.entries.length} drag={drag}
+                step={(direction) => step(row.id, direction)}
+                drop={(moving, at) => actions.drop(moving.id, { at, nodeId: row.id })} />
+            ))}
+            {folds.toggle('today', data.entries.length)}
+          </>
+        ) : rows(data.entries, 'today', 'today', 'Nothing picked yet. Choose from the candidates below.')}
       </Card>
       {full && (
         <div className="notice" role="status">
@@ -178,7 +200,7 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
             <Icon name="deadline" />
             Overdue
           </h2>
-          <Card label="Overdue">{rows(data.overdue, 'overdue')}</Card>
+          <Card label="Overdue">{rows(data.overdue, 'overdue', 'overdue')}</Card>
         </>
       )}
       <h2 className="slipped">
@@ -191,8 +213,13 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
         )}
       </h2>
       <Card label="Slipped" className="dayslip">
-        {rows(slipped, 'slipped', 'Nothing slipped.')}
+        {rows(slipped, 'slipped', 'slipped', 'Nothing slipped.')}
       </Card>
+      <h2>
+        <Icon name="open" />
+        Window open now <span className="pill">{openWindows.length}</span>
+      </h2>
+      <Card label="Window open now">{rows(openWindows, 'candidate', 'open')}</Card>
       {data.routines.length > 0 && (
         <>
           <h2>
@@ -200,29 +227,18 @@ function Day({ data, actions }: { data: DoNextData; actions: DoNextActions }) {
             Routines <span className="pill">{data.routines.length}</span>
           </h2>
           <Card label="Routines">
-            {data.routines.map((row) => (
+            {folds.shown('routines', data.routines).map((row) => (
               <Entry key={row.id} row={row} actions={actions} doNextKey={false} />
             ))}
+            {folds.toggle('routines', data.routines.length)}
           </Card>
         </>
       )}
       <h2>
-        <Icon name="open" />
-        Window open now <span className="pill">{openWindows.length}</span>
-      </h2>
-      <Card label="Window open now">
-        {rows(windows, 'candidate')}
-        {windows.length < openWindows.length && (
-          <button className="more" onClick={() => setAll(true)}>
-            Show all {openWindows.length}
-          </button>
-        )}
-      </Card>
-      <h2>
         <Icon name="repeat" />
         Keeps coming back
       </h2>
-      <Card label="Keeps coming back">{rows(oftenRepeated.slice(0, RETURNING), 'candidate')}</Card>
+      <Card label="Keeps coming back">{rows(oftenRepeated.slice(0, RETURNING), 'candidate', 'returning')}</Card>
       {carry && <Carry groups={data.carry} actions={actions} close={() => setCarry(false)} />}
     </>
   );

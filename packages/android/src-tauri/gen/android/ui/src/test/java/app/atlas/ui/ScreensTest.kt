@@ -552,6 +552,49 @@ class ScreensTest {
         compose.onNodeWithText("Pulled forward").assertIsDisplayed()
     }
 
+    @Test @Config(qualifiers = "w390dp-h2400dp-mdpi")
+    fun everySectionOfDoNextShowsFiveRowsAndThenTheRest() {
+        fun rows(name: String, count: Int = 6) = (1..count).map { Row("$name $it", "$name $it", "Garden", true, false, null, null, null, false, null, false, 0, false, null) }
+        var entries by mutableStateOf(rows("Today"))
+        compose.setContent {
+            AtlasTheme {
+                DoNextScreen(View.Ready(DoNextData("Thu, Dec 24", 10, 0, entries, rows("Late"), rows("Slip", 5), rows("Open"), rows("Back"),
+                    slipsBeforeAsking = 3, routines = rows("Routine"))), androidx.compose.foundation.lazy.rememberLazyListState(), {}, { _, _ -> },
+                    shift = { id, by ->
+                        val index = entries.indexOfFirst { it.id == id }
+                        entries = entries.toMutableList().apply { add(index + by, removeAt(index)) }
+                    })
+            }
+        }
+        val list = compose.onNode(hasScrollToIndexAction())
+        fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInWindow.y
+        for (name in listOf("Today", "Late", "Open", "Routine", "Back")) {
+            list.performScrollToNode(hasText("$name 5"))
+            compose.onNodeWithText("$name 6").assertDoesNotExist()
+        }
+        list.performScrollToNode(hasText("Slip 5"))
+        compose.onNodeWithText("Show all 5").assertDoesNotExist()
+        list.performScrollToNode(hasText("Routine 1"))
+        check(top("Open 5") < top("Routine 1"))
+        // The row moved past the fold is still there.
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("Reorder").performClick()
+        compose.onNodeWithContentDescription("Move Today 5 down").performClick()
+        check(top("Today 6") < top("Today 5"))
+        // Two quick taps on the fourth row take it past the fold before the first is drawn, so its first tap opens the rest.
+        compose.onNodeWithText("Show recent").performClick()
+        compose.onNodeWithText("Today 5").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Move Today 3 down").performClick()
+        compose.onNodeWithText("Today 5").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Move Today 3 down").performClick()
+        compose.onNodeWithText("Today 5").assertExists()
+        // Something added past the fold opens it too.
+        compose.onNodeWithText("Show recent").performClick()
+        compose.onNodeWithText("Today 5").assertDoesNotExist()
+        compose.runOnIdle { entries = entries + rows("Added", 1) }
+        compose.onNodeWithText("Added 1").assertExists()
+    }
+
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
     fun settings() = pictures("390x860", settingsOnly = true)
 
@@ -682,7 +725,8 @@ class ScreensTest {
         fun data() = (app.doNext.value as View.Ready).data
         waitFor { data().routines.size == 6 && data().routines.count { it.deadline != null } == 2 }
         check(data().routines.take(2).map { it.title } == names.take(2))
-        val heading = 2 + data().slipped.size + (if (data().overdue.isEmpty()) 0 else 1 + data().overdue.size)
+        check(data().slipped.size <= SECTION_LIMIT && data().open.size <= SECTION_LIMIT)
+        val heading = 3 + data().slipped.size + data().open.size + (if (data().overdue.isEmpty()) 0 else 1 + data().overdue.size)
         list().performScrollToIndex(heading)
         list().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, -32f) }
         compose.onNodeWithText("Routines").assertIsDisplayed()
@@ -695,7 +739,8 @@ class ScreensTest {
         shot("routines-folded")
         val last = data().routines.last().title
         compose.onNodeWithText(last).assertDoesNotExist()
-        tap("Show all 6")
+        // Undo floats over the end of the page, where scrolling to the toggle leaves it.
+        compose.onNodeWithText("Show all 6").scrollAboveTools().performClick()
         list().performScrollToNode(hasText(last))
         val before = compose.onNodeWithText(last).assertIsDisplayed().fetchSemanticsNode().positionInWindow
         shot("routines-before")
@@ -704,6 +749,34 @@ class ScreensTest {
         dock("Do next")
         check(compose.onNodeWithText(last).assertIsDisplayed().fetchSemanticsNode().positionInWindow == before)
         shot("routines-return")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun openMonthFromTimeline() = parity {
+        val wheel = item("True the front wheel")
+        check(engine { run("setWindow", buildJsonObject {
+            put("nodeId", wheel.id)
+            putJsonObject("window") { put("kind", "month"); put("month", "2027-01") }
+        }, quiet = true) } is Outcome.Applied)
+        val due = item("Sharpen the mower blade")
+        check(engine { run("setDeadline", buildJsonObject { put("nodeId", due.id); put("deadline", "2027-01-20") }, quiet = true) } is Outcome.Applied)
+        val long = item("Buy a hose splitter")
+        check(engine { run("createPeriod", buildJsonObject { put("title", "Late winter"); put("startDate", "2027-01-10"); put("endDate", "2027-03-20") }, quiet = true) } is Outcome.Applied)
+        val period = engine { reads.answerOf(Queries.periods) }.single { it.title == "Late winter" }
+        check(engine { run("setWindow", buildJsonObject {
+            put("nodeId", long.id)
+            putJsonObject("window") { put("kind", "period"); put("periodId", period.id) }
+        }, quiet = true) } is Outcome.Applied)
+        dock("Timeline")
+        see("By month")
+        val january = hasText("January 2027") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        list().performScrollToNode(january)
+        shot("timeline-month-link")
+        compose.onNode(january).performClick()
+        see("Left to do")
+        for (title in listOf(wheel.title, due.title, long.title)) compose.onNodeWithText(title).assertIsDisplayed()
+        for (title in listOf("Replace the rear tire", "Order compost")) compose.onNodeWithText(title).assertDoesNotExist()
+        shot("timeline-month-list")
     }
 
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")

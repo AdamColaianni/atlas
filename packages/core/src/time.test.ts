@@ -4,7 +4,7 @@ import { listEvents } from './events.js';
 import { buildFixture, ruleCode, UNKNOWN_ID } from './fixtures.js';
 import { addToDoNext, archiveList, restoreList } from './lists.js';
 import { demoteTopic } from './made-before.js';
-import { getDoNext, getList, getNode, getTimeline, listLists, listPeriods, listSlipped } from './queries.js';
+import { getDoNext, getList, getNode, getTimeline, listByType, listLists, listPeriods, listSlipped, timelineMonth, timelineMonthRange } from './queries.js';
 import {
   archivePeriod,
   carryPeriod,
@@ -452,5 +452,58 @@ describe('time zone', () => {
       expect([value, ruleCode(() => setSetting(f.db, f.ctx, { key: 'timezone', value }))]).toEqual([value, 'invalid_input']);
     }
     expect(ruleCode(() => setSetting(f.db, f.ctx, { key: 'timezone', value: 'Europe/Berlin' }))).toBeNull();
+  });
+});
+
+describe('a month of the timeline', () => {
+  /** Each thing's title under Left to do and Finished, read as the screens read it. */
+  const month = (f: ReturnType<typeof buildFixture>, name: string, at: string, timeZone = 'UTC') => {
+    const now = { now: new Date(at) };
+    const dated = listByType(f.db, { itemType: 'date' }, now);
+    const { left, finished } = timelineMonth(getTimeline(f.db, timelineMonthRange(name), now), name, timeZone, dated);
+    return [left.map((node) => node.title), finished.map((node) => node.title)];
+  };
+
+  test('lists a window once: where it starts, then where today is, then where it ended unless it slipped', () => {
+    const f = buildFixture();
+    for (const nodeId of [f.items.refreshVarnish, f.items.fenderRopes, f.items.watering]) setWindow(f.db, f.ctx, { nodeId, window: { kind: 'period', periodId: f.periods.autumn } });
+    setWaiting(f.db, f.ctx, { nodeId: f.items.fenderRopes });
+    const months = ['2025-08', '2025-09', '2025-10', '2025-11', '2025-12'];
+    const at = (iso: string) => months.filter((name) => month(f, name, iso)[0]!.includes('Fender ropes'));
+    expect(at('2025-07-19T15:00:00Z')).toEqual(['2025-08']);
+    expect(at('2025-10-05T15:00:00Z')).toEqual(['2025-10']);
+    expect(at('2026-01-05T15:00:00Z')).toEqual(['2025-12']);
+    // The open one is slipped by then, and a routine's window is on no timeline.
+    expect(month(f, '2025-08', '2025-07-19T15:00:00Z')[0]).toEqual(expect.arrayContaining(['Varnish refresh', 'Fender ropes']));
+    expect(month(f, '2025-12', '2026-01-05T15:00:00Z')[0]).toEqual(['Fender ropes']);
+    for (const name of months) expect(month(f, name, '2025-07-19T15:00:00Z')[0]).not.toContain('Watering');
+  });
+
+  test('lists what has no window where it is due or dated, and never twice', () => {
+    const f = buildFixture();
+    const july = '2025-07-19T15:00:00Z';
+    setDeadline(f.db, f.ctx, { nodeId: f.items.plumber, deadline: '2025-09-05' });
+    setDeadline(f.db, f.ctx, { nodeId: f.items.refreshVarnish, deadline: '2025-09-06' });
+    setWindow(f.db, f.ctx, { nodeId: f.items.refreshVarnish, window: { kind: 'month', month: '2025-08' } });
+    expect(month(f, '2025-08', july)[0]).toEqual(['Varnish refresh']);
+    expect(month(f, '2025-09', july)[0]).toEqual(['Book the plumber', 'Lampfest']);
+    setWindow(f.db, f.ctx, { nodeId: f.items.lampfest, window: { kind: 'month', month: '2025-09' } });
+    expect(month(f, '2025-09', july)[0]).toEqual(['Lampfest', 'Book the plumber']);
+    // Slipped, and due later: no month lists it by its window, so the one it is due in does.
+    expect(month(f, '2025-09', '2025-09-02T15:00:00Z')[0]).toContain('Varnish refresh');
+    // Overdue is above the months.
+    expect(month(f, '2025-09', '2025-09-10T15:00:00Z')[0]).toEqual(['Lampfest']);
+  });
+
+  test('counts a finish by the day where the reader is, and leaves out what is archived', () => {
+    const f = buildFixture();
+    markDone(f.db, f.ctx, { nodeId: f.items.plumber, doneAt: '2025-07-01T02:00:00.000Z' });
+    markDone(f.db, f.ctx, { nodeId: f.items.refreshVarnish, doneAt: '2025-07-10T02:00:00.000Z' });
+    markDone(f.db, f.ctx, { nodeId: f.items.mendMarionette, doneAt: '2025-07-11T02:00:00.000Z' });
+    archiveNode(f.db, f.ctx, { nodeId: f.items.mendMarionette });
+    const july = '2025-07-19T15:00:00Z';
+    expect(month(f, '2025-07', july)[1]).toEqual(['Varnish refresh', 'Book the plumber']);
+    expect(month(f, '2025-07', july, 'America/New_York')[1]).toEqual(['Varnish refresh']);
+    expect(month(f, '2025-06', july, 'America/New_York')[1]).toEqual(['Book the plumber']);
   });
 });

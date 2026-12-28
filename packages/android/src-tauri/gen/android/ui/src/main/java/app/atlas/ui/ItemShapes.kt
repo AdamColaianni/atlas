@@ -84,18 +84,27 @@ private fun privacyOf(node: Node, above: Collection<Node>): Privacy {
     return Privacy(node.effectivePrivacy != "none", if (inherited) parent?.title ?: "its parent" else null)
 }
 
-/** `anchors`: what a window can count back from (`Atlas.anchors`). `project`: the one it is in, if it is in one. */
-internal fun scheduleOf(node: Node, more: ItemMore, context: RowContext, project: Node?, anchor: Node?, anchors: List<EntryLine>?): ScheduleState {
-    val choices = context.windows
+/** Keep the actual selection when the quick choices have rotated past it or do not yet reach it. */
+internal fun RowContext.selectedWindow(node: Node, anchor: Node?, start: String?): WindowChoice? {
     val value = when (node.windowKind) {
-        "week" -> more.windowStart
-        "month" -> more.windowStart?.take(7)
+        "week" -> start
+        "month" -> start?.take(7)
         "period" -> node.periodId
         else -> ""
     }
+    return relativeOf(node, anchor ?: this.anchor(node)) ?: windows.find { it.kind == node.windowKind && it.value == value }
+        ?: when (node.windowKind) {
+            "week" -> start?.let { WindowChoice("Week of ${format.range(it, it)}", "week", it) }
+            "month" -> start?.let { WindowChoice(format.month(it), "month", it.take(7)) }
+            else -> null
+        }
+}
+
+/** `anchors`: what a window can count back from (`Atlas.anchors`). `project`: the one it is in, if it is in one. */
+internal fun scheduleOf(node: Node, more: ItemMore, context: RowContext, project: Node?, anchor: Node?, anchors: List<EntryLine>?): ScheduleState {
     return ScheduleState(
-        choices, LocalDate.parse(context.format.today),
-        selected = relativeOf(node, anchor ?: context.anchor(node)) ?: choices.find { it.kind == node.windowKind && it.value == value },
+        context.windows, LocalDate.parse(context.format.today),
+        selected = context.selectedWindow(node, anchor, more.windowStart),
         day = if (node.windowKind == "day") dayOrNull(more.windowStart) else null,
         deadline = dayOrNull(node.deadline),
         anchors = anchors?.filter { it.id != node.id },

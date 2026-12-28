@@ -2,7 +2,11 @@ package app.atlas.ui
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.buildJsonObject
@@ -46,6 +50,19 @@ class TimelinePlaceTest {
         assertEquals(december, state.placeAt(8, 12, false))
         assertEquals(12 to 12, state.indexOf(december, false, setOf("Overdue")))
         assertEquals(december, state.placeAt(12, 12, false, setOf("Overdue")))
+    }
+
+    @Test @Config(qualifiers = "w390dp-h1100dp-mdpi")
+    fun `one busy day shows three finishes and a count that opens the others`() {
+        val finished = (9 downTo 1).map { row("Repair $it").copy(done = true, finished = "Thu, Dec 24") }
+        val state = TimelineState("Today", emptyList(), emptyList(), emptyList(), finished, "Finished since October", historyOpen = true)
+        var opened: String? = null
+        compose.setContent { AtlasTheme(true) { TimelineScreen(state, {}, {}, { opened = it }, {}) } }
+        compose.onAllNodesWithText("Finished Thu, Dec 24").assertCountEquals(3)
+        compose.onNodeWithText("Repair 4").assertDoesNotExist()
+        compose.onNodeWithText("+6 more finished items").performClick()
+        compose.onNodeWithText("Repair 4").performClick()
+        assertEquals("Repair 4", opened)
     }
 
     @Test

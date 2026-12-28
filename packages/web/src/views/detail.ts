@@ -1,10 +1,10 @@
-import { anchorDateOf, type Attachment, type ItemType, type LinkKind, type NodeDetail, type NodeLinks, type NodeView, type Period, type WindowAnchor, type WindowInput } from '@atlas/core/browser';
+import { addDays, anchorDateOf, monthBounds, type Attachment, type ItemType, type LinkKind, type NodeDetail, type NodeLinks, type NodeView, type Period, type WindowAnchor, type WindowInput } from '@atlas/core/browser';
 import { useMemo, useRef } from 'react';
 import { ITEM_TYPES, RHYTHMS, YEARLY, type Rhythm } from '../core-values.js';
 import { useDeviceIdSet } from '../data/device.js';
 import { SKIP, useRead, useRun } from '../data/hooks.js';
 import type { RunOutcome } from '../data/runtime.js';
-import { addDays, addMonths, monthBounds, monthOf, weekStart, type DateValue, type InstantValue } from '../format/dates.js';
+import { addMonths, monthOf, weekStart, type DateValue, type InstantValue } from '../format/dates.js';
 import type { Route } from '../routing/routes.js';
 import { actionResult, useNodeActions, type ActionResult, type MakeOptions, type NodeActions } from './actions.js';
 import { useRowContext } from './context.js';
@@ -19,6 +19,7 @@ import {
   rowOf,
   thoughtCard,
   viewModel,
+  windowOf,
   type DeadlineValue,
   type Destination,
   type HistoryEntry,
@@ -126,6 +127,7 @@ export function daysBeforeProblem(text: string): string | null {
 export interface SchedulingData {
   /** This week, next week, the coming months, the user's periods, and Someday, in that order. */
   readonly choices: readonly WindowChoice[];
+  readonly later: ReturnType<typeof laterWindows>;
   /** The date when the window is a single day, for the "or a single date" field. Else null. */
   readonly singleDate: string | null;
   /** It has a window of its own, so Clear is offered (`actions.schedule` with null). */
@@ -139,6 +141,32 @@ export interface SchedulingData {
 
 /** How many months ahead are offered, after this one. */
 const MONTHS_AHEAD = 4;
+
+/** Browse by the month a week starts in. Only offer windows beyond the quick buttons. */
+function laterWindows(node: NodeView, context: RowContext, choices: readonly WindowChoice[]) {
+  const { format } = context;
+  const firstWeek = addDays(weekStart(format.today), 14);
+  const firstMonth = monthOf(firstWeek);
+  return {
+    current: (node.windowKind === 'week' || node.windowKind === 'month') && !choices.some((choice) => choice.current)
+      ? windowOf(node, context) : null,
+    firstMonth,
+    months(year: string) {
+      return Array.from({ length: 12 }, (_, index) => format.month(addMonths(`${year}-01`, index)));
+    },
+    inMonth(month: string) {
+      const { start, end, label } = format.month(month);
+      const weeks = [];
+      const first = weekStart(addDays(start, 6));
+      for (let index = 0; index < 5; index++) {
+        const day = addDays(first, index * 7);
+        if (day > end || day > '9999-12-25' || day < start) break;
+        if (day >= firstWeek) weeks.push({ start: day, label: `Week of ${format.range(day, day)}` });
+      }
+      return { label, weeks, whole: month > addMonths(monthOf(format.today), MONTHS_AHEAD) };
+    },
+  };
+}
 
 /**
  * The windows always on offer: this week and next week, the coming months,
@@ -201,6 +229,7 @@ export interface SchedulingReads {
 
 /** The scheduling form's data for one node. */
 export function schedulingOf(node: NodeView, context: RowContext, { anchors, anchor, topic }: SchedulingReads): SchedulingData {
+  const choices = windowChoices(context.format.today, context.periods.values(), node, context);
   const days = node.windowKind === 'relative' ? node.relativeDays : null;
   const anchorDate = anchor === null ? null : anchorDateOf(anchor);
   return {
@@ -220,7 +249,8 @@ export function schedulingOf(node: NodeView, context: RowContext, { anchors, anc
       node.windowOutsideTopic && topic !== undefined && topic.effectiveStart !== null && topic.effectiveEnd !== null
         ? { title: topic.title, range: context.format.range(topic.effectiveStart, topic.effectiveEnd) }
         : null,
-    choices: windowChoices(context.format.today, context.periods.values(), node, context),
+    choices,
+    later: laterWindows(node, context, choices),
     singleDate: node.windowKind === 'day' ? node.windowStart : null,
     canClear: node.windowKind !== null,
     deadline: node.deadline === null ? null : { ...context.format.date(node.deadline), overdue: node.overdue },

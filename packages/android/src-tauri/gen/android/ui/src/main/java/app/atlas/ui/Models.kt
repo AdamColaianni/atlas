@@ -40,6 +40,8 @@ data class Node(
     val privacy: String? = null,
     val effectivePrivacy: String = "any",
     val archivedAt: String? = null,
+    /** Archived itself, or inside something archived. */
+    val isArchived: Boolean = false,
     val slipped: Boolean = false,
     val overdue: Boolean = false,
     val lastDoneAt: String? = null,
