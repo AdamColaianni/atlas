@@ -807,21 +807,57 @@ class ScreensTest {
         shot("timeline-march")
     }
 
+    /** The line takes room only while it says something, and "Offline" has to last two seconds first. */
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
-    fun offlineReservesOnePlaceOnBothScreens() = parity {
-        for ((screen, label) in listOf("next" to "Today", "areas" to "Browse areas, topics and items.")) {
-            signal("connected")
-            if (screen == "areas") dock("Areas")
+    fun offlineTakesRoomOnlyOnceItLasts() = parity {
+        val words = "Offline · Saved here"
+        fun page() = compose.onNodeWithTag("page").fetchSemanticsNode().boundsInWindow
+        fun onEach(name: String, label: String) {
             see(label)
-            fun position() = compose.onNodeWithText(label).fetchSemanticsNode().positionInWindow
+            signal("connected")
+            fun position() = compose.onAllNodesWithText(label).onFirst().fetchSemanticsNode().positionInWindow.y
+            shot("$name-online")
             val before = position()
-            compose.onNodeWithText("Offline · Saved here").assertDoesNotExist()
-            shot("$screen-online")
+            // The page starts right under the bar: a 48 px status bar, then the bar's 66.
+            check(page().top == 114f) { "$name starts at ${page().top}" }
+            // A connection that comes straight back moves nothing, however often it does.
+            repeat(3) {
+                signal("offline")
+                compose.mainClock.advanceTimeBy(1200)
+                compose.onNodeWithText(words).assertDoesNotExist()
+                check(position() == before && page().top == 114f)
+                signal("connected")
+                compose.mainClock.advanceTimeBy(1200)
+            }
             signal("offline")
-            compose.onNodeWithText("Offline · Saved here").assertIsDisplayed()
-            check(position() == before)
-            shot("$screen-offline")
+            compose.mainClock.advanceTimeBy(2100)
+            compose.waitForIdle()
+            val line = compose.onNodeWithText(words).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            shot("$name-offline")
+            // It pushes the page down once by its own height, and covers none of it.
+            check(page().top == 134f && line.top >= 114f && line.bottom <= 134f) { "$name $line above ${page()}" }
+            check(position() == before + 20f) { "$name moved from $before to ${position()}" }
+            signal("connected")
+            compose.onNodeWithText(words).assertDoesNotExist()
+            check(position() == before && page().top == 114f)
         }
+        onEach("next", "Today")
+        list().performScrollToIndex(3)
+        onEach("next-scrolled", (app.doNext.value as View.Ready).data.let { "Today · ${it.entries.size} of ${it.limit}" })
+        dock("Timeline")
+        onEach("timeline", "By month")
+        dock("Inbox")
+        onEach("inbox", "Move to Trash")
+        garden()
+        onEach("area", "Area settings")
+        dock("Areas")
+        onEach("areas", "Browse areas, topics and items.")
+        menu("Settings")
+        onEach("settings", "Preferences")
+        dock("Do next")
+        icon("Search Atlas")
+        compose.onNodeWithContentDescription("Search Atlas").performTextInput("tire")
+        onEach("search", "Search · tire")
     }
 
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
@@ -1251,17 +1287,19 @@ class ScreensTest {
                         name.startsWith("feedback-") -> {
                             for (label in listOf("Capture a thought", "Capture a thought…", "Search Atlas"))
                                 fixed("feedback", hasContentDescription(label))
-                            fixed("feedback", hasText("Today"))
-                            fixed("feedback", hasTestTag("page"))
                             fixed("feedback", hasTestTag("dock"))
-                            fixed("feedback", hasText("Slipped"))
+                            // Only the line about being offline moves the page, by its own height.
+                            val page = if (name.startsWith("feedback-offline")) "feedback-offline" else "feedback"
+                            fixed(page, hasText("Today"))
+                            fixed(page, hasTestTag("page"))
+                            fixed(page, hasText("Slipped"))
                             if (name == "feedback-message" || name == "feedback-long") {
                                 val message = "Placed in Community choir › Concerts for the coming year."
                                 if (name == "feedback-message") compose.onNodeWithText("Undo").assertDoesNotExist()
                                 val bounds = compose.onNodeWithText(message).fetchSemanticsNode().boundsInWindow
                                 check(positions.getOrPut("message bounds") { bounds } == bounds)
                             }
-                            if (name == "feedback-offline") compose.onNodeWithText("Offline · Saved here").assertIsDisplayed()
+                            if (page == "feedback-offline") compose.onNodeWithText("Offline · Saved here").assertIsDisplayed()
                         }
                         name == "closest-loading" -> {
                             compose.onNodeWithText("Loading…").assertIsDisplayed()
@@ -1420,6 +1458,8 @@ class ScreensTest {
                 compose.runOnIdle { engine.connect(app.engine) }
                 waitFor { app.doNext.value is View.Ready && app.inboxCount.value > 0 }
                 say("offline")
+                compose.mainClock.advanceTimeBy(2100)
+                compose.onNodeWithText("Offline · Saved here").assertIsDisplayed()
                 shot("next")
                 icon("Navigation")
                 shot("menu")
@@ -1719,6 +1759,7 @@ class ScreensTest {
                     compose.waitForIdle()
                     bars()
                     if (name == "answers") compose.runOnIdle { motion.scaleFactor = 0f }
+                    if (name.startsWith("feedback-offline") || name == "inbox-scrolled") compose.mainClock.advanceTimeBy(2100)
                     if (name == "devices") compose.onNodeWithText("This device").performScrollTo()
                     if (name == "menu-areas") icon("Navigation")
                     if (name == "history") compose.onNodeWithText("Laptop · Dec 18, 8:36 pm").performScrollTo()

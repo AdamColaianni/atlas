@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class Destination(val label: String, val icon: Mark) {
@@ -159,12 +160,22 @@ internal fun Frame(
     }
 }
 
-/** Reserve one line even while connected. */
+private const val OFFLINE_AFTER_MS = 2000L
+
+/**
+ * The line takes room only while it says something. "Offline" has to last a moment first,
+ * so a connection that comes straight back moves nothing. Being connected again is said at once.
+ */
 @Composable
 internal fun OfflineMark(connection: Connection) {
+    if (connection.label != "Offline") return
+    // Kept only while offline: each time the connection is lost, the wait starts again.
+    var lasted by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(OFFLINE_AFTER_MS); lasted = true }
+    if (!lasted) return
     Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { 20.sp.toDp() }).padding(horizontal = gutter),
         contentAlignment = Alignment.CenterEnd) {
-        if (connection.label == "Offline") Line(gap = 4) {
+        Line(gap = 4) {
             Glyph(Mark.Offline, colors.mute, 14)
             Words("Offline · Saved here", 12, colors.mute)
         }
