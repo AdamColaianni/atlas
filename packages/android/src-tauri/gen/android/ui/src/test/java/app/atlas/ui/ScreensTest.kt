@@ -599,7 +599,8 @@ class ScreensTest {
     fun settings() = pictures("390x860", settingsOnly = true)
 
     private inner class Parity(
-        val app: Atlas, val waitFor: (() -> Boolean) -> Unit, val shot: (String) -> Unit, val signal: (String) -> Unit,
+        val app: Atlas, val waitFor: (() -> Boolean) -> Unit, val shot: (String) -> Unit,
+        val keyboard: (Int) -> Unit, val signal: (String) -> Unit,
     ) {
         fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         fun see(text: String) = waitFor { shows(text) }
@@ -645,6 +646,79 @@ class ScreensTest {
     }
 
     private fun parity(check: Parity.() -> Unit) = pictures("390x860", parity = check)
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun findCaptureMatch() = parity {
+        val link = "https://example.org/12345"
+        compose.runOnIdle { app.capture.type(link); app.capture.begin() }
+        see("No matching items found.")
+        val field = compose.onNodeWithContentDescription("Find a match")
+        field.assertIsNotFocused()
+        shot("match-empty")
+        val sheet = compose.onNodeWithTag("sheet")
+        val top = sheet.fetchSemanticsNode().boundsInWindow.top
+        field.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        keyboard(390)
+        val at = field.assertIsFocused().fetchSemanticsNode().boundsInWindow
+        check(at.left == 20f && at.right == 370f && at.height >= 48 && at.bottom <= 470) { "$at" }
+        shot("match-empty-ime")
+        field.performTextReplacement("rear tire")
+        waitFor { !app.capture.matches.value.looking && shows("Add to notes") }
+        check(sheet.fetchSemanticsNode().boundsInWindow.top == top)
+        check(field.assertIsFocused().fetchSemanticsNode().boundsInWindow == at)
+        val answer = compose.onNodeWithText("Add to notes")
+        val button = answer.assertIsDisplayed().fetchSemanticsNode()
+        check(button.boundsInWindow.height == button.size.height.toFloat() && button.boundsInWindow.bottom <= 470)
+        shot("match-results-ime")
+        val clear = compose.onNodeWithContentDescription("Clear search")
+        check(clear.fetchSemanticsNode().boundsInWindow.right <= 360)
+        clear.performTouchInput { click() }
+        see("No matching items found.")
+        check(field.assertIsFocused().fetchSemanticsNode().boundsInWindow == at)
+        field.performTextReplacement("rear tire")
+        waitFor { !app.capture.matches.value.looking && shows("Add to notes") }
+        field.performImeAction()
+        keyboard(0)
+        check(app.capture.state.value.open)
+        shot("match-results")
+        answer.performClick()
+        waitFor { !app.capture.state.value.open }
+        check(item("Replace the rear tire").body?.contains(link) == true)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
+    fun findNoCaptureMatch() {
+        // Hold one request so the same open sheet can be measured on either side of the reply.
+        var release: (() -> Unit)? = null
+        pictures("390x860", link = { engine ->
+            EngineLink { request ->
+                if ("findMatches" in request && "windsurfing" in request) release = { engine.post(request) }
+                else engine.post(request)
+            }
+        }, parity = {
+            compose.runOnIdle { app.capture.type("https://example.org/12345"); app.capture.begin() }
+            see("No matching items found.")
+            val field = compose.onNodeWithContentDescription("Find a match")
+            val place = compose.onNodeWithText("Place as new")
+            waitFor { app.capture.place.value.topic != null }
+            field.performTextReplacement("windsurfing")
+            waitFor { release != null && shows("Looking for matches…") }
+            place.assertIsNotEnabled()
+            shot("match-looking")
+            compose.runOnIdle { release!!() }
+            see("No matching items found.")
+            place.assertIsEnabled()
+            shot("match-none")
+
+            field.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+            keyboard(390)
+            val area = compose.onNode(hasText("Garden") and hasAnyAncestor(hasTestTag("sheet")))
+            area.performTouchInput { down(center) }
+            field.assertIsFocused()
+            area.performTouchInput { up() }
+            see("New area…")
+        })
+    }
 
     @Test @Config(qualifiers = "w390dp-h860dp-mdpi")
     fun putInAreaUsesTheChosenType() = parity {
@@ -1101,7 +1175,8 @@ class ScreensTest {
         waitFor { (app.doNext.value as? View.Ready)?.data?.entries?.size == 3 }
     }
 
-    private fun pictures(size: String, datesOnly: Boolean = false, settingsOnly: Boolean = false, parity: (Parity.() -> Unit)? = null) {
+    private fun pictures(size: String, datesOnly: Boolean = false, settingsOnly: Boolean = false,
+        link: (EngineLink) -> EngineLink = { it }, parity: (Parity.() -> Unit)? = null) {
         val width = size.substringBefore("x").toInt()
         val height = size.substringAfter("x").toInt()
         val pixels = width == 896
@@ -1113,7 +1188,7 @@ class ScreensTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         SampleEngine().use { engine ->
             val device = if (settingsOnly) NotificationsTest.Phone() else null
-            val app = Atlas(engine, MemoryDrafts(), scope, notifications = device?.let(::Notifications))
+            val app = Atlas(link(engine), MemoryDrafts(), scope, notifications = device?.let(::Notifications))
             var dark by mutableStateOf(true)
             var scene by mutableStateOf<(@Composable () -> Unit)?>(null)
             compose.setContent {
@@ -1213,6 +1288,10 @@ class ScreensTest {
                             buttons.zipWithNext().all { (a, b) -> a.right < b.left }) { "$name $size action order or wrap: $buttons" }
                     }
                     when {
+                        name == "match-looking" || name == "match-none" -> {
+                            sheet("match-search", "Choose a home", "Area", "Topic", "Type", "Place as new")
+                            fixed("match-search", hasContentDescription("Find a match"))
+                        }
                         name == "area-routines" || name == "area-routines-done" -> {
                             fixed("log", hasText("Water the seedlings"))
                             fixed("log", hasText("Spring planting"))
@@ -1438,7 +1517,7 @@ class ScreensTest {
                     compose.runOnIdle { engine.connect(app.engine) }
                     waitFor { app.doNext.value is View.Ready && app.inboxCount.value > 0 }
                     say("connected")
-                    Parity(app, ::waitFor, ::shot) { say(it) }.parity()
+                    Parity(app, ::waitFor, ::shot, { keyboard(it) }) { say(it) }.parity()
                     return
                 }
                 if (device != null) {
@@ -1521,6 +1600,7 @@ class ScreensTest {
                 tap("Place…")
                 waitFor { app.capture.place.value.topic != null && !app.capture.matches.value.looking }
                 shot("inbox-place")
+                compose.onNodeWithContentDescription("Find a match").assertIsNotFocused()
                 tap("Same")
                 waitFor { !app.capture.state.value.open && app.inboxCount.value == 4 }
                 compose.onNodeWithText("Unsorted").assertIsDisplayed()
@@ -1572,6 +1652,7 @@ class ScreensTest {
                 tap("Same")
                 waitFor { app.capture.state.value.again != null }
                 shot("again-confirm")
+                compose.onNodeWithContentDescription("Find a match").assertDoesNotExist()
                 tap("Keep as a repeat")
                 compose.onNodeWithText("Counted as a repeat", substring = true).assertIsDisplayed()
                 field.performTextInput("Bluebells for the porch")

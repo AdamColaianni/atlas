@@ -6,9 +6,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -346,6 +348,75 @@ class CaptureTest {
                 assertEquals(Draft("which broom?"), drafts.kept)
                 assertEquals(1, second.texts().count { it.startsWith("sweep the shed") })
                 second.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `what a search finds takes the place of the matches, and the answer is about the thought`() = runBlocking {
+        withContext(main) {
+            SampleEngine().use { engine ->
+                val drafts = MemoryDrafts()
+                val app = App(engine, drafts, main)
+                engine.connect(app.atlas.engine)
+                val capture = app.atlas.capture
+                val link = "https://example.org/p/4821"
+                try {
+                    val before = app.texts()
+                    val found = app.atlas.reads.answerOf(Queries.matches("order compost", null)).map { it.node.id }
+                    capture.type("tomato seeds")
+                    capture.begin()
+                    app.until("its own matches") { !capture.matches.value.looking && capture.matches.value.rows.isNotEmpty() }
+                    val own = capture.matches.value.rows.map { it.row.id }
+                    check(own != found)
+
+                    // Every list that is not said to be on its way is the one for the words then in the box.
+                    val seen = mutableListOf<Matches>()
+                    val watching = launch { capture.matches.collect { seen += it } }
+                    yield()
+                    capture.search(" order compost ")
+                    // Not found yet: an answer about a match that was up before is not taken.
+                    capture.same(capture.matches.value.rows.first().row)
+                    check(!capture.state.value.busy)
+                    app.until("the search's matches") { !capture.matches.value.looking && capture.matches.value.search == "order compost" }
+                    assertEquals(found, capture.matches.value.rows.map { it.row.id })
+                    seen.clear()
+                    capture.search("")
+                    app.until("its own matches again") { !capture.matches.value.looking && capture.matches.value.search.isEmpty() }
+                    assertEquals(own, capture.matches.value.rows.map { it.row.id })
+                    check(seen.filter { it.search.isEmpty() }.all { list -> list.rows.map { it.row.id } == own })
+                    watching.cancel()
+
+                    // A new thought: the link is what is placed, and the words searched for are nowhere.
+                    capture.close()
+                    capture.type(link)
+                    capture.begin()
+                    assertEquals("", capture.state.value.search)
+                    capture.search("order compost")
+                    app.until("the finished match") { !capture.matches.value.looking && capture.matches.value.rows.any { it.done && it.row.title == "Order compost" } }
+                    assertEquals(link, drafts.kept.text)
+                    val row = capture.matches.value.rows.first { it.done && it.row.title == "Order compost" }.row
+                    capture.same(row)
+                    app.until("the offer") { capture.state.value.again != null && !capture.state.value.busy }
+                    capture.search("tomato")
+                    assertEquals("", capture.state.value.search)
+                    capture.close()
+                    assertEquals(before, app.texts())
+                    assertEquals(listOf(link), app.atlas.reads.answerOf(ItemQueries.detail(row.id)).thoughts.map { it.text }.filter { it == link || it == "order compost" })
+
+                    // One from the Inbox.
+                    val waiting = app.atlas.reads.answerOf(Queries.inbox).first()
+                    capture.beginFor(waiting.id, waiting.text)
+                    capture.search("order compost")
+                    app.until("the search's matches") { !capture.matches.value.looking && capture.matches.value.search == "order compost" }
+                    capture.partOf(row)
+                    app.until("it is placed") { !capture.state.value.open }
+                    assertEquals("", capture.state.value.search)
+                    assertEquals(before - waiting.text, app.texts())
+                    check(app.atlas.reads.answerOf(ItemQueries.detail(row.id)).thoughts.any { it.id == waiting.id })
+                } finally {
+                    app.scope.cancel()
+                }
             }
         }
     }

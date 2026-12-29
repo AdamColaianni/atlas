@@ -27,6 +27,8 @@ Then the user says how the thought relates to a match:
 - **Add to notes** → the words are added to the item's notes.
 - **None of them** → create a new item.
 
+When the thought's own words match nothing useful, other words can be searched for in the same dialog, for a new thought and for one from the Inbox. For a bare link such as `https://example.org/p/4821`, searching "tomato" finds "Start the tomato seeds". What the search finds takes the place of the automatic matches and is answered the same way. The answer is about the link: "Add to notes" adds the link, not the word "tomato". Clearing the search brings the automatic matches back, and the searched words are never stored.
+
 The app never merges on its own.
 
 ## 3. Placing a new item

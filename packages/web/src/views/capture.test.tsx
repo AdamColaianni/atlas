@@ -870,3 +870,84 @@ describe('where a new thing goes', () => {
     expect(view.data.refusal).not.toBeNull();
   });
 });
+
+describe('searching for the match', () => {
+  const link = 'https://example.org/p/4821';
+
+  it('puts what the search finds in place of the automatic matches, and the answer is about what was typed', async () => {
+    const { ids } = world;
+    const view = await open();
+    await view.act((actions) => actions.begin('charity ride'));
+    await view.until((data) => data.matches.length > 1 && !data.matching);
+    const own = view.data.matches.map((match) => match.row.id);
+    await view.act((actions) => actions.highlightNext());
+    await view.act((actions) => actions.setSearch(' replace rear tire '));
+    await view.until((data) => !data.matching);
+    const found = (await world.facade.read('findMatches', { text: 'replace rear tire', limit: 6 })).map((match) => match.node.id);
+    expect(view.data.matches.map((match) => match.row.id)).toEqual(found);
+    expect(view.data).toMatchObject({ search: ' replace rear tire ', text: 'charity ride', highlightedIndex: 0, highlighted: { row: { id: ids.items.rearTire } }, matchesRead: { status: 'ready' } });
+    // Cleared: the thought's own are back at once, with none of the search's in between.
+    await view.act((actions) => actions.setSearch(''));
+    expect(view.data.matches.map((match) => match.row.id)).toEqual(own);
+    expect(view.data.matching).toBe(false);
+
+    await view.act((actions) => actions.setText(link));
+    await view.act((actions) => actions.setSearch('replace rear tire'));
+    await view.until((data) => !data.matching && data.highlighted?.row.id === ids.items.rearTire);
+    const outcome = await view.act((actions) => actions.partOf(view.data.highlighted!.row.id));
+    expect(outcome?.ok).toBe(true);
+    expect((await node(ids.items.rearTire)).body).toContain(link);
+    expect((await node(ids.items.rearTire)).body).not.toContain('replace rear tire');
+    expect(thoughtsWith(link)).toBe(1);
+    expect(thoughtsWith('replace rear tire')).toBe(0);
+    expect(view.data).toMatchObject({ open: false, search: '', draft: '' });
+  });
+
+  it('answers an Inbox thought with a result, and the next one opens with no search', async () => {
+    const { ids } = world;
+    const view = await open();
+    await view.act((actions) => actions.beginFor(ids.thoughts.bikeBell));
+    await view.act((actions) => actions.setSearch('tomato seeds'));
+    await view.until((data) => !data.matching && data.highlighted?.row.id === ids.items.tomatoSeeds);
+    await view.act((actions) => actions.same(ids.items.tomatoSeeds));
+    const thoughts = (await world.facade.read('getNode', { nodeId: ids.items.tomatoSeeds })).thoughts;
+    expect(thoughts.map((thought) => thought.id)).toContain(ids.thoughts.bikeBell);
+    expect(view.data).toMatchObject({ open: false, search: '' });
+
+    await view.act((actions) => actions.beginFor(ids.thoughts.seedsAgain));
+    expect(view.data.search).toBe('');
+    // Neither closing nor "do it again?" keeps it, and nothing is searched for while either stands.
+    await view.act((actions) => actions.setSearch('compost'));
+    await view.until((data) => !data.matching && data.matches.some((match) => match.row.id === ids.items.compost));
+    await view.act((actions) => actions.same(ids.items.compost));
+    await view.until((data) => data.again !== null);
+    await view.act((actions) => actions.setSearch('tire'));
+    expect(view.data.search).toBe('');
+    await view.act((actions) => actions.declineAgain());
+    await view.act((actions) => actions.begin(link));
+    await view.act((actions) => actions.setSearch('tire'));
+    await view.act((actions) => actions.cancel());
+    expect(view.data).toMatchObject({ open: false, search: '', draft: link });
+    await view.act((actions) => actions.setSearch('tire'));
+    expect(view.data.search).toBe('');
+  });
+
+  it('is "matching" until the matches shown are for the words in the search box', async () => {
+    const { ids } = world;
+    const view = await renderView(world.runtime, () => useCaptureState(300));
+    await view.act((actions) => actions.beginFor(ids.thoughts.seedsAgain));
+    await view.until((data) => !data.matching && data.matches[0]?.row.id === ids.items.tomatoSeeds);
+    await view.act((actions) => actions.setSearch('replace rear tire'));
+    expect(view.data).toMatchObject({ matching: true, highlighted: { row: { id: ids.items.tomatoSeeds } } });
+    await view.until((data) => !data.matching);
+    expect(view.data.highlighted?.row.id).toBe(ids.items.rearTire);
+    await view.act((actions) => actions.setSearch('order compost'));
+    expect(view.data).toMatchObject({ matching: true, highlighted: { row: { id: ids.items.rearTire } } });
+    await view.until((data) => !data.matching);
+    expect(view.data.highlighted?.row.id).toBe(ids.items.compost);
+    // Cleared while newer words were still waited out.
+    await view.act((actions) => actions.setSearch('order compost now'));
+    await view.act((actions) => actions.setSearch(''));
+    expect(view.data).toMatchObject({ matching: false, highlighted: { row: { id: ids.items.tomatoSeeds } } });
+  });
+});

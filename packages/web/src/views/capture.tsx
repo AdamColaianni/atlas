@@ -22,6 +22,9 @@ import { matchCard, type MatchCard } from './thoughts.js';
  * moment of the answer: same, do it again, add to notes, link as new, new
  * here, or later. The screens make no checklist steps. An area or a topic
  * that matches is no repeat: the thought can be put in it (`destinationOf`).
+ * When its own words match nothing useful (a bare link, say), the user can
+ * type other words to look for (`setSearch`): the matches are then theirs, and
+ * an answer still places the thought. Those words are stored nowhere.
  * Cancel writes nothing and keeps what is typed for the next time capture
  * opens, also after the app was closed (on the device; it never syncs);
  * only `discard` throws it away. The same flow places a thought already in
@@ -164,7 +167,15 @@ export interface CaptureData {
   readonly draft: string;
   /** The Inbox thought being placed, or the one just stored when its answer was refused. Null while typing a new one. */
   readonly thought: ThoughtCard | null;
-  /** Existing things it may repeat, best first. */
+  /**
+   * The words typed in the search box, as typed; '' when there are none. While
+   * they are not blank, `matches` are theirs and not the thought's own. They
+   * only find things: an answer is always about the thought. They are never
+   * stored, and are '' each time capture opens, closes, or takes an answer. A
+   * refused answer leaves them, so its match stays in view.
+   */
+  readonly search: string;
+  /** Existing things it may repeat, best first; or, while `search` is not blank, what those words find. */
   readonly matches: readonly MatchCard[];
   /**
    * The match Enter answers "same" for, and Ctrl+j / Ctrl+k move: the first
@@ -174,15 +185,16 @@ export interface CaptureData {
   /** Its place among `matches`, from 0. -1 when nothing matches. */
   readonly highlightedIndex: number;
   /**
-   * The matches shown are for earlier text; newer ones are on their way.
-   * It stays true when the matches could not be read, since what is shown
-   * is then not for what is typed: read `matchesRead` to tell "looking" from
-   * "failed".
+   * The matches shown are for earlier text, or not yet for what is in the
+   * search box; newer ones are on their way. It stays true when the matches
+   * could not be read, since what is shown is then not for what is typed:
+   * read `matchesRead` to tell "looking" from "failed".
    */
   readonly matching: boolean;
   /**
-   * The read behind `matches` (core's `findMatches`). On `error`, `matches`
-   * still holds the last ones found, and Enter stays off.
+   * The read behind `matches` (core's `findMatches`), the search's while
+   * there is one. On `error`, `matches` still holds the last ones found, and
+   * Enter stays off.
    */
   readonly matchesRead: CaptureRead;
   /** Where something new can go: current areas with their topics. */
@@ -234,6 +246,13 @@ export interface CaptureActions {
   /** Opens it for a thought already in the Inbox. Text typed and not stored is kept for later. */
   beginFor(thoughtId: string): void;
   setText(text: string): void;
+  /**
+   * The words in the search box, which take the place of the thought's own for
+   * finding matches; blank brings the thought's own matches back. The highlight
+   * goes to the first match. Does nothing while capture is closed or offers
+   * "do it again?".
+   */
+  setSearch(text: string): void;
   /** Closes it. Nothing typed and unanswered is written, and nothing typed is thrown away: it is there when capture opens again. */
   cancel(): void;
   /** Throws away what is typed and closes. The one way typed text is dropped without being stored. */
@@ -289,6 +308,8 @@ interface State {
   readonly open: boolean;
   /** Typed and not stored. */
   readonly draft: string;
+  /** What is in the search box. Never kept on the device. */
+  readonly search: string;
   /** The thought being placed, when it exists already. `text` is its wording when it was typed here. */
   readonly placing: { readonly thoughtId: string; readonly text: string | null } | null;
   /** `counted`: what to say when the answer is no, since the repeat is counted already. */
@@ -304,7 +325,7 @@ interface State {
 }
 
 const NO_CHOICE: PlaceChoice = Object.freeze({});
-const CLOSED: State = { choice: NO_CHOICE, open: false, draft: '', placing: null, again: null, busy: false, refusal: null, uncertain: false, answered: null, placed: null, highlight: null };
+const CLOSED: State = { choice: NO_CHOICE, open: false, draft: '', search: '', placing: null, again: null, busy: false, refusal: null, uncertain: false, answered: null, placed: null, highlight: null };
 
 /** `text` after what is typed already, on its own line; never in place of it. */
 function joined(draft: string, text: string | undefined): string {
@@ -377,6 +398,18 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
     const timer = setTimeout(() => setAsked(state.draft), delayMs);
     return () => clearTimeout(timer);
   }, [state.draft, asked, delayMs]);
+  // So do the words searched for. With none there is nothing to wait for: the thought's own matches are back at once.
+  const searching = state.search.trim();
+  const [askedSearch, setAskedSearch] = useState('');
+  useEffect(() => {
+    if (searching === askedSearch) return undefined;
+    if (delayMs <= 0 || searching === '') {
+      setAskedSearch(searching);
+      return undefined;
+    }
+    const timer = setTimeout(() => setAskedSearch(searching), delayMs);
+    return () => clearTimeout(timer);
+  }, [searching, askedSearch, delayMs]);
 
   const placing = state.placing?.thoughtId ?? null;
   const thought = useRead('getThought', state.open && placing !== null ? { thoughtId: placing } : SKIP);
@@ -385,10 +418,18 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
     'findMatches',
     !state.open || state.again !== null ? SKIP : placing !== null ? { thoughtId: placing, limit: MATCH_LIMIT } : wanted === '' ? SKIP : { text: wanted, limit: MATCH_LIMIT },
   );
+  // Beside the thought's own matches, not in place of them, so those are still there when the search is cleared.
+  const found = useRead('findMatches', !state.open || state.again !== null || searching === '' || askedSearch === '' ? SKIP : { text: askedSearch, limit: MATCH_LIMIT });
   // The last matches stay up while the next are fetched, so the list does not blink on every key.
+  const own = useRef<typeof matches.data>(undefined);
+  if (matches.data !== undefined) own.current = matches.data;
+  if (!state.open || (placing === null && wanted === '')) own.current = undefined;
+  const searched = useRef<typeof matches.data>(undefined);
+  if (found.data !== undefined) searched.current = found.data;
+  if (!state.open || searching === '') searched.current = undefined;
+  /** What is on screen: what the search found, once it has found something out, else the thought's own. */
   const shown = useRef<typeof matches.data>(undefined);
-  if (matches.data !== undefined) shown.current = matches.data;
-  if (!state.open || (placing === null && wanted === '')) shown.current = undefined;
+  shown.current = searched.current ?? own.current;
   /** The ids of the matches shown, in order, for the highlight's moves. */
   const shownIds = useRef<readonly string[]>([]);
   shownIds.current = (shown.current ?? []).map((match) => match.node.id);
@@ -506,7 +547,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
       const { message, nodeId } = said(outcome.value);
       const placed: PlacedNotice = { message, openId: fromInbox || !opensPlaced() ? null : nodeId };
       const again = outcome.value !== null && nodeId !== null && finished?.(outcome.value) === true ? { nodeId, counted: placed, fromInbox } : null;
-      update((current) => ({ ...current, open: again !== null, placing: null, again, busy: false, refusal: null, uncertain: false, highlight: null, placed: again === null ? placed : null }));
+      update((current) => ({ ...current, open: again !== null, search: '', placing: null, again, busy: false, refusal: null, uncertain: false, highlight: null, placed: again === null ? placed : null }));
       return outcome;
     };
 
@@ -530,21 +571,24 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
     return {
       begin: (text) => {
         if (now.current.busy) return;
-        update((current) => ({ ...current, open: true, placing: null, again: null, refusal: null, uncertain: false, highlight: null, choice: NO_CHOICE, placed: null, draft: joined(current.draft, text) }));
+        update((current) => ({ ...current, open: true, search: '', placing: null, again: null, refusal: null, uncertain: false, highlight: null, choice: NO_CHOICE, placed: null, draft: joined(current.draft, text) }));
       },
       beginFor: (thoughtId) => {
         if (now.current.busy) return;
-        update((current) => ({ ...current, open: true, placing: { thoughtId, text: null }, again: null, refusal: null, uncertain: false, highlight: null, choice: NO_CHOICE, placed: null }));
+        update((current) => ({ ...current, open: true, search: '', placing: { thoughtId, text: null }, again: null, refusal: null, uncertain: false, highlight: null, choice: NO_CHOICE, placed: null }));
       },
       setText: (text) => {
         // An Inbox thought's wording is changed with `editThought`, not here.
         // New words bring new matches: the highlight goes back to the first.
         if (now.current.placing === null) patch({ draft: text, highlight: null });
       },
-      cancel: () => update((current) => ({ ...current, open: false, placing: null, again: null, refusal: null, uncertain: false, highlight: null, placed: current.again?.counted ?? null })),
+      setSearch: (text) => {
+        if (now.current.open && now.current.again === null) patch({ search: text, highlight: null });
+      },
+      cancel: () => update((current) => ({ ...current, open: false, search: '', placing: null, again: null, refusal: null, uncertain: false, highlight: null, placed: current.again?.counted ?? null })),
       discard: () => {
         attempt.current = null;
-        update((current) => ({ ...current, open: false, draft: '', placing: null, again: null, refusal: null, uncertain: false, highlight: null }));
+        update((current) => ({ ...current, open: false, draft: '', search: '', placing: null, again: null, refusal: null, uncertain: false, highlight: null }));
       },
       same: (nodeId) =>
         answer(
@@ -622,7 +666,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
         if (before.busy) return null;
         // An Inbox thought left for later stays where it is, and so does a stored one whose answer was refused.
         if (before.placing !== null || before.draft.trim() === '') {
-          update((current) => ({ ...current, open: false, placing: null, again: null, refusal: null, placed: before.placing === null ? null : inTheInbox() }));
+          update((current) => ({ ...current, open: false, search: '', placing: null, again: null, refusal: null, placed: before.placing === null ? null : inTheInbox() }));
           return null;
         }
         if (!takeTurn(null)) return null;
@@ -632,7 +676,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
           patch({ busy: false, refusal: held.outcome.ok ? null : held.outcome.error, uncertain: !held.outcome.ok && held.outcome.uncertain });
           return held.outcome;
         }
-        update((current) => ({ ...current, open: false, busy: false, placing: null, highlight: null, placed: inTheInbox(), draft: current.draft === text ? '' : current.draft }));
+        update((current) => ({ ...current, open: false, search: '', busy: false, placing: null, highlight: null, placed: inTheInbox(), draft: current.draft === text ? '' : current.draft }));
         return held.outcome;
       },
       doAgain: async () => {
@@ -664,12 +708,13 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
         open: state.open,
         text,
         draft: state.draft,
+        search: state.search,
         thought: card,
         matches: cards,
         highlighted: cards[at] ?? null,
         highlightedIndex: at,
-        matching: state.open && state.again === null && (placing === null ? asked !== state.draft || (wanted !== '' && matches.data === undefined) : matches.data === undefined),
-        matchesRead: captureRead([matches], state.open && state.again === null && (placing !== null || wanted !== '')),
+        matching: state.open && state.again === null && (searching !== '' ? askedSearch !== searching || found.data === undefined : placing === null ? asked !== state.draft || (wanted !== '' && matches.data === undefined) : matches.data === undefined),
+        matchesRead: captureRead([searching === '' ? matches : found], state.open && state.again === null && (searching !== '' || placing !== null || wanted !== '')),
         placesRead: captureRead([areas, ...trees], state.open),
         againRead: captureRead([againNode], state.again !== null),
         places: trees.flatMap((tree): PlaceArea[] =>
@@ -696,7 +741,7 @@ export function useCaptureState(delayMs: number = MATCH_DELAY_MS): CaptureView {
         newArea: NEW_AREA_FORM,
       };
     });
-  }, [reads, context, state, placing, thought, matches, asked, wanted, areas, trees, againNode, actions]);
+  }, [reads, context, state, placing, thought, matches, asked, wanted, found, askedSearch, searching, areas, trees, againNode, actions]);
 }
 
 const CaptureContext = createContext<CaptureView | null>(null);
@@ -725,9 +770,10 @@ export const useCaptureOpener = (): ((text?: string) => void) => {
  * - Enter (`capture.same`) answers "same as the highlighted match". It
  *   fires from the capture field when that is a single-line field; in a
  *   multi-line field Enter is a new line. It is off while the matches shown
- *   are for earlier text, while an answer is on its way, and when nothing
- *   matches, so Enter never picks a match that was not seen. On an area or
- *   a topic it puts the thought there instead (`actions.putIn`).
+ *   are for earlier text or not yet for the search box, while an answer is
+ *   on its way, and when nothing matches, so Enter never picks a match that
+ *   was not seen. On an area or a topic it puts the thought there instead
+ *   (`actions.putIn`).
  * - Ctrl+j and Ctrl+k (`capture.nextMatch`, `capture.previousMatch`) move
  *   the highlight among the matches.
  * - Ctrl+Enter (`capture.later`) decides later: the thought goes to the Inbox.

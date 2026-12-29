@@ -3,6 +3,7 @@ import {
   choosePlace,
   destinationOf,
   formKey,
+  isComposing,
   useFormDraft,
   useCapture,
   useCaptureCommands,
@@ -11,7 +12,7 @@ import {
   type CaptureActions,
   type PlaceArea,
 } from '../index.js';
-import { Button, RowMarks, typeLabel } from '../ui/controls.js';
+import { Button, IconButton, RowMarks, typeLabel } from '../ui/controls.js';
 import { Problem, ReadStatus, Toast } from '../ui/feedback.js';
 import { Icon } from '../ui/icons.js';
 import { Dialog, Editor } from '../ui/overlay.js';
@@ -98,7 +99,11 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
   /** "+ New…" reached with the arrow keys: shown in the field, and opened with Enter. */
   const [offered, setOffered] = useState<'topic' | 'area' | null>(null);
   const { area, topic, itemType } = choosePlace(data, choice);
-  const canPlace = data.canAnswer && !!topic && !!itemType && !creating && !offered;
+  // The fields' defaults follow the first match, so while results for the search box are on their way the home shown
+  // is about to change: nothing is placed until they land. A topic picked by hand stays put, and a failed read changes
+  // nothing, so neither blocks.
+  const settling = data.search.trim() !== '' && data.matching && !matchesRead.error && choice.topicId === undefined;
+  const canPlace = data.canAnswer && !settling && !!topic && !!itemType && !creating && !offered;
   const place = () => {
     if (canPlace) void actions.placeNew({ kind: 'item', topicId: topic.id, itemType });
   };
@@ -134,6 +139,7 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
   useCaptureCommands();
   useCommand('capture.place', place, canPlace);
   const highlight = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLDivElement>(null);
   const previous = useRef<string | null>(null);
   const highlighted = data.highlighted?.row.id;
@@ -178,6 +184,37 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
           {data.thought && <ServerNote thought={data.thought} />}
         </span>
       </div>
+      <div
+        className="field match-search"
+        onKeyDown={(e) => {
+          // The dialog owns Tab and Escape. Even modified Enter and Ctrl+J/K
+          // belong to the editor here, never to the capture commands.
+          if (e.key === 'Tab' || e.key === 'Escape') return;
+          e.stopPropagation();
+          if (isComposing(e.nativeEvent)) return;
+          if (e.key === 'Enter' && e.target === search.current) e.preventDefault();
+          if (e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !data.matching && highlight.current) {
+            e.preventDefault();
+            highlight.current.focus();
+          }
+        }}
+      >
+        <Icon name="search" />
+        <input
+          ref={search}
+          aria-label="Find a match"
+          placeholder="Find a match…"
+          autoComplete="off"
+          value={data.search}
+          onChange={(e) => actions.setSearch(e.target.value)}
+        />
+        {data.search && (
+          <IconButton name="close" label="Clear search" onClick={() => {
+            search.current?.focus();
+            actions.setSearch('');
+          }} />
+        )}
+      </div>
       {matchesRead.error ? (
         <ReadStatus view={matchesRead} label="matches" />
       ) : data.matching ? (
@@ -187,7 +224,7 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
       ) : data.hasDestinations ? null : (
         <p className="note">
           {data.matches.length
-            ? 'Same counts a repeat. Add to notes adds your words to the item’s notes. Link as new keeps a separate item.'
+            ? 'Same counts a repeat. Add to notes adds your thought to the item’s notes. Link as new keeps a separate item.'
             : 'No matching items found.'}
         </p>
       )}
@@ -214,6 +251,19 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
             ref={selected ? highlight : undefined}
             onFocus={() => {
               if (!selected) actions.highlight(row.id);
+            }}
+            onKeyDown={(e) => {
+              if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || data.matching) return;
+              if (e.key === 'ArrowDown') {
+                // On the last match the key is left alone, and scrolls the dialog as it always did.
+                if (data.highlightedIndex >= data.matches.length - 1) return;
+                e.preventDefault();
+                actions.highlightNext();
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (data.highlightedIndex === 0) search.current?.focus();
+                else actions.highlightPrevious();
+              }
             }}
           >
             <div className="meta">
@@ -284,7 +334,7 @@ function Choices({ data, actions, answer }: BodyProps & { answer: Ref<HTMLButton
             <select
               value={offered === 'topic' ? '+' : (topic?.id ?? '')}
               disabled={!area}
-              {...list('topic', (topicId) => choose({ ...choice, topicId }))}
+              {...list('topic', (topicId) => choose({ ...choice, areaId: area?.id, topicId }))}
             >
               {!topic && (
                 <option disabled value="">

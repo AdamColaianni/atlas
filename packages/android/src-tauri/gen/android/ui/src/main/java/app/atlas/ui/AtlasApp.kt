@@ -409,7 +409,7 @@ private fun Screens(atlas: Atlas, phone: Phone, dark: Boolean, setTheme: (Boolea
                     Answer.Again -> capture.again(row)
                 }
             }, capture::doAgain, capture::putIn,
-            createArea = { phone.areas.createFor(null) }, createTopic = phone.areas::createFor))
+            createArea = { phone.areas.createFor(null) }, createTopic = phone.areas::createFor, search = capture::search))
     }
     AreasSheets(areas)
 }

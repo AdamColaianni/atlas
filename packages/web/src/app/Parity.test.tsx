@@ -118,15 +118,19 @@ it('opens the full form for New window on a slipped item', async () => {
 
 it('offers the capture answers by their Android names and adds the wording to notes', async () => {
   await openShell({ world });
-  const dialog = await capture('Replace the rear tire soon');
-  const candidate = within(within(dialog).getByRole('region', { name: 'Replace the rear tire' }));
+  const link = 'https://example.org/12345';
+  const dialog = await capture(link);
+  expect(within(dialog).getByText('No matching items found.')).toBeTruthy();
+  type('Find a match', 'rear tire');
+  expect(within(dialog).getByLabelText('Clear search')).toBeTruthy();
+  const candidate = within(await within(dialog).findByRole('region', { name: 'Replace the rear tire' }));
   expect(candidate.getByText('Link as new')).toBeTruthy();
   expect(Array.from(dialog.querySelectorAll('.place .btns button'), (button) => button.textContent)).toEqual([
     'Cancel', 'Decide later in Inbox', 'Place as new',
   ]);
   use(candidate.getByText('Add to notes'));
   await noDialog();
-  expect((await node(world, world.ids.items.rearTire)).body).toContain('Replace the rear tire soon');
+  expect((await node(world, world.ids.items.rearTire)).body).toContain(link);
 });
 
 it('lists all overdue and slipped items outside the chart and opens the second overdue item', async () => {

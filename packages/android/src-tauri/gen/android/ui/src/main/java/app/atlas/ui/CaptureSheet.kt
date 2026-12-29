@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 
 internal enum class Answer { Same, Part, Related, Again }
@@ -17,6 +18,7 @@ internal data class CaptureActions(
     val choose: (PlaceChoice) -> Unit, val answer: (Row, Answer) -> Unit, val again: () -> Unit,
     val putIn: (MatchRow) -> Unit,
     val createArea: (() -> Unit)? = null, val createTopic: ((Choice) -> Unit)? = null,
+    val search: (String) -> Unit = {},
 )
 
 @Composable
@@ -100,20 +102,18 @@ internal fun CaptureSheet(state: CaptureState, matches: Matches, place: Place, a
             return@Sheet
         }
         thought(close)
-        if (matches.looking && !found) {
-            Words("Looking for matches…", 13, colors.mute)
-            return@Sheet
-        }
+        MatchSearch(state.search, actions.search)
+        Space(12)
         val destinations = matches.rows.any { it.row.kind == "area" || it.row.kind == "topic" }
         if (found) {
             Title(if (destinations) "Matches" else "Is this the same thing?", 17)
             Space(6)
         }
         if (matches.problem != null) Problem(matches.problem)
-        else if (!found) Words("No matching items found.", 13, colors.mute)
+        else if (!found) Words(if (matches.looking) "Looking for matches…" else "No matching items found.", 13, colors.mute)
         matches.rows.forEachIndexed { index, match ->
             Space(10)
-            Panel(edge = if (index == 0) colors.acc else colors.line) {
+            Panel(Modifier.keepFieldFocus(), edge = if (index == 0) colors.acc else colors.line) {
                 val row = match.row
                 Column(Modifier.padding(12.dp)) {
                     Wrap {
@@ -158,19 +158,37 @@ internal fun CaptureSheet(state: CaptureState, matches: Matches, place: Place, a
         Space(17)
         Title(if (found && !destinations) "Something different?" else "Choose a home", 15)
         Space(12)
-        val ready = !state.busy && !loadingPlace
-        val missingArea = if (place.areas.isEmpty()) "No areas yet" else "Choose an area"
-        SelectField("Area", if (loadingPlace) "Loading places…" else place.area?.title ?: missingArea,
-            ready && (place.areas.isNotEmpty() || actions.createArea != null),
-            private = !loadingPlace && place.area?.private == true) { picker = "Area" }
-        Space(12)
-        val missingTopic = if (place.topics.isEmpty()) "No topics here" else "Choose a topic"
-        SelectField("Topic", if (loadingPlace) "Loading…" else place.topic?.title ?: missingTopic,
-            ready && (place.topics.isNotEmpty() || (actions.createTopic != null && place.area != null)),
-            private = !loadingPlace && place.topic?.private == true) { picker = "Topic" }
-        Space(12)
-        SelectField("Type", if (loadingPlace) "Loading…" else place.type.replace('_', ' '), ready) { picker = "Type" }
+        Column(Modifier.keepFieldFocus()) {
+            val ready = !state.busy && !loadingPlace
+            val missingArea = if (place.areas.isEmpty()) "No areas yet" else "Choose an area"
+            SelectField("Area", if (loadingPlace) "Loading places…" else place.area?.title ?: missingArea,
+                ready && (place.areas.isNotEmpty() || actions.createArea != null),
+                private = !loadingPlace && place.area?.private == true) { picker = "Area" }
+            Space(12)
+            val missingTopic = if (place.topics.isEmpty()) "No topics here" else "Choose a topic"
+            SelectField("Topic", if (loadingPlace) "Loading…" else place.topic?.title ?: missingTopic,
+                ready && (place.topics.isNotEmpty() || (actions.createTopic != null && place.area != null)),
+                private = !loadingPlace && place.topic?.private == true) { picker = "Topic" }
+            Space(12)
+            SelectField("Type", if (loadingPlace) "Loading…" else place.type.replace('_', ' '), ready) { picker = "Type" }
+        }
     }
+}
+
+@Composable
+private fun MatchSearch(value: String, search: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val field = Modifier.onFocusChanged { focused = it.hasFocus }.revealField(focused, 228.dp)
+    Input("Find a match", value, search, field, hint = "Find a match…", showLabel = false,
+        lead = { Glyph(Mark.Search) },
+        end = {
+            // Keep the border aligned with the other fields. Only the clear
+            // target needs extra room beyond the sheet and input padding.
+            if (value.isNotEmpty()) Box(Modifier.consumeWindowInsets(PaddingValues(end = 6.dp + gutter + 3.dp))
+                .windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.End))) {
+                TapIcon(Mark.Close, "Clear search") { search("") }
+            }
+        })
 }
 
 // An area without an available topic needs another choice below.

@@ -51,6 +51,11 @@ data class CaptureState(
     /** The match the last answer was about, so what went wrong is said beside it. */
     val answered: String? = null,
     val choice: PlaceChoice = PlaceChoice(),
+    /**
+     * What is in the search box. While it is not blank, the matches are what these words find, and an answer still
+     * places the thought. Never stored, and empty each time capture opens, closes, or takes an answer.
+     */
+    val search: String = "",
 ) {
     val text get() = placing?.text ?: draft
     val canAnswer get() = open && !busy && again == null && text.isNotBlank()
@@ -65,7 +70,9 @@ data class MatchRow(
     val row: Row, val why: String, val done: Boolean,
     val areaId: String? = null, val archived: Boolean = false, val defaultType: String? = null,
 )
-data class Matches(val rows: List<MatchRow> = emptyList(), val looking: Boolean = false, val problem: String? = null, internal val first: Node? = null)
+
+/** `looking`: the rows are not yet for what is typed, or searched for. `search`: the searched words that found them, empty for the thought's own matches. */
+data class Matches(val rows: List<MatchRow> = emptyList(), val looking: Boolean = false, val problem: String? = null, internal val first: Node? = null, internal val search: String = "")
 
 data class Choice(val id: String, val title: String, val type: String? = null, val private: Boolean = false)
 
@@ -86,7 +93,8 @@ private const val MATCH_DELAY_MS = 150L
  * Capture: a thought typed anywhere, and the one question that places it.
  * The flow is that of `packages/web/src/views/capture.tsx`. While the user types,
  * nothing is written; the thought is stored exactly as typed at the moment
- * the user answers. Closing keeps what is typed. Placing never leaves the
+ * the user answers. Words typed in the search box only find things, and are
+ * stored nowhere. Closing keeps what is typed. Placing never leaves the
  * screen.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -112,31 +120,40 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
         }
     }
 
+    /** `search`: the words searched for, empty when the thought's own matches are asked for. */
+    private class Asked(val query: Query<List<Match>>, val search: String = "")
+
     private val asked = now.map { state ->
+        val search = state.search.trim()
         when {
             !state.open || state.again != null -> null
-            state.placing != null -> Queries.matches(null, state.placing.thoughtId)
+            search.isNotEmpty() -> Asked(Queries.matches(search, null), search)
+            state.placing != null -> Asked(Queries.matches(null, state.placing.thoughtId))
             state.draft.isBlank() -> null
-            else -> Queries.matches(state.draft.trim(), null)
+            else -> Asked(Queries.matches(state.draft.trim(), null))
         }
-    }.distinctUntilChanged { a, b -> a?.key == b?.key }
+    }.distinctUntilChanged { a, b -> a?.query?.key == b?.query?.key && a?.search == b?.search }
 
     val matches: StateFlow<Matches> = combine(
         asked,
-        asked.debounce { if (it == null || now.value.placing != null) 0L else MATCH_DELAY_MS }
-            .flatMapLatest { query -> if (query == null) flowOf(null to ReadState()) else atlas.reads.watch(query).map { query.key to it } },
+        // Only typing is waited out. An answer that is held already, as when the search is cleared, needs no wait.
+        asked.debounce { if (it == null || (it.search.isEmpty() && now.value.placing != null) || atlas.reads.fresh(it.query) != null) 0L else MATCH_DELAY_MS }
+            .flatMapLatest { next -> if (next == null) flowOf(null to ReadState()) else atlas.reads.watch(next.query).map { next.query.key to it } },
         atlas.rows,
-    ) { wanted, (key, found), rows -> Triple(wanted?.key, key to found, (rows as? View.Ready)?.data) }
+    ) { wanted, (key, found), rows -> Triple(wanted, key to found, (rows as? View.Ready)?.data) }
         .let { heard ->
             // The last matches stay up while the next are looked for, so the list does not blink at every key.
             var shown = Matches()
+            // The thought's own, for when the search is cleared: what the search found goes at once.
+            var own = Matches()
             heard.map { (wanted, answer, context) ->
                 val (key, found) = answer
+                if (wanted?.search == "" && shown.search.isNotEmpty()) shown = own
                 shown = when {
                     // On opening, the sheet sees the idle value before the query is collected.
                     // Never announce "no matches" or offer a default home in that frame.
                     wanted == null || context == null -> Matches(looking = true)
-                    wanted != key || (found.data == null && found.error == null) -> shown.copy(looking = true, problem = null)
+                    wanted.query.key != key || (found.data == null && found.error == null) -> shown.copy(looking = true, problem = null)
                     found.data == null -> shown.copy(looking = false, problem = found.error?.message)
                     else -> Matches(
                         found.data.map { match ->
@@ -149,8 +166,10 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
                                 match.node.areaId, match.archived, match.node.defaultType)
                         },
                         first = found.data.firstOrNull()?.node,
+                        search = wanted.search,
                     )
                 }
+                if (shown.search.isEmpty()) own = shown
                 shown
             }
         }.stateIn(atlas.scope, SharingStarted.Eagerly, Matches(looking = true))
@@ -201,6 +220,12 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
         now.value = state.copy(draft = text, problem = null)
         keep()
     }
+
+    /** What is in the search box. Blank brings the thought's own matches back. */
+    fun search(text: String) = now.update { if (it.open && it.again == null) it.copy(search = text) else it }
+
+    /** The matches are for what is in the search box now, so an answer about one is about a match that was meant. */
+    private fun matched(state: CaptureState) = matches.value.search == state.search.trim()
 
     /** What is typed, to the file. The id of a try goes with it for as long as its words are there, also with more after them. */
     private fun keep(atOnce: Boolean = false) {
@@ -350,7 +375,7 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
 
     fun putIn(match: MatchRow) {
         val state = now.value
-        if (!state.canAnswer || match.archived) return
+        if (!state.canAnswer || match.archived || !matched(state)) return
         val id = match.row.id
         turn(id) {
             val topic = if (match.row.kind == "topic") Choice(id, match.row.title, match.defaultType) else {
@@ -439,7 +464,7 @@ class Capture(private val atlas: Atlas, private val drafts: Drafts) {
 
     private fun answer(name: String, about: String?, input: kotlinx.serialization.json.JsonObjectBuilder.(thoughtId: String) -> Unit, done: (OperationAnswer?) -> Unit) {
         val state = now.value
-        if (!state.canAnswer) return
+        if (!state.canAnswer || !matched(state)) return
         turn(about) { answerInTurn(state, name, input, done) }
     }
 

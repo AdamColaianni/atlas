@@ -9,6 +9,70 @@ import { button, capture, focus, losingAnswers, noDialog, openShell, press, sett
 
 afterEach(cleanup);
 
+it('keeps capture commands out of the match field and returns to the original matches on clear', async () => {
+  const { world } = await openShell();
+  try {
+    const dialog = await capture('Order compost');
+    const choices = within(dialog);
+    const field = choices.getByRole<HTMLInputElement>('textbox', { name: 'Find a match' });
+    expect(document.activeElement).toBe(dialog.querySelector('.cand.highlight'));
+    focus(field);
+    fireEvent.change(field, { target: { value: 'rear tire front wheel' } });
+    await choices.findByRole('region', { name: 'Replace the rear tire' });
+    expect(choices.queryByText('Do it again')).toBeNull();
+    const cards = dialog.querySelectorAll('.cand');
+    expect(cards.length).toBeGreaterThan(1);
+    for (const key of ['j', 'k']) {
+      press(key, { ctrlKey: true });
+      expect(cards[0]!.classList.contains('highlight')).toBe(true);
+    }
+    for (const modifiers of [{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(press('Enter', modifiers)).toBe(false);
+    }
+    await settle();
+    expect(document.activeElement).toBe(field);
+    expect(press('ArrowLeft')).toBe(true);
+    expect(press('Tab')).toBe(true);
+    press('ArrowDown', { isComposing: true });
+    expect(document.activeElement).toBe(field);
+    press('ArrowDown');
+    expect(document.activeElement).toBe(cards[0]);
+    press('ArrowDown');
+    expect(document.activeElement).toBe(cards[1]);
+    press('ArrowUp');
+    press('ArrowUp');
+    expect(document.activeElement).toBe(field);
+    use(choices.getByRole('button', { name: 'Clear search' }));
+    expect(field.value).toBe('');
+    expect(document.activeElement).toBe(field);
+    await choices.findByText('Do it again');
+    use(choices.getByText('Same'));
+    await choices.findByText('Keep as a repeat');
+    expect(choices.queryByLabelText('Find a match')).toBeNull();
+  } finally {
+    world.close();
+  }
+});
+
+it('puts the Inbox thought in the topic found with other words', async () => {
+  const { world } = await openShell({ at: { name: 'inbox' } });
+  try {
+    const text = 'new bell for the bike';
+    use(await screen.findByRole('button', { name: 'Place ' + text }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const field = dialog.getByLabelText('Find a match');
+    fireEvent.change(field, { target: { value: 'spring planting' } });
+    use((await dialog.findAllByText('Put in this topic'))[0]!);
+    await noDialog();
+    const thought = await world.facade.read('getThought', { thoughtId: world.ids.thoughts.bikeBell });
+    expect(thought.text).toBe(text);
+    expect(thought.nodeId).toBeTruthy();
+    expect((await world.facade.read('getNode', { nodeId: thought.nodeId! })).node.parentId).toBe(world.ids.topics.planting);
+  } finally {
+    world.close();
+  }
+});
+
 it('keeps the Atlas note apart from the words in placement and in the erase chooser', async () => {
   const world = await createSyncedWorld();
   try {
