@@ -23,7 +23,7 @@ function Wording({ id, text, actions, close }: { id: string; text: string; actio
     >
       <label>
         Thought
-        <textarea required name="text" defaultValue={opened} />
+        <textarea required name="text" className="control" defaultValue={opened} />
       </label>
     </Editor>
   );

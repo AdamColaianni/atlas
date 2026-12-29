@@ -2136,11 +2136,25 @@ button[role='switch']:focus-visible {
   margin-top: 5px;
 }
 .editor textarea {
-  resize: vertical;
+  display: block;
+  resize: none;
+  field-sizing: content;
+  min-height: calc(3lh + 14px);
+  max-height: min(45dvh, 24rem);
+  overflow: auto;
   font: inherit;
   color: var(--ink);
   font-size: 15px;
   font-weight: 400;
+}
+.editor textarea[name='text'] {
+  margin-top: 8px;
+  padding: 10px 12px;
+  min-height: calc(5lh + 22px);
+}
+.editor textarea:focus-visible {
+  outline-width: 2px !important;
+  outline-offset: -1px;
 }
 .editor .btns {
   justify-content: start;
